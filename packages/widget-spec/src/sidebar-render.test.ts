@@ -52,13 +52,20 @@ describe('the sidebar is four fixed rows', () => {
     expect(rows.every((r) => r.action)).toBe(true);
   });
 
-  it('gives the fourth row to more… when a fifth action does not fit', () => {
-    // One past the four slots: the last action goes to the menu, the panel says so.
-    const five = { ...labelled(4), sidebar: { rows: [1, 2, 3, 4, 5].map((n) => ({ label: `row ${n}`, action: act(n) })) } } as Widget;
-    const rows = sidebarRows(five);
-    expect(rows).toHaveLength(SIDEBAR.rows);
-    expect(rows.slice(0, 3).every((r) => r.action)).toBe(true);
-    expect(rows[3]).toMatchObject({ label: 'more…', action: null });
+  it('draws the overflow row it is handed, without minting one of its own', () => {
+    // `more…` is data (withDefaults puts it in the fourth row); the renderer draws exactly
+    // what the widget carries, so the cap and the drawing cannot drift apart.
+    const withMore = panel([
+      { label: 'a', action: act(1) }, { label: 'b', action: act(2) }, { label: 'c', action: act(3) },
+      { label: 'more…', action: { op: 'sidebar.more' } },
+    ]);
+    const rows = sidebarRows(withMore);
+    expect(rows.map((r) => r.label)).toEqual(['a', 'b', 'c', 'more…']);
+    expect(rows[3]!.action).toEqual({ op: 'sidebar.more' });
+    const labels = renderPage(withMore, now, 0, { sidebar: true }).listObject?.find((l) => l.containerID === 5)?.itemContainer.itemName;
+    expect(labels?.[3]).toBe('more…');
+    // A sidebar that is all actions gets no overflow row from the renderer either.
+    expect(sidebarRows(labelled(4)).map((r) => r.action.op)).toEqual(['item.add', 'item.add', 'item.add', 'item.add']);
   });
 
   it('measures labels into the panel width, keeping whole words', () => {

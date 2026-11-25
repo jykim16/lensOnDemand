@@ -99,16 +99,6 @@ export type SidebarRow = Sidebar['rows'][number];
 /** The gesture that toggles the sidebar, in both directions. Fixed behaviour, not a field. */
 export const SIDEBAR_GESTURE = 'doublePress' as const;
 
-/** The row that sends the wearer to the menu, drawn last and only when an action does not fit. */
-export const MORE_LABEL = 'more…';
-
-/**
- * One sidebar row as the panel draws it. `action` is null only for `more…`, which is not
- * an Action: the app cannot open the firmware menu (§2), so it closes the panel and says
- * where the complete list is; the lens owns what that means on glass.
- */
-export type SidebarRowView = { label: string; action: Action | null };
-
 /**
  * The one way anything reads a widget's sidebar. An empty row list is no sidebar: the
  * schema already rejects it, and a panel with nothing in it would draw nothing.
@@ -128,17 +118,13 @@ export function sidebarConflict(w: Widget): boolean {
 }
 
 /**
- * The rows the sidebar draws. Four actions fit, so a widget with four or fewer draws them
- * all and no `more…`; one with more gives up the fourth row to `more…` and leaves the rest
- * to the menu, which is the complete list. Rows arrive already carrying the action the
- * widget's double click gave up (schema `withDefaults`), so nothing is inserted here.
+ * The rows the sidebar draws, exactly as the widget carries them (§2). The overflow row
+ * is data too: `withDefaults` puts `more…` in the fourth row when the actions run past
+ * them, so the renderer draws what it is handed and never mints a row of its own — a
+ * renderer that appended its own would drift from the cap the moment either side moved.
  */
-export function sidebarRows(w: Widget): SidebarRowView[] {
-  const s = sidebarOf(w);
-  if (!s) return [];
-  return s.rows.length > SIDEBAR.rows
-    ? [...s.rows.slice(0, SIDEBAR.rows - 1), { label: MORE_LABEL, action: null }]
-    : s.rows.map((r) => ({ label: r.label, action: r.action }));
+export function sidebarRows(w: Widget): SidebarRow[] {
+  return sidebarOf(w)?.rows ?? [];
 }
 
 export type LensPage = {

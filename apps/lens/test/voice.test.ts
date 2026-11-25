@@ -163,11 +163,23 @@ describe('the sidebar, while it is open, is the first vocabulary', () => {
       id: 'w4', type: 'list', title: 'inbox', items: [{ id: 'a', label: 'one' }],
       sidebar: { rows: [1, 2, 3, 4].map((n) => ({ label: `row ${n}`, action: snooze })) },
     });
-    const wide = { ...w, sidebar: { rows: [1, 2, 3, 4, 5].map((n) => ({ label: `row ${n}`, action: snooze })) } } as Widget;
+    // Authored rows stop at the cap, so the fifth action arrives as the overflow row that
+    // `withDefaults` is free to insert: four rows with the type's own double click moved in.
+    const wide = withDefaults(WidgetSchema.parse({
+      id: 'w4', type: 'counter', title: 'score',
+      counters: [{ id: 'c0', label: 'us', value: 0 }, { id: 'c1', label: 'sam', value: 0 }],
+      bindings: {},
+      sidebar: { rows: [1, 2, 3, 4].map((n) => ({ label: `row ${n}`, action: snooze })) },
+    }));
+    // Four authored rows plus the double click the counter would have spent: the fourth
+    // rendered row becomes `more…`, so nothing is lost and nothing is drawn past the cap.
+    expect(rows(wide).map((r) => r.label)).toEqual(['undo', 'row 1', 'row 2', 'more…']);
     // "one more" is a create intent, so it still builds a new widget rather than opening more….
     expect(matchVoice('one more', w, { sidebar: rows(wide) })).toMatchObject({ kind: 'create' });
-    // "more" alone has nothing else to mean here, so it reaches the last row.
-    expect(matchVoice('more', w, { sidebar: rows(wide) })).toMatchObject({ kind: 'sidebar', at: 3, row: { action: null } });
+    // "more" alone has nothing else to mean here, so it reaches the overflow row.
+    expect(matchVoice('more', w, { sidebar: rows(wide) })).toMatchObject({ kind: 'sidebar', at: 3, row: { label: 'more…' } });
+    const turn = matchVoice('more', w, { sidebar: rows(wide) });
+    expect(turn.kind === 'sidebar' && turn.row.action).toEqual({ op: 'sidebar.more' });
   });
 
   it('still answers Save, Reset and Close, which the panel never holds', () => {

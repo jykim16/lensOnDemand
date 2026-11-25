@@ -2,7 +2,7 @@ import {
   applyOp, bodyText, BRIGHTNESS, digitMinutes, fitWords, hintBand, hintVerb, homeHint, IDS, INNER_W, isLifecycle,
   LIFECYCLE_REPORT_MS, minuteFrame, pulseBrightness, remainingSec, renderPage, rowToItem, SAVE_REFUSAL,
   SIDEBAR_RESULT, sidebarRows, TIMES_UP_PULSE, stateIndicator, titleText, usesListBody,
-  type Action, type MenuRow, type PageOptions, type SidebarRowView, type Widget,
+  type Action, type MenuRow, type PageOptions, type Widget,
 } from '@lod/widget-spec';
 import { EvenDisplay, IMAGE_BUDGET_MS, PreviewDisplay, type Display, type LensInput } from './display.js';
 import {
@@ -328,16 +328,17 @@ async function closeSidebar() {
 }
 
 /**
- * Run the bordered row. `more…` is not an action: the app cannot open the firmware menu
- * (§2, SDK 0.0.16 has no call for it), so it closes the panel and says where the
- * complete list is rather than pretending to open something it cannot.
+ * Run the bordered row. `sidebar.more` is the one op that runs nothing on the backend:
+ * the app cannot open the firmware menu (§2, SDK 0.0.16 has no call for it), so it
+ * closes the panel and says where the complete list is rather than pretending to open
+ * something it cannot.
  */
 async function runSidebarRow(at: number) {
   const w = widget;
   if (!w) return;
   const row = sidebarRows(w)[at];
   if (!row) return;
-  if (!row.action) {
+  if (row.action.op === 'sidebar.more') {
     await closeSidebar();
     return hints.flash(HINTS.result(SIDEBAR_RESULT.more), LIFECYCLE_REPORT_MS.done);
   }
