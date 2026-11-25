@@ -39,6 +39,16 @@ describe('the nine formats, by the names the lens is briefed on', () => {
     expect(wide('glyphPair', 'away', presence)).toBe('away');
   });
 
+  it('falls back to the option’s word when an authored glyph is not in the font', () => {
+    const odd: Domain = {
+      kind: 'enum',
+      options: [{ id: 'x', label: 'busy', glyph: '▸' }, { id: 'y', label: 'away', glyph: '●' }],
+    };
+    // ▸ (U+25B8) is one of the codepoints the firmware font lacks; ● is in it.
+    expect(cellText(item({ value: 'x', domain: odd, format: 'glyphPair' }), INNER_W, odd)).toBe('busy');
+    expect(cellText(item({ value: 'y', domain: odd, format: 'glyphPair' }), INNER_W, odd)).toBe('●');
+  });
+
   it('integer is a whole number and nothing else', () => {
     expect(wide('integer', 12, score)).toBe('12');
     expect(wide('integer', 3.6, rating)).toBe('4');

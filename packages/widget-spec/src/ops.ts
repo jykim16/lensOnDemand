@@ -233,7 +233,9 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
       const rows = selectionRows(w);
       if (!rows || !action.delta) return { widget: w };
       const from = w.type === 'counter' ? itemRow(w, w.selected ?? 0) : (w.selected ?? 0);
-      return { widget: withSelection(w, from + Math.sign(action.delta)) };
+      // `delta` is how far the border moves: the lens sends ±1, and a caller that jumps a
+      // page says so in the same field rather than a second op.
+      return { widget: withSelection(w, from + action.delta) };
     }
     case 'data.refresh':
       // Asking the source again is the caller's work (the backend re-reads the plugin,

@@ -66,8 +66,14 @@ export const GLYPHS = {
   /**
    * The border's stand-in in a text host (widget-types.md §4.5): a text body has no
    * firmware selection, so the selected row carries our own mark instead. It is a
-   * single left-pointing angle quote rather than an arrow or a tick, so it reads as
-   * "you are here" and cannot be mistaken for the page indicator's triangles.
+   * single angle quote rather than an arrow or a tick, so it reads as "you are here"
+   * and cannot be mistaken for the page indicator's triangles.
+   *
+   * Measured, not assumed (the ✓/✕ mistake): @evenrealities/pretext gives it an 8 px
+   * advance against 4 px for a codepoint the font lacks, and the Even Hub simulator 0.9.5
+   * draws it — LVGL logs `glyph dsc. not found` for U+25B8, U+2715 and U+2713 in the same
+   * frame and never for U+203A. `>` stays beside it, as every glyph here does, so a glass
+   * surprise is a table edit.
    */
   cursor: { glyph: '›', ascii: '>' },
 } as const;
