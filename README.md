@@ -86,16 +86,15 @@ host in `apps/lens/app.json` (`permissions.network.whitelist`) and run
 ### The studio
 
 Telegram only opens Mini Apps over HTTPS, so test the studio against a deployed Worker
-(`pnpm deploy`, or `wrangler deploy` to a preview name). The studio checks Telegram's
+(see [Deploy to Cloudflare](#deploy-to-cloudflare)). The studio checks Telegram's
 signed `initData` and only lets `TELEGRAM_OWNER_ID` in.
 
 ## What you need to create yourself
 
 None of these exist yet; nothing in this repo signs up for anything or deploys.
 
-1. **Cloudflare account** with Workers. Durable Objects with SQLite work on the free
-   plan; Workers Paid gives more CPU time per request, which the agent may want. Your call.
-   Then `pnpm --filter @lod/backend exec wrangler login`.
+1. **Cloudflare account** with Workers (connected; see [Deploy to Cloudflare](#deploy-to-cloudflare)
+   for the plan question and the exact commands).
 2. **Telegram bot** from @BotFather. Set its Mini App / menu button URL to
    `https://<your worker>/studio/`. Put the token in `TELEGRAM_BOT_TOKEN` and your own
    numeric Telegram user id in `TELEGRAM_OWNER_ID`.
@@ -108,9 +107,76 @@ None of these exist yet; nothing in this repo signs up for anything or deploys.
    `wrangler.toml`, set to the Agents SDK's default; change it there.
 5. **Deepgram API key** in `DEEPGRAM_API_KEY`.
 
-For production, push each one with `wrangler secret put NAME` (the list is in
-`wrangler.toml`), including `DEVICE_TOKEN` and `CONNECTIONS_KEY` from `pnpm token`.
-Set `PUBLIC_BASE_URL` to the Worker's URL so the OAuth redirect matches.
+## Deploy to Cloudflare
+
+**What Cloudflare needs.** One Worker named `lens-on-demand` and one Durable Object
+class (`DeviceObject`, SQLite-backed, migration `v1`), both declared in
+`apps/backend/wrangler.toml`. `wrangler deploy` creates them. The Worker uses no KV, D1
+or R2, so there are no resource ids or `account_id` to fill in; `wrangler login` picks
+the account (if you have more than one, wrangler asks, or set `CLOUDFLARE_ACCOUNT_ID`).
+
+**Free or Paid plan.** SQLite Durable Objects are on the Workers Free plan, so the
+Worker deploys there and the saved-widget fast path should fit. But Free caps CPU at
+**10 ms per invocation**, Durable Object calls and WebSocket messages included, and 50
+outbound subrequests per request. A real agent run (Agents SDK, zod validation of the
+widget schema, JSON parsing) will likely go over 10 ms. Workers Paid ($5/month) raises
+it to 30 s by default. Deploy on Free first if you like, and upgrade in the Cloudflare
+dashboard when `wrangler tail` shows "exceeded CPU time limit".
+
+Run these from the repo root unless a step says otherwise.
+
+```sh
+pnpm install
+
+# 1. Sign in (opens a browser) and check the account
+pnpm --filter @lod/backend exec wrangler login
+pnpm --filter @lod/backend exec wrangler whoami
+
+# 2. First deploy: builds lens + studio, copies them into apps/backend/public, deploys.
+#    Use `pnpm run deploy`: plain `pnpm deploy` is a built-in pnpm command.
+pnpm run deploy
+#    Note the URL it prints: https://lens-on-demand.<your-subdomain>.workers.dev
+#    (if the account has no workers.dev subdomain yet, wrangler asks you to pick one)
+
+# 3. Secrets. Each command prompts for the value; nothing is written to the repo.
+pnpm token        # prints fresh DEVICE_TOKEN and CONNECTIONS_KEY values
+cd apps/backend
+pnpm exec wrangler secret put OPENAI_API_KEY
+pnpm exec wrangler secret put DEEPGRAM_API_KEY
+pnpm exec wrangler secret put GOOGLE_CLIENT_ID
+pnpm exec wrangler secret put GOOGLE_CLIENT_SECRET
+pnpm exec wrangler secret put TELEGRAM_BOT_TOKEN
+pnpm exec wrangler secret put TELEGRAM_OWNER_ID
+pnpm exec wrangler secret put DEVICE_TOKEN
+pnpm exec wrangler secret put CONNECTIONS_KEY
+cd ../..
+
+# 4. Point the OAuth redirect at the deployed host: in apps/backend/wrangler.toml set
+#    PUBLIC_BASE_URL = "https://lens-on-demand.<your-subdomain>.workers.dev", then
+pnpm run deploy
+
+# 5. Check: should print "missingSecrets":[]
+curl https://lens-on-demand.<your-subdomain>.workers.dev/api/health
+```
+
+Logs from the live Worker: `pnpm --filter @lod/backend exec wrangler tail`.
+
+**Telegram.** The bot doesn't use a webhook: the Worker never receives bot updates, it
+only checks the Mini App's signed `initData`. What Telegram needs is the Mini App URL.
+Either set it in @BotFather (`/mybots` > your bot > Bot Settings > Menu Button, URL
+`https://lens-on-demand.<your-subdomain>.workers.dev/studio/`), or with the Bot API:
+
+```sh
+curl -s "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setChatMenuButton" \
+  -H 'content-type: application/json' \
+  -d '{"menu_button":{"type":"web_app","text":"Studio","web_app":{"url":"https://lens-on-demand.<your-subdomain>.workers.dev/studio/"}}}'
+```
+
+**Google.** Add `https://lens-on-demand.<your-subdomain>.workers.dev/oauth/google/callback`
+to the OAuth client's redirect URIs.
+
+**Glasses.** Put the same host in `apps/lens/app.json` (`permissions.network.whitelist`)
+and run `pnpm qr https://lens-on-demand.<your-subdomain>.workers.dev`.
 
 ## What has been verified, and what hasn't
 

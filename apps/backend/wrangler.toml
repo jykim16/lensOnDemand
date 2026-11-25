@@ -16,10 +16,15 @@ directory = "./public"
 binding = "ASSETS"
 run_worker_first = ["/api/*", "/oauth/*", "/studio/api/*"]
 
+# The only Cloudflare resource this Worker uses. `wrangler deploy` creates the
+# Durable Object namespace from this binding plus the migration below; there is no
+# KV, D1 or R2 to create by hand, so there are no resource ids to fill in.
 [[durable_objects.bindings]]
 name = "DEVICE"
 class_name = "DeviceObject"
 
+# SQLite-backed class (the only kind the Workers Free plan allows). Never edit or
+# remove an applied migration; add a new tag for later class changes.
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["DeviceObject"]
@@ -29,7 +34,10 @@ new_sqlite_classes = ["DeviceObject"]
 OPENAI_MODEL = "gpt-5.6-luna"
 DEEPGRAM_MODEL = "nova-3"
 # Public https base of this Worker, used for the Google OAuth redirect.
-# Local: http://localhost:8787. Deployed: https://lens-on-demand.<your-subdomain>.workers.dev
+# After the first deploy, replace this with the URL wrangler prints
+# (https://lens-on-demand.<your-subdomain>.workers.dev) and deploy again.
+# Local dev keeps working because .dev.vars sets PUBLIC_BASE_URL=http://localhost:8787,
+# and .dev.vars overrides [vars] under `wrangler dev`.
 PUBLIC_BASE_URL = "http://localhost:8787"
 
 [observability]

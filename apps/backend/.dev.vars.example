@@ -1,4 +1,6 @@
 # Copy to .dev.vars for `wrangler dev`. Never commit .dev.vars.
+# Overrides the deployed URL in wrangler.toml [vars] for local dev:
+PUBLIC_BASE_URL=http://localhost:8787
 OPENAI_API_KEY=sk-...
 DEEPGRAM_API_KEY=
 GOOGLE_CLIENT_ID=
