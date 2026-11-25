@@ -1,1 +1,90 @@
-<!doctype html><meta charset="utf-8"><title>Lens on Demand</title><p>Lens on Demand backend. Open <a href="/lens/">/lens/</a> or <a href="/studio/">/studio/</a>.</p>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Lens on Demand: say a sentence, get a tool on your glasses</title>
+<meta name="description" content="Say one sentence and a small working tool appears on your Even Realities G2 glasses: a timer, a checklist, a score counter, your inbox.">
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<div class="wrap">
+  <p class="mark">lens on demand</p>
+
+  <div class="hero">
+    <div>
+      <h1>Say a sentence. Get a tool on your glasses.</h1>
+      <p class="lede">Lens on Demand turns one spoken request into a small working widget on Even Realities G2: a timer, a checklist, a score counter, your inbox. Tap and swipe to use it.</p>
+      <div class="actions">
+        <a class="button" href="https://t.me/REPLACE_WITH_BOT_USERNAME">Open in Telegram</a>
+        <a class="button quiet" href="#how">How it works</a>
+      </div>
+    </div>
+
+    <figure class="lens-stage" style="margin:0" aria-label="What the glasses show">
+      <div class="lens" id="lens">
+        <div class="screen on" data-name="Timer" aria-label="Timer widget: pasta, 11 minutes 42 seconds left">
+          <div class="band title"><span>pasta</span><span>running</span></div>
+          <div class="band body"><div class="clock"><div class="digits" id="digits">11:42</div><div class="rail"><i id="rail" style="--done:2.5%"></i></div></div></div>
+          <div class="band hint"><span>tap pause</span><span>↑ +1m</span><span>2× back</span></div>
+        </div>
+        <div class="screen" data-name="Checklist" aria-label="Checklist widget: groceries, 2 of 6 done">
+          <div class="band title"><span>groceries</span><span>2/6</span></div>
+          <div class="band body">
+            <div class="row sel"><span>○ spaghetti</span></div>
+            <div class="row"><span>○ parmesan</span></div>
+            <div class="row"><span>○ basil</span></div>
+            <div class="row"><span>○ eggs</span></div>
+            <div class="row done"><span>✓ tomatoes</span></div>
+            <div class="row done"><span>✓ olive oil</span></div>
+          </div>
+          <div class="band hint"><span>tap check</span><span>↑↓ move</span><span>2× back</span></div>
+        </div>
+        <div class="screen" data-name="Counter" aria-label="Counter widget: game night, Jonathan leads with 7">
+          <div class="band title"><span>game night</span><span>first to 10</span></div>
+          <div class="band body">
+            <div class="row sel"><span>Jonathan</span><b>7</b></div>
+            <div class="row"><span>Sam</span><span>5</span></div>
+            <div class="row"><span>Priya</span><span>4</span></div>
+            <div class="row"><span>Alex</span><span>2</span></div>
+          </div>
+          <div class="band hint"><span>tap +1</span><span>↑↓ player</span><span>2× undo</span></div>
+        </div>
+        <div class="screen" data-name="Gmail" aria-label="Gmail widget: three emails from Priya about the invoice">
+          <div class="band title"><span>priya · invoice</span><span>3</span></div>
+          <div class="band body">
+            <div class="row sel"><span>Invoice #1042 attached</span><span class="meta">9:14</span></div>
+            <div class="row"><span>Re: updated totals</span><span class="meta">Mon</span></div>
+            <div class="row"><span>Payment terms for Q1</span><span class="meta">Nov 18</span></div>
+          </div>
+          <div class="band hint"><span>tap open</span><span>↑↓ move</span><span>hold archive</span></div>
+        </div>
+      </div>
+      <div class="picker" id="picker" role="group" aria-label="Show a widget"></div>
+    </figure>
+  </div>
+
+  <section aria-labelledby="say">
+    <h2 id="say">Try saying</h2>
+    <ul class="says">
+      <li><q>12-minute pasta timer</q><small>a countdown you can pause and extend</small></li>
+      <li><q>show my grocery list</q><small>your Google Tasks list, tick as you shop</small></li>
+      <li><q>emails from Priya about the invoice</q><small>Gmail results you can open or archive</small></li>
+    </ul>
+  </section>
+
+  <section id="how" aria-labelledby="how-h">
+    <h2 id="how-h">How it works</h2>
+    <ol class="steps">
+      <li><strong>Hold and ask</strong>Hold the touchpad on your G2 and say what you need, in your own words.</li>
+      <li><strong>A widget appears</strong>The request becomes one of six small widget types, filled in with your data from Gmail or Google Tasks when it needs it.</li>
+      <li><strong>Save the ones you love</strong>Design bigger widgets in the Telegram studio, then call them back by name with no wait.</li>
+    </ol>
+  </section>
+
+  <footer>Built for Even Realities G2 glasses.</footer>
+</div>
+<script src="/site.js" defer></script>
+</body>
+</html>

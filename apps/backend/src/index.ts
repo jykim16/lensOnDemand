@@ -5,6 +5,7 @@ import { GESTURES, ParamSchema } from '@lod/widget-spec';
 import { OWNER, missingSecrets, type AppEnv } from './env.js';
 import { timingSafeEqual } from './crypto.js';
 import { verifyInitData } from './telegram.js';
+import { resultPage } from './result-page.js';
 
 import type { DeviceObject } from './device.js';
 
@@ -119,13 +120,11 @@ app.delete('/studio/api/connections/:plugin', async (c) => {
 app.get('/oauth/google/callback', async (c) => {
   const state = c.req.query('state');
   const code = c.req.query('code');
-  if (!state || !code) return c.html(page('Google sign-in was cancelled.'), 400);
+  if (!state || !code) return c.html(resultPage(false, 'Google sign-in was cancelled, so nothing was connected.'), 400);
   const r = await device(c.env).googleCallback(state, code);
-  return c.html(page(r.ok ? 'Connected. Go back to Telegram.' : `Couldn't connect: ${r.reason}`), r.ok ? 200 : 400);
+  if (r.ok) return c.html(resultPage(true, 'Google is connected, so Gmail and Tasks now work on your glasses.'));
+  return c.html(resultPage(false, `Couldn't connect Google: ${r.reason}.`), 400);
 });
-
-const page = (msg: string) =>
-  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Lens on Demand</title><body style="font:18px system-ui;padding:2rem">${msg.replace(/</g, '&lt;')}</body>`;
 
 app.onError((err, c) => {
   if (err instanceof z.ZodError) return c.json({ error: 'bad request', issues: err.issues }, 400);
