@@ -1,4 +1,4 @@
-import type { Action, Gesture } from './schema.js';
+import type { Action, Gesture, Widget } from './schema.js';
 
 /**
  * Lens design rules (LENS-6 section 3). The renderer and apps/lens read these
@@ -64,18 +64,25 @@ export const HINT_ORDER: readonly Gesture[] = ['press', 'swipeUp', 'swipeDown', 
 export const MAX_HINT_PAIRS = 3;
 export const HINT_SEPARATOR = '  ·  ';
 
-/** One lowercase verb (or short value) per op, for `glyph verb` hint pairs. */
-export function hintVerb(action: Action): string {
+/**
+ * One lowercase verb (or short value) per op, for `glyph verb` hint pairs.
+ *
+ * Where the op's effect depends on the widget's own state, the verb follows that
+ * state and not the op: a press bound to timer.pause resumes a paused timer, and a
+ * toggle unchecks the item the wearer is already on. Every surface asks here, so
+ * the hint band and the studio's gesture keys cannot disagree.
+ */
+export function hintVerb(action: Action, w?: Widget): string {
   switch (action.op) {
-    case 'timer.pause': return 'pause';
-    case 'timer.resume': return 'resume';
+    case 'timer.pause':
+    case 'timer.resume': return w?.countdown?.paused ? 'resume' : 'pause';
     case 'timer.cancel': return 'cancel';
     case 'timer.add': {
       const s = action.seconds;
       const v = s % 60 === 0 ? `${Math.abs(s / 60)}m` : `${Math.abs(s)}s`;
       return (s < 0 ? '-' : '+') + v;
     }
-    case 'item.toggle': return 'check';
+    case 'item.toggle': return w?.items?.[w.selected ?? 0]?.done ? 'uncheck' : 'check';
     case 'item.open': return 'open';
     case 'counter.add': return action.delta < 0 ? String(action.delta) : `+${action.delta}`;
     case 'counter.undo': return 'undo';

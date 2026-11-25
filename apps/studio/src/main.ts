@@ -374,7 +374,7 @@ function create() {
         return `${mark} ${esc(label)} ${action.delta > 0 ? '+' : ''}${action.delta}`;
       }
     }
-    const verb = action.op === 'timer.pause' && w.countdown?.paused ? 'resume' : hintVerb(action);
+    const verb = hintVerb(action, w);
     return `${mark} ${esc(verb)}`;
   }
 

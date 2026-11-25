@@ -1,7 +1,7 @@
 import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
 import { describe, expect, it } from 'vitest';
 import {
-  BRIGHTNESS, CANVAS, bodyRows, bodyText, confirmHint, fitRows, GLYPHS, glyphFor, hintText, INNER_W, itemRow,
+  BRIGHTNESS, CANVAS, bodyRows, bodyText, confirmHint, fitRows, GLYPHS, glyphFor, hintText, hintVerb, INNER_W, itemRow,
   listRows, MAX_BODY_ROWS, MAX_HINT_PAIRS, HINT_SEPARATOR, paginateText, progressRail, pulseBrightness, readerPages,
   renderPage, rowToItem, titleStatus, titleText, withDefaults, WidgetSchema, type Widget,
 } from './index.js';
@@ -79,6 +79,36 @@ describe('hints come from the bindings', () => {
     expect(GLYPHS.swipeUp.ascii).toBe('up');
     expect(GLYPHS.railOn.ascii).toBe('=');
     expect(glyphFor('swipeUp')).toBe('↑');
+  });
+});
+
+describe('the hint verb follows the widget state', () => {
+  const running = () => widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T12:08:42Z', durationSec: 720 } });
+  const paused = () => widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T12:00:00Z', durationSec: 720, paused: { remainingSec: 394 } } });
+
+  it('says pause on a running timer and resume on a paused one, whatever op is bound', () => {
+    expect(hintText(running())).toContain(`${glyphFor('press')} pause`);
+    expect(hintText(paused())).toContain(`${glyphFor('press')} resume`);
+    expect(titleStatus(paused(), now)).toBe('paused');
+    // The binding is the same op either way: only the state makes the verb differ.
+    expect(withDefaults(paused()).bindings.press).toEqual({ op: 'timer.pause' });
+    expect(hintVerb({ op: 'timer.resume' }, running())).toBe('pause');
+  });
+
+  it('says uncheck on the item the wearer is already on, and check on an open one', () => {
+    const list = checklist();
+    expect(hintText({ ...list, selected: 0 })).toContain(`${glyphFor('press')} uncheck`);
+    expect(hintText({ ...list, selected: 1 })).toContain(`${glyphFor('press')} check`);
+    expect(hintVerb({ op: 'item.toggle' }, { ...list, selected: 2 })).toBe('uncheck');
+  });
+
+  it('names undo only while there is something to undo', () => {
+    const counters = [{ id: 'c0', label: 'us', value: 2 }, { id: 'c1', label: 'them', value: 1 }];
+    const fresh = widget({ id: 's', type: 'counter', title: 'score', counters });
+    expect(hintText(fresh)).toBe(`${glyphFor('swipeUp')} +1${HINT_SEPARATOR}${glyphFor('swipeDown')} +1`);
+    const undone = { ...fresh, undo: [{ counterId: 'c0', delta: 1 }] };
+    expect(hintText(undone)).toBe(`${glyphFor('swipeUp')} +1${HINT_SEPARATOR}${glyphFor('swipeDown')} +1${HINT_SEPARATOR}${glyphFor('doublePress')} undo`);
+    expect(hintVerb({ op: 'counter.undo' }, fresh)).toBe('undo');
   });
 });
 

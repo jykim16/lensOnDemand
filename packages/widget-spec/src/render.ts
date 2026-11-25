@@ -4,7 +4,7 @@ import {
   BRIGHTNESS, GLYPHS, HINT_ORDER, HINT_SEPARATOR, MAX_BODY_ROWS, MAX_HINT_PAIRS, TIMES_UP_PULSE,
   glyph, hintVerb, type GlyphName,
 } from './lens-style.js';
-import type { Gesture, Widget } from './schema.js';
+import type { Action, Gesture, Widget } from './schema.js';
 
 /**
  * Pure renderer: widget -> one lens page. It returns plain objects in the same
@@ -295,15 +295,23 @@ export function confirmHint(label: string): string {
   return fitWords(`${glyphFor('press')} again to ${verb}${HINT_SEPARATOR}${glyphFor('doublePress')} cancel`, INNER_W);
 }
 
+/** An action with nothing to act on gets no hint: an undo with no history would advertise a no-op. */
+function showsHint(action: Action, w: Widget): boolean {
+  return action.op !== 'counter.undo' || !!w.undo?.length;
+}
+
 /**
  * The hint band, generated from the widget's bindings in a fixed order
- * (tap, ↑, ↓, 2×), at most three pairs. A widget with nothing bound falls back
- * to the one gesture that always works: hold to ask.
+ * (tap, ↑, ↓, 2×), at most three pairs. The verb is the renderer's, read from the
+ * widget's state (lens-style hintVerb), so a paused timer says resume. A widget
+ * with nothing bound falls back to the one gesture that always works: hold to ask.
  */
 export function hintText(w: Widget, opts: PageOptions = {}): string {
   if (opts.confirm) return confirmHint(opts.confirm);
   const bound = withDefaults(w).bindings;
-  const pairs = HINT_ORDER.filter((g) => bound[g]).map((g) => `${glyphFor(GESTURE_GLYPH[g])} ${hintVerb(bound[g]!)}`);
+  const pairs = HINT_ORDER
+    .filter((g) => bound[g] && showsHint(bound[g]!, w))
+    .map((g) => `${glyphFor(GESTURE_GLYPH[g])} ${hintVerb(bound[g]!, w)}`);
   if (!pairs.length) return `${glyphFor('hold')} ask`;
   pairs.length = Math.min(pairs.length, MAX_HINT_PAIRS);
   while (pairs.length > 1 && getTextWidth(pairs.join(HINT_SEPARATOR)) > INNER_W) pairs.pop();
