@@ -79,6 +79,26 @@ pnpm qr                # QR with your LAN IP for the Even app's developer mode
 pnpm qr https://lens-on-demand.<you>.workers.dev   # same, for a deployed Worker
 ```
 
+Against the deployed Worker, with no local wrangler. `DEVICE_TOKEN` must be the Worker's
+secret, not the one in your `.dev.vars`:
+
+```sh
+DEVICE_TOKEN=... pnpm sim:live    # simulator on the lens the Worker serves at /lens/
+pnpm dev:lens:live                # or: your local lens code, Vite proxying /api to the Worker,
+DEVICE_TOKEN=... pnpm sim         #     then the simulator on it (hot reload works)
+API=https://lens-on-demand.jykim16.workers.dev DEVICE_TOKEN=... pnpm demo "show my google tasks"
+```
+
+The simulator window has Up, Down, Click, Double Click, Long Press and Menu buttons under
+the glasses display. With the automation API on :9898 you can script it:
+`curl -XPOST 127.0.0.1:9898/api/input -d '{"action":"double_click"}'` (actions: `up`,
+`down`, `click`, `double_click`, `long_press`, `long_press_release`, `context_menu`),
+`curl 127.0.0.1:9898/api/screenshot/glasses > g.png`, and `curl 127.0.0.1:9898/api/console`.
+
+On Linux (Ubuntu 24.04) the simulator needs WebKitGTK and a display:
+`sudo apt-get install libwebkit2gtk-4.1-0`. It records from the default ALSA/PulseAudio
+input while Long Press is held; `pnpm sim --list-audio-input-devices` lists the others.
+
 The phone has to reach your laptop for the LAN QR to work. Once deployed, set the real
 host in `apps/lens/app.json` (`permissions.network.whitelist`) and run
 `pnpm --filter @lod/lens pack` to make the `.ehpk`.
@@ -195,7 +215,11 @@ Run in a Linux container with no keys:
 
 Not run here, and worth spiking first (Wednesday):
 
-- **The simulator.** It needs a desktop (WebKitGTK); this container has no display.
+- ~~**The simulator.**~~ Run on Nov 24 on a Linux desktop against the deployed Worker:
+  typed requests (timer, Google Tasks, Gmail) render, swipes, press, double press and
+  list selection work, and Long Press streams 16 kHz PCM to the Worker. The simulator
+  sends a plain press as `sysEvent` with only `eventSource`, which `display.ts` now
+  treats as a press.
 - **The agent on Workers with a real key.** `@openai/agents` support for Workers is
   marked experimental; check latency and the CPU limit on a real request.
 - **Deepgram over an outbound WebSocket** (`apps/backend/src/deepgram.ts`): message

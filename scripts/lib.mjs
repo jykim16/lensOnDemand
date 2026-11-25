@@ -4,6 +4,9 @@ import { fileURLToPath } from 'node:url';
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
+/** The deployed Worker. */
+export const LIVE_BASE = 'https://lens-on-demand.jykim16.workers.dev';
+
 /** DEVICE_TOKEN from apps/backend/.dev.vars, or the environment. */
 export function devToken() {
   if (process.env.DEVICE_TOKEN) return process.env.DEVICE_TOKEN;

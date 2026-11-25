@@ -100,9 +100,10 @@ export class EvenDisplay implements Display {
     }
     const ev = e.listEvent ?? e.textEvent ?? e.sysEvent;
     if (!ev) return;
-    // CLICK_EVENT is 0, and protobuf JSON often drops zero values, so a missing
-    // eventType on a list/text event is treated as a press. Check this in the simulator.
-    const type = ev.eventType ?? (e.sysEvent ? undefined : OsEventTypeList.CLICK_EVENT);
+    // CLICK_EVENT is 0, and protobuf JSON drops zero values, so a missing eventType
+    // is a press on a list/text event, or on a sysEvent that names its touch source
+    // (the simulator sends a plain press as `{ sysEvent: { eventSource: 1 } }`).
+    const type = ev.eventType ?? (e.sysEvent && e.sysEvent.eventSource == null ? undefined : OsEventTypeList.CLICK_EVENT);
     const selected = e.listEvent?.currentSelectItemIndex;
     switch (type) {
       case OsEventTypeList.CLICK_EVENT:
