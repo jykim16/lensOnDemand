@@ -100,13 +100,11 @@ export const SidebarRowSchema = z.object({
 
 /**
  * The widget's second surface (glasses-interaction.md section 2): its own actions
- * drawn over the body on the right edge, opened by one of its gestures. `open`
- * names that gesture, per widget and recorded in the definition, so the hint band
- * advertises it and the lens never infers it at runtime. The gesture it names is
- * the sidebar's, so the widget's bindings leave it free.
+ * drawn over the body on the right edge. A double click opens it and the same
+ * double click closes it, on every widget, so the field carries no opener of its
+ * own: the gesture belongs to the sidebar, and the widget's bindings leave it free.
  */
 export const SidebarSchema = z.object({
-  open: z.enum(['press', 'doublePress']),
   rows: z.array(SidebarRowSchema).max(LIMITS.sidebarRows),
 });
 export type Sidebar = z.infer<typeof SidebarSchema>;
@@ -140,10 +138,10 @@ export const WidgetSchema = z
     bindings: z.partialRecord(z.enum(GESTURES), ActionSchema),
     menu: z.array(MenuItemSchema).max(LIMITS.menuItems).optional(),
     /**
-     * The widget's own actions on a second surface, opened by one of its gestures.
-     * Optional, so every widget stored before it existed parses unchanged, and a
-     * widget with nothing beyond lifecycle has none: its rows hold plugin actions
-     * and widget ops only, because Save, Reset and Close are the menu's.
+     * The widget's own actions on a second surface, opened and closed by a double
+     * click. Optional, so every widget stored before it existed parses unchanged,
+     * and a widget with nothing beyond lifecycle has none: its rows hold plugin
+     * actions and widget ops only, because Save, Reset and Close are the menu's.
      */
     sidebar: SidebarSchema.optional(),
     source: z
@@ -195,12 +193,12 @@ export const WidgetSchema = z
         `sidebar row "${row.label}" is ${row.action.op}: Save, Reset and Close live in the menu, never in a sidebar`,
       );
     }
-    // The declared opener is the sidebar's own gesture, so a widget that also binds
-    // it to an action names two things for one press and has to pick one.
-    const bound = w.bindings[sidebar.open];
+    // A double click is the sidebar's own press, both ways, so a widget carrying one
+    // cannot spend it on an action of its own and leave the sidebar unreachable.
+    const double = w.bindings.doublePress;
     need(
-      !bound,
-      `sidebar opens on ${sidebar.open}, but ${sidebar.open} is already bound to ${bound?.op}: one gesture, one meaning`,
+      !double,
+      `doublePress is bound to ${double?.op}, but this widget has a sidebar: a double click has to open and close it`,
     );
   });
 export type Widget = z.infer<typeof WidgetSchema>;
