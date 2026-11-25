@@ -26,8 +26,15 @@ export type Resolved =
   | { kind: 'none' }
   | { kind: 'bad'; message: string };
 
+/**
+ * The 400 for a menu id the widget has no row for. The contract is that a menu id is
+ * one of the widget's own menu rows — its plugin rows followed by Save, Reset and Close,
+ * addressed from 1 — so the message says exactly that and nothing about ids that used
+ * to be reserved. The old text offered "plus 99 for Close", which stopped being true
+ * when Close became an ordinary row (glasses-interaction.md §3).
+ */
 export function badMenuMessage(menuItemId: number, menuLength: number): string {
-  return `menuItemId ${menuItemId} is not on this widget: its menu has ${menuLength} row${menuLength === 1 ? '' : 's'}, addressed 1 to ${menuLength}`;
+  return `menuItemId ${menuItemId} is not one of this widget's menu rows: its menu has ${menuLength} row${menuLength === 1 ? '' : 's'}, addressed 1 to ${menuLength}`;
 }
 
 /** The placeholder a widget's action uses to mean "the selected item's plugin id". */

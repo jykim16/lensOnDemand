@@ -53,6 +53,17 @@ const reader = (): Widget =>
 const card = (): Widget =>
   WidgetSchema.parse({ id: 'w-card', type: 'text', title: 'Receipt', body: 'paid', bindings: {} });
 
+const timer = (): Widget =>
+  withDefaults(
+    WidgetSchema.parse({
+      id: 'w-pasta',
+      type: 'countdown',
+      title: 'Pasta',
+      bindings: {},
+      countdown: { endsAt: '2026-11-25T12:12:00.000Z', durationSec: 720 },
+    }),
+  );
+
 const values = (w: Widget | null) => w?.counters?.map((c) => c.value);
 
 describe('widget.close', () => {
@@ -120,6 +131,40 @@ describe('widget.reset', () => {
     expect(w.start).toBeUndefined();
     expect(applyOp(w, { op: 'widget.reset' })).toEqual({ widget: w, nothingToReset: true });
   });
+
+  it('says so on the second reset too, when nothing changed in between', () => {
+    // Reset confirms before it acts, so a row that reports "nothing to reset" only once
+    // the widget has been disturbed asks the wearer to confirm a reset that does
+    // nothing (acceptance 18).
+    const opened = withStart(scoreboard());
+    const scored = applyOp(opened, { op: 'counter.add', counterId: 'c0', delta: 3 }).widget!;
+
+    const first = applyOp(scored, { op: 'widget.reset' });
+    expect(first.nothingToReset).toBeUndefined();
+    expect(values(first.widget)).toEqual([0, 0]);
+
+    expect(applyOp(first.widget!, { op: 'widget.reset' })).toEqual({ widget: first.widget, nothingToReset: true });
+  });
+
+  it('ignores a border that moved on its own: a selection is not something to reset', () => {
+    const opened = withStart(scoreboard());
+    const moved = { ...opened, selected: 1 };
+
+    expect(applyOp(moved, { op: 'widget.reset' })).toEqual({ widget: moved, nothingToReset: true });
+  });
+
+  it('ignores the timestamp a pause and resume rewrites, but still sees a longer timer', () => {
+    const opened = withStart(timer());
+    const at = Date.parse('2026-11-25T12:00:00.000Z');
+    const paused = applyOp(opened, { op: 'timer.pause' }, at).widget!;
+    const resumed = applyOp(paused, { op: 'timer.resume' }, at + 5_000).widget!;
+    // Same length, running again, but endsAt was rewritten from the clock.
+    expect(resumed.countdown?.endsAt).not.toBe(opened.countdown?.endsAt);
+    expect(applyOp(resumed, { op: 'widget.reset' })).toEqual({ widget: resumed, nothingToReset: true });
+
+    const longer = applyOp(resumed, { op: 'timer.add', seconds: 120 }, at + 6_000).widget!;
+    expect(applyOp(longer, { op: 'widget.reset' }).nothingToReset).toBeUndefined();
+  });
 });
 
 describe('the start a widget carries', () => {
@@ -147,7 +192,13 @@ describe('the start a widget carries', () => {
 
     const opened = WidgetSchema.parse(JSON.parse(JSON.stringify(withStart(w))));
     expect(opened.start?.countdown).toEqual(w.countdown);
-    expect(applyOp(opened, { op: 'widget.reset' }).nothingToReset).toBeUndefined();
+    // Nothing has happened yet, so Reset has nothing to put back; once the timer moves,
+    // the same snapshot is what it restores.
+    expect(applyOp(opened, { op: 'widget.reset' }).nothingToReset).toBe(true);
+    const moved = applyOp(opened, { op: 'timer.pause' }, Date.parse('2026-11-25T12:00:00.000Z')).widget!;
+    const back = applyOp(moved, { op: 'widget.reset' });
+    expect(back.nothingToReset).toBeUndefined();
+    expect(back.widget?.countdown).toEqual(opened.countdown);
   });
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { WidgetSchema, type Widget } from '@lod/widget-spec';
 import {
-  CONFIRM_TTL_MS, failureTitle, matchConfirm, needsSelectedRef, resolveAction,
+  CONFIRM_TTL_MS, badMenuMessage, failureTitle, matchConfirm, needsSelectedRef, resolveAction,
   type PendingConfirm,
 } from '../src/actions.js';
 
@@ -41,7 +41,9 @@ describe('resolveAction: menu items', () => {
   it('reports a menuItemId past the end of the menu instead of doing nothing', () => {
     const r = resolveAction(widget({ menu: [{ label: 'Archive', action: archive }] }), { menuItemId: 5 });
     expect(r.kind).toBe('bad');
-    expect(r.kind === 'bad' && r.message).toMatch(/menuItemId 5 is not on this widget: its menu has 4 rows, addressed 1 to 4/);
+    expect(r.kind === 'bad' && r.message).toMatch(
+      /menuItemId 5 is not one of this widget's menu rows: its menu has 4 rows, addressed 1 to 4/,
+    );
   });
 
   it('reports a menuItemId on a widget with no rows of its own, the old reserved close id included', () => {
@@ -50,6 +52,16 @@ describe('resolveAction: menu items', () => {
       expect(r.kind).toBe('bad');
       expect(r.kind === 'bad' && r.message).toMatch(/its menu has 3 rows/);
     }
+  });
+
+  it('describes the contract without naming an id that is no longer reserved', () => {
+    // Close is an ordinary row, so there is no 99 and nothing to point at outside the
+    // widget's own rows: a message that mentioned one would send the lens hunting for
+    // a row that does not exist.
+    const message = badMenuMessage(99, 3);
+    expect(message).toBe("menuItemId 99 is not one of this widget's menu rows: its menu has 3 rows, addressed 1 to 3");
+    expect(message).not.toMatch(/Close|plus/);
+    expect(badMenuMessage(2, 1)).toMatch(/its menu has 1 row, addressed 1 to 1$/);
   });
 
   it('runs a widget op the lens resolved itself, such as a spoken timer change', () => {

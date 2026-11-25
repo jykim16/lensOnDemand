@@ -43,6 +43,46 @@ function withState(w: Widget, state: WidgetState): Widget {
   return { ...rest, ...state };
 }
 
+/** Structural equality over the JSON a widget holds: arrays in order, objects by key. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => sameValue(v, b[i]));
+  }
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length
+    && keys.every((k) => sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
+/**
+ * The part of a widget's state that a Reset restores and a wearer would notice, which
+ * is what "nothing to reset" is judged on. Three session fields are deliberately left
+ * out of the comparison:
+ *
+ * - `countdown.endsAt` is an absolute timestamp, rewritten from the clock whenever a
+ *   timer pauses or resumes, so a pause and a resume leave it a few milliseconds
+ *   different with nothing changed. Its `durationSec` and, while paused, its frozen
+ *   `remainingSec` are compared instead: those are the numbers a wearer reads.
+ * - `selected` is the firmware's border, which every swipe moves and which
+ *   `counter.add` records for itself. Restoring it is a view detail, not state the
+ *   wearer asked to put back, so a widget whose border moved still has nothing to
+ *   reset.
+ * - `undo` can only differ from the start snapshot when a score was undone again,
+ *   i.e. when the widget already looks untouched; Reset clearing the ring is not
+ *   something the wearer can see.
+ */
+function heldState(w: Pick<Widget, 'page' | 'countdown' | 'items' | 'counters'>) {
+  return {
+    page: w.page ?? null,
+    items: w.items ?? null,
+    counters: w.counters ?? null,
+    countdown: w.countdown
+      ? { durationSec: w.countdown.durationSec, remainingSec: w.countdown.paused?.remainingSec ?? null }
+      : null,
+  };
+}
+
 /** Index of the counter an action names, with $selected read off the widget's selection. */
 export function counterIndex(w: Widget, counterId: string): number {
   const counters = w.counters ?? [];
@@ -96,6 +136,10 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
       return { widget: w };
     case 'widget.reset': {
       if (!w.start) return { widget: w, nothingToReset: true };
+      // Reset confirms before it acts, and a confirm that restores what is already on
+      // glass is a press the wearer spends on nothing: a widget that still matches the
+      // snapshot it opened with says so instead (glasses-interaction.md acceptance 18).
+      if (sameValue(heldState(w), heldState(w.start))) return { widget: w, nothingToReset: true };
       return { widget: withState(w, w.start) };
     }
     case 'item.toggle': {
