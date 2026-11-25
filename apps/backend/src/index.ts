@@ -6,7 +6,7 @@ import { missingSecrets, type AppEnv } from './env.js';
 import { timingSafeEqual } from './crypto.js';
 import { verifyInitData } from './telegram.js';
 import { resultPage } from './result-page.js';
-import { LEGACY_OWNER, ownerForTelegram, ownerFromState, studioAllowed } from './owner.js';
+import { LEGACY_OWNER, ownerForTelegram, ownerFromState } from './owner.js';
 import { REGISTRY } from './registry.js';
 
 import type { DeviceObject } from './device.js';
@@ -28,13 +28,15 @@ type DeviceApi = Pick<
   | 'listConnections' | 'saveApiKey' | 'disconnect' | 'googleStart' | 'googleCallback' | 'fetch'
 >;
 
-/** The control object's surface: token→owner lookups and pairing codes, nothing personal. */
+/** The control object's surface: token→owner lookups, pairing codes, and who is registered. */
 type RegistryApi = Pick<
-  DeviceRegistry, 'resolveDevice' | 'listDevices' | 'revokeDevice' | 'createPairing' | 'redeemPairing'
+  DeviceRegistry,
+  'resolveDevice' | 'listDevices' | 'revokeDevice' | 'createPairing' | 'redeemPairing'
+  | 'user' | 'mintInvite' | 'redeemInvite'
 >;
 
 /** Resolved per request from a verified credential, never from a path, body or query. */
-type Vars = { telegramUserId: number; ownerId: string };
+type Vars = { telegramUserId: number; ownerId: string; admin: boolean; source: 'operator' | 'invite' };
 const app = new Hono<{ Bindings: AppEnv; Variables: Vars }>();
 
 /** A person's own object, by owner id: the id is the object's name, so only its owner's
@@ -165,22 +167,96 @@ app.post('/api/lens/widget/save', async (c) => {
 });
 app.post('/api/lens/widget/reset', async (c) => c.json({ ...(await device(c.env, c.get('ownerId')).resetCurrent()), serverNow: Date.now() }));
 
-// ---------- studio API: Telegram initData, studio allowlist ----------
+// ---------- studio API: Telegram initData, then the users table ----------
+/**
+ * The one credential check for the studio. Each failure carries a stable reason so the
+ * studio can tell "reload Telegram" from "you need an invite" (the gate's own reason)
+ * without matching on prose.
+ */
+const INITDATA_REASONS: Record<string, string> = {
+  'no hash': 'initdata_no_hash',
+  'bad hash': 'initdata_bad_hash',
+  expired: 'initdata_expired',
+  'no user': 'initdata_no_user',
+  'bad user': 'initdata_bad_user',
+};
+
 app.use('/studio/api/*', async (c, next) => {
   const header = c.req.header('authorization') ?? '';
-  if (!header.startsWith('tma ')) return c.json({ error: 'open the studio from Telegram' }, 401);
+  if (!header.startsWith('tma ')) return c.json({ error: 'open the studio from Telegram', reason: 'initdata_missing' }, 401);
   const r = await verifyInitData(header.slice(4), c.env.TELEGRAM_BOT_TOKEN);
-  if (!r.ok) return c.json({ error: `initData ${r.reason}` }, 401);
-  // An allowlist, never open registration: there is real Gmail access behind this door.
-  // TELEGRAM_ALLOWED_IDS, or TELEGRAM_OWNER_ID alone when that is unset. A 403 here
-  // touches no object, so an unlisted account cannot even probe for one.
-  if (!studioAllowed(c.env, r.user.id)) return c.json({ error: 'not the owner' }, 403);
+  if (!r.ok) {
+    return c.json({ error: `initData ${r.reason}`, reason: INITDATA_REASONS[r.reason] ?? 'initdata_invalid' }, 401);
+  }
   c.set('telegramUserId', r.user.id);
-  c.set('ownerId', ownerForTelegram(r.user.id, c.env.TELEGRAM_OWNER_ID));
   await next();
 });
 
-app.get('/studio/api/me', (c) => c.json({ userId: c.get('telegramUserId') }));
+/**
+ * Redeeming is the one studio route a not-yet-registered account has to reach, so the
+ * gate below skips it by path — the same carve-out the lens group uses for /api/lens/pair.
+ * It stays under /studio/api so the studio's base URL, CORS and `tma` header are unchanged,
+ * and it verifies initData above like every other route. Nothing else is exempt.
+ */
+const INVITE_REDEEM_PATH = '/studio/api/invite/redeem';
+
+/**
+ * The door: one rule, the users table. The owner is in it because TELEGRAM_OWNER_ID seeded
+ * a row, and everyone else is in it because a code was redeemed — the request-time check
+ * is identical, so there is no bypass to leave on and no order of conditions to get wrong.
+ * A 403 here touches no device object.
+ */
+app.use('/studio/api/*', async (c, next) => {
+  if (c.req.path === INVITE_REDEEM_PATH) return next();
+  const user = await registry(c.env).user(String(c.get('telegramUserId')));
+  if (!user) return c.json({ error: 'invite required', reason: 'invite_required' }, 403);
+  c.set('admin', user.admin);
+  c.set('source', user.source);
+  c.set('ownerId', ownerForTelegram(c.get('telegramUserId'), c.env.TELEGRAM_OWNER_ID));
+  await next();
+});
+
+app.get('/studio/api/me', (c) => c.json({
+  userId: c.get('telegramUserId'),
+  owner: c.get('ownerId'),
+  admin: c.get('admin'),
+  source: c.get('source'),
+}));
+
+/**
+ * Minting is the admin row's, and only the admin row's: TELEGRAM_OWNER_ID is seeded with
+ * `admin` and every other row is written with `admin` false. One code per call:
+ * a queue of judges is a handful of taps, and a batch route would need a count, a cap and
+ * a list response to save those taps — the small route is worth more than the typing.
+ */
+app.post('/studio/api/invites', async (c) => {
+  const r = await registry(c.env).mintInvite(String(c.get('telegramUserId')));
+  if ('error' in r) return c.json({ error: 'only the owner can mint invite codes', reason: 'not_admin' }, 403);
+  return c.json({ code: r.code, expiresAt: r.expiresAt });
+});
+
+/**
+ * Registration, from the account's side: verified initData plus the code, and the code
+ * plus the initData id is the whole state change. Invite failures use `invite_*` reasons
+ * and their own copy, so a screen showing an invite box never shows a pairing code's
+ * "unknown|used|expired" line, and vice versa.
+ */
+const INVITE_ERRORS = {
+  invite_unknown: { status: 404, message: 'that invite code is not one we issued' },
+  invite_used: { status: 409, message: 'that invite code has already been used' },
+  invite_expired: { status: 410, message: 'that invite code has expired, ask for a new one' },
+  invite_rate_limited: { status: 429, message: 'too many wrong invite codes, try again in a few minutes' },
+} as const;
+app.post(INVITE_REDEEM_PATH, async (c) => {
+  const { code } = z.object({ code: z.string().min(1).max(64) }).parse(await c.req.json());
+  const r = await registry(c.env).redeemInvite(String(c.get('telegramUserId')), code);
+  if ('error' in r) {
+    const e = INVITE_ERRORS[r.error];
+    const headers = r.retryAfterMs ? { 'Retry-After': String(Math.ceil(r.retryAfterMs / 1000)) } : undefined;
+    return c.json({ error: e.message, reason: r.error, ...(r.retryAfterMs ? { retryAfterMs: r.retryAfterMs } : {}) }, e.status, headers);
+  }
+  return c.json({ userId: c.get('telegramUserId'), registered: true, alreadyRegistered: r.alreadyRegistered });
+});
 
 /**
  * The studio's live mirror polls this about once a second, so it is a pure read of

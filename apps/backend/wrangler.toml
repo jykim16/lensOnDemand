@@ -50,11 +50,6 @@ DEEPGRAM_MODEL = "nova-3"
 # Local dev keeps working because .dev.vars sets PUBLIC_BASE_URL=http://localhost:8787,
 # and .dev.vars overrides [vars] under `wrangler dev`.
 PUBLIC_BASE_URL = "https://lens-on-demand.jykim16.workers.dev"
-# Not a secret. Who may open the studio: comma separated Telegram ids. Empty falls back
-# to TELEGRAM_OWNER_ID, which is the behaviour before multi-user; adding a person is
-# adding their id here. The legacy owner must stay in the list whenever this is set.
-TELEGRAM_ALLOWED_IDS = ""
-
 [observability]
 enabled = true
 

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WidgetSchema, withDefaults, type Widget } from '@lod/widget-spec';
 import { DeviceObject, HOME_ROWS_MAX, LAUNCH_WINDOW_MS } from '../src/device.js';
 import { signInitData } from '../src/telegram.js';
+import { DeviceRegistry } from '../src/registry.js';
 import { sqlStorage } from './sql.js';
 
 /**
@@ -38,7 +39,15 @@ function harness() {
   const db = new DatabaseSync(':memory:');
   const sql = sqlStorage(db);
   const device = new DeviceObject({ storage: { sql } } as never, ENV as never) as unknown as Device;
-  const env = { ...ENV, DEVICE: { idFromName: (n: string) => n, get: () => device } };
+  // One control object for the whole harness: the studio's door reads its users table.
+  const registry = new DeviceRegistry(
+    { storage: { sql: sqlStorage(new DatabaseSync(':memory:')) } } as never, ENV as never);
+
+  const env = {
+    ...ENV,
+    DEVICE: { idFromName: (n: string) => n, get: () => device },
+    CONTROL: { idFromName: (n: string) => n, get: () => registry },
+  };
   /** The lens's socket, so a push can be read instead of assumed. */
   const send = vi.fn<(message: string) => void>();
   (device as unknown as { sockets: Set<WebSocket> }).sockets.add({ send } as unknown as WebSocket);

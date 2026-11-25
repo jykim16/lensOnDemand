@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Widget } from '@lod/widget-spec';
 import { DeviceObject } from '../src/device.js';
 import { DeviceRegistry } from '../src/registry.js';
-import { LEGACY_OWNER, encodeOwnerState, ownerForTelegram, ownerFromState, studioAllowed } from '../src/owner.js';
+import { LEGACY_OWNER, encodeOwnerState, ownerForTelegram, ownerFromState } from '../src/owner.js';
 import { signInitData } from '../src/telegram.js';
 import { sqlStorage, type TestSql } from './sql.js';
 
@@ -21,7 +21,7 @@ import { sqlStorage, type TestSql } from './sql.js';
 const BOT = '123456:TEST-token';
 const KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 
-/** A: the legacy account, which must keep the object named `owner`. B: a second user. C: not on the list. */
+/** A: the legacy account, which must keep the object named `owner`. B: a second, invited user. C: nobody. */
 const A = 1;
 const B = 2;
 const C = 3;
@@ -30,7 +30,7 @@ const LEGACY_TOKEN = 'legacy-device-token';
 const ENV = {
   OPENAI_API_KEY: 'test', OPENAI_MODEL: 'test', DEEPGRAM_API_KEY: 'test', DEEPGRAM_MODEL: 'test',
   GOOGLE_CLIENT_ID: 'client', GOOGLE_CLIENT_SECRET: 'secret', TELEGRAM_BOT_TOKEN: BOT,
-  TELEGRAM_OWNER_ID: String(A), TELEGRAM_ALLOWED_IDS: `${A},${B}`,
+  TELEGRAM_OWNER_ID: String(A),
   DEVICE_TOKEN: LEGACY_TOKEN, CONNECTIONS_KEY: KEY, PUBLIC_BASE_URL: 'http://localhost:8787',
 };
 
@@ -57,6 +57,11 @@ type Obj = { device: Device; sql: TestSql };
 function harness() {
   const registrySql = sqlStorage(new DatabaseSync(':memory:'));
   const registry = new DeviceRegistry({ storage: { sql: registrySql } } as never, ENV as never);
+  // B is a registered person, not an allowlisted one: the row is the one redeeming a code
+  // writes (invites.test.ts drives that path over HTTP; here B just has to be in).
+  registrySql.exec(
+    'INSERT INTO users (telegram_id, created, source, admin) VALUES (?, ?, ?, 0)', String(B), Date.now(), 'invite',
+  );
   const objects = new Map<string, Obj>();
   /** Every object name the app asked for, so "touched no object" is checkable. */
   const touched: string[] = [];
@@ -122,12 +127,6 @@ describe('owner ids', () => {
     expect(ownerFromState('nope')).toBeNull();
   });
 
-  it('allows TELEGRAM_ALLOWED_IDS, and nothing but TELEGRAM_OWNER_ID when it is unset', () => {
-    expect(studioAllowed({ TELEGRAM_ALLOWED_IDS: '1, 2', TELEGRAM_OWNER_ID: '1' }, A)).toBe(true);
-    expect(studioAllowed({ TELEGRAM_ALLOWED_IDS: '1,2', TELEGRAM_OWNER_ID: '1' }, C)).toBe(false);
-    expect(studioAllowed({ TELEGRAM_ALLOWED_IDS: '  ', TELEGRAM_OWNER_ID: '1' }, A)).toBe(true);
-    expect(studioAllowed({ TELEGRAM_ALLOWED_IDS: '  ', TELEGRAM_OWNER_ID: '1' }, B)).toBe(false);
-  });
 });
 
 describe('the studio door', () => {
@@ -137,7 +136,7 @@ describe('the studio door', () => {
     expect([...h.objects.keys()]).toEqual([LEGACY_OWNER]);
   });
 
-  it('gives a second allowlisted account its own object, empty', async () => {
+  it('gives a second registered account its own object, empty', async () => {
     const h = harness();
     await h.save(A);
     const res = await h.studio(B, '/studio/api/saved');
@@ -146,7 +145,7 @@ describe('the studio door', () => {
     expect([...h.objects.keys()].sort()).toEqual([LEGACY_OWNER, 'tg:2'].sort());
   });
 
-  it('answers 403 to an account off the list and touches no object', async () => {
+  it('answers 403 to an account with no users row and touches no object', async () => {
     const h = harness();
     expect((await h.studio(C, '/studio/api/saved')).status).toBe(403);
     expect(h.touched).toEqual([]);
@@ -179,6 +178,22 @@ describe('device tokens', () => {
     expect(stored).toHaveLength(1);
     expect(stored[0]!.token_hash).not.toBe(token);
     expect(JSON.stringify(h.registrySql.exec('SELECT * FROM devices').toArray())).not.toContain(token);
+  });
+
+  it('lists only live lenses: a revoked one leaves the list and its token stops working', async () => {
+    const h = harness();
+    const pairOne = async () =>
+      (await (await h.studio(B, '/studio/api/devices/pairing', { method: 'POST' })).json() as { code: string }).code;
+    const first = await (await h.pair(await pairOne())).json() as { token: string; deviceId: string };
+    const second = await (await h.pair(await pairOne())).json() as { token: string; deviceId: string };
+    expect(await (await h.studio(B, '/studio/api/devices')).json() as unknown[]).toHaveLength(2);
+
+    expect((await h.studio(B, `/studio/api/devices/${first.deviceId}`, { method: 'DELETE' })).status).toBe(200);
+
+    const listed = await (await h.studio(B, '/studio/api/devices')).json() as { id: string }[];
+    expect(listed.map((d) => d.id)).toEqual([second.deviceId]);
+    expect((await h.lens(first.token, '/api/lens/home')).status).toBe(401);
+    expect((await h.lens(second.token, '/api/lens/home')).status).toBe(200);
   });
 
   it('stops resolving a revoked token on the next request', async () => {

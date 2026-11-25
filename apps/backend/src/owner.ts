@@ -8,7 +8,7 @@
  * Two shapes exist, and only two:
  *   owner        the single-owner build's object, which TELEGRAM_OWNER_ID keeps so
  *                the data already in it is not lost
- *   tg:<id>      every other Telegram account on the studio allowlist
+ *   tg:<id>      every other registered Telegram account
  *
  * The id is also the object's name (`env.DEVICE.idFromName(ownerId)`), so an owner
  * is a tenant by construction: two owners cannot reach one object, because there is
@@ -30,21 +30,6 @@ export const isOwnerId = (s: string): boolean => OWNER.test(s);
 export function ownerForTelegram(id: number | string, legacyTelegramId: string | undefined): string {
   const s = String(id);
   return legacyTelegramId && s === String(legacyTelegramId) ? LEGACY_OWNER : `tg:${s}`;
-}
-
-/**
- * Who may open the studio: TELEGRAM_ALLOWED_IDS (comma separated) when it is set,
- * else TELEGRAM_OWNER_ID alone, which is exactly the behaviour before multi-user.
- * This is a demo with real Gmail access behind it, so it is an allowlist, never open
- * registration: an id that is not listed gets a 403 and touches no object.
- */
-export function studioAllowed(
-  env: { TELEGRAM_ALLOWED_IDS?: string; TELEGRAM_OWNER_ID?: string },
-  telegramId: number | string,
-): boolean {
-  const raw = (env.TELEGRAM_ALLOWED_IDS ?? '').trim() || (env.TELEGRAM_OWNER_ID ?? '');
-  const id = String(telegramId);
-  return raw.split(',').map((s) => s.trim()).filter(Boolean).some((s) => s === id);
 }
 
 const b64url = (s: string) => btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
