@@ -1,6 +1,6 @@
 import {
   applyOp, bodyText, BRIGHTNESS, digitMinutes, hintText, hintVerb, IDS, minuteFrame, pulseBrightness, remainingSec,
-  renderPage, rowToItem, selectionRows, TIMES_UP_PULSE, titleStatus, titleText, usesListBody, type Action,
+  renderPage, rowToItem, TIMES_UP_PULSE, titleStatus, titleText, usesListBody, type Action,
   type PageOptions, type Widget,
 } from '@lod/widget-spec';
 import { EvenDisplay, IMAGE_BUDGET_MS, PreviewDisplay, type Display, type LensInput } from './display.js';
@@ -9,6 +9,7 @@ import {
   type Hint,
 } from './hints.js';
 import { api, deviceToken, LensSocket, type Down, type WidgetResponse } from './net.js';
+import { pageFor } from './selection.js';
 
 /**
  * The glasses app: renders the backend's current widget and turns gestures into
@@ -45,6 +46,8 @@ let imageDigits = new URLSearchParams(location.search).get('digits') !== 'text';
 let pageHasDigits = false;
 /** The minute currently painted in the image, so it is only pushed when it changes. */
 let shownMinute: number | null = null;
+/** Whether the page on glass already carries the time's-up title, so the ticker repaints it once. */
+let expiredOnGlass = false;
 let tickGeneration = 0;
 let pulses = 0;
 /** How long a +1m echo holds the status slot, so the press is visible on glass. */
@@ -74,10 +77,6 @@ function setOnline(up: boolean) {
   void paintIdle();
 }
 
-function clampRow(item: number, items = 0): number {
-  return Math.max(0, Math.min(item, Math.max(0, items - 1)));
-}
-
 /** The item under the firmware's selection border: the wearer acts on that row, not on our anchor. */
 function onGlass(): number {
   return page ? rowToItem(page, row) : 0;
@@ -96,18 +95,19 @@ async function draw(w: Widget | null) {
   const previous = widget;
   widget = w;
   const shown = w ?? idleWidget(idleIndex);
-  const same = previous?.id === shown.id;
   // The selection handoff: our item survives every rebuild of the same widget, and
-  // goes into the page so the renderer can put it back on a row. A new widget starts
-  // on a fresh page, where the firmware's border is back on row 1. A scoreboard's
-  // player count stands in for a checklist's item count.
-  if (!same) row = 0;
-  selected = clampRow(same ? selected : shown.selected ?? 0, selectionRows(shown));
-  page = { ...shown, selected };
+  // goes into the page so the renderer can draw it on the row the border comes back
+  // to. A new widget starts on a fresh page (selection.ts).
+  const drawn = pageFor(previous, shown, selected);
+  page = drawn.page;
+  selected = drawn.page.selected ?? 0;
+  row = drawn.row;
   const now = Date.now();
   const opts = pageOptions();
   const rendered = renderPage(page, now, clockOffset, opts);
   const digits = !!rendered.imageObject?.length;
+  expiredOnGlass = shown.type === 'countdown' && !shown.countdown?.paused
+    && remainingSec(shown, now, clockOffset) <= 0.5;
   // The status slot and the timer's digits are part of the page's identity: a pause,
   // a page turn or a +1m echo changes what the title says without changing the
   // widget's shape, and a timer that starts or stops drawing digits (time's up, a
@@ -120,9 +120,6 @@ async function draw(w: Widget | null) {
     if (!painted && digits) return fallBackToText();
     pageHasDigits = digits;
     shownMinute = digits ? digitMinutes(remainingSec(shown, now, clockOffset)) : null;
-    // SDK 0.0.16 replaces list text only by rebuilding the page, and a rebuild puts
-    // the firmware's border back on row 1, so that is the row the wearer is on again.
-    if (usesListBody(shown)) row = 0;
   } else {
     await display.setText(IDS.body, bodyText(page, now, clockOffset, opts));
   }
@@ -185,7 +182,7 @@ async function tick() {
   if (!w || w.type !== 'countdown') return;
   const now = Date.now();
   const left = remainingSec(w, now, clockOffset);
-  if (left <= 0 && !w.countdown?.paused) return pulseStep(w, now);
+  if (left <= 0 && !w.countdown?.paused) return expiry(w, now);
   // Paused: what is on the glasses is already the remaining time, digits and all.
   if (w.countdown?.paused) return;
   if (!pageHasDigits) {
@@ -202,9 +199,13 @@ async function tick() {
   await display.setText(IDS.body, bodyText(w, now, clockOffset, pageOptions()));
 }
 
-/** Time's up: no speaker or haptics on G2, so the digits pulse at 1 Hz, never all the way off. */
-async function pulseStep(w: Widget, now: number) {
-  if (pageHasDigits) return void draw(w); // the pulse needs text: rebuild, which restarts the ticker
+/**
+ * Time's up: the first tick after zero repaints the page, so the title says so and
+ * the hero digits settle at 00 with the seconds under them; the pulse then only
+ * moves the brightness of that text, because G2 has no speaker or haptics.
+ */
+async function expiry(w: Widget, now: number) {
+  if (!expiredOnGlass) return void draw(w); // that rebuild restarts the ticker
   pulses++;
   const elapsed = pulses * TICK_MS;
   const pulsing = elapsed <= TIMES_UP_PULSE.durationMs;
@@ -384,6 +385,7 @@ async function main() {
     () => hintText(
       widget ? { ...widget, selected: onGlass() } : idleWidget(idleIndex),
       { confirm: pendingConfirm?.label ?? null },
+      Date.now(), clockOffset,
     ),
   );
   socket = new LensSocket(onDown, { onOpen: () => setOnline(true), onClose: () => setOnline(false) });
