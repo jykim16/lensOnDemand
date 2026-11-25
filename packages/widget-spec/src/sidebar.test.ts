@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LIMITS, WIDGET_TYPES, WidgetSchema, withDefaults, type WidgetType } from './index.js';
+import { LIMITS, WIDGET_TYPES, WidgetSchema, applyOp, withDefaults, type WidgetType } from './index.js';
 
 /**
  * The sidebar field of glasses-interaction.md section 2: a widget's own actions on
@@ -18,6 +18,15 @@ const inbox = (sidebar: unknown) => ({
 });
 
 const archive = { op: 'plugin.call', plugin: 'gmail', tool: 'archive', args: { id: '$selected.ref' }, confirm: false };
+
+/** §2's worst case: four actions the author wrote, one the type adds, so the fourth row is `more…`. */
+const fourRows = [
+  { label: 'archive', action: { op: 'item.open' } },
+  { label: 'snooze', action: { op: 'item.open' } },
+  { label: 'flag', action: { op: 'item.toggle' } },
+  { label: 'share', action: { op: 'item.open' } },
+];
+const more = { label: 'more…', action: { op: 'sidebar.more' } };
 
 describe('a widget with a sidebar', () => {
   it('parses with its action rows and no opener of its own', () => {
@@ -130,17 +139,33 @@ describe('defaults yield to a sidebar', () => {
     expect(w.sidebar?.rows).toEqual([{ label: 'take one back', action: { op: 'counter.undo' } }]);
   });
 
-  it('drops the last authored row when the moved one makes five, and still parses', () => {
-    const rows = [
-      { label: 'archive', action: { op: 'item.open' } },
-      { label: 'snooze', action: { op: 'item.open' } },
-      { label: 'flag', action: { op: 'item.toggle' } },
-      { label: 'share', action: { op: 'item.open' } },
-    ];
-    const w = withDefaults(build('countdown', { sidebar: { rows } }));
+  it('gives four authored rows plus the moved action three actions and the more… row', () => {
+    const w = withDefaults(build('countdown', { sidebar: { rows: fourRows } }));
 
-    expect(w.sidebar?.rows.map((r) => r.label)).toEqual(['cancel', 'archive', 'snooze', 'flag']);
-    expect(WidgetSchema.parse(w).sidebar?.rows).toHaveLength(4);
+    expect(w.sidebar?.rows).toEqual([
+      { label: 'cancel', action: { op: 'timer.cancel' } },
+      fourRows[0],
+      fourRows[1],
+      more,
+    ]);
+    expect(WidgetSchema.parse(w).sidebar?.rows).toEqual(w.sidebar?.rows);
+  });
+
+  it('draws nothing over four when one of the four already carries the moved action', () => {
+    const rows = [fourRows[0]!, { label: 'undo', action: { op: 'counter.undo' } }, fourRows[2]!, fourRows[3]!];
+    const w = withDefaults(build('counter', { sidebar: { rows } }));
+
+    expect(w.sidebar?.rows).toEqual(rows);
+  });
+
+  it('keeps the moved action across a second pass, with no second more… row', () => {
+    const once = withDefaults(build('countdown', { sidebar: { rows: fourRows } }));
+    expect(withDefaults(once).sidebar?.rows).toEqual(once.sidebar?.rows);
+  });
+
+  it('runs more… as a no-op, because the lens owns what it does', () => {
+    const w = build('list', { sidebar });
+    expect(applyOp(w, { op: 'sidebar.more' })).toEqual({ widget: w });
   });
 });
 
@@ -159,6 +184,23 @@ describe('a sidebar the schema refuses', () => {
       expect(r.error?.issues[0]?.message).toMatch(/live in the menu/);
     },
   );
+
+  it('takes more… as the last row and refuses it anywhere else', () => {
+    const ok = WidgetSchema.safeParse(inbox({ rows: [{ label: 'archive', action: archive }, more] }));
+    expect(ok.success).toBe(true);
+
+    const early = WidgetSchema.safeParse(inbox({ rows: [more, { label: 'archive', action: archive }] }));
+    expect(early.success).toBe(false);
+    expect(early.error?.issues.map((i) => i.message)).toContain(
+      'sidebar row "more…" is sidebar.more: the overflow row is the last row of a sidebar and nothing follows it',
+    );
+
+    const bound = WidgetSchema.safeParse({ ...inbox(undefined), bindings: { doublePress: { op: 'sidebar.more' } } });
+    expect(bound.success).toBe(false);
+    expect(bound.error?.issues.map((i) => i.message)).toContain(
+      'doublePress is bound to sidebar.more: `more…` is the sidebar\'s overflow row, not an action',
+    );
+  });
 
   it('rejects a widget that spends its double click on its own action instead of the sidebar', () => {
     const r = WidgetSchema.safeParse({
