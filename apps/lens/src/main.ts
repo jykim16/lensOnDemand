@@ -10,7 +10,7 @@ import {
 import { GestureHold } from './hold.js';
 import { api, deviceToken, LensSocket, type Down, type WidgetResponse } from './net.js';
 import { pageFor } from './selection.js';
-import { gestureAction, menuId, menuPick, takesFrame } from './ui.js';
+import { gestureAction, liveConfirm, menuId, menuPick, takesFrame } from './ui.js';
 import { matchVoice } from './voice.js';
 
 /**
@@ -52,14 +52,18 @@ let online = true;
 /** Gestures made while a widget change is on its way, delivered to the widget that lands. */
 const held = new GestureHold();
 let idleIndex = 0;
-type Confirm = {
-  gesture?: 'press' | 'doublePress' | 'swipeUp' | 'swipeDown';
-  menuItemId?: number;
+/** Which widget asked for this confirm; the prompt is never honoured against another. */
+type Confirm = { widgetId: string } & (
+  | { gesture: 'press' | 'doublePress' | 'swipeUp' | 'swipeDown'; menuItemId?: undefined }
+  | { menuItemId: number; gesture?: undefined }
+) & {
   label?: string;
   /** The prompt waits on Reset, which the lens applies itself once it is answered. */
   reset?: boolean;
 };
 let pendingConfirm: Confirm | null = null;
+/** The prompt the wearer can still answer: the one the widget on glass asked for. */
+const currentConfirm = () => liveConfirm(pendingConfirm, widget);
 /** The countdown's hero digits are an image the glass paints slowly; `?digits=text` opts out. */
 let imageDigits = new URLSearchParams(location.search).get('digits') !== 'text';
 /** What the page on the glasses is: image digits, or the 27 px text timer. */
@@ -112,9 +116,10 @@ function onGlass(): number {
 
 /** What the renderer is allowed to draw for what is on screen right now. */
 function pageOptions(): PageOptions {
+  const confirm = currentConfirm();
   return {
     status: liveEcho(),
-    ...(pendingConfirm?.label ? { confirm: pendingConfirm.label } : {}),
+    ...(confirm?.label ? { confirm: confirm.label } : {}),
     ...(imageDigits ? {} : { digits: 'text' as const }),
     // Home is not a widget, so it gets no menu: a menu press there does nothing.
     menu: !!widget,
@@ -256,7 +261,9 @@ async function accept(r: WidgetResponse) {
   // A held state ends with the work it described; a flash about this widget stays
   // readable even when the answer arrives a beat later (an error frame and the
   // action's own response race each other).
-  if (r.widget?.id !== widget?.id) { hints.clear(); clearEcho(); closedId = null; } else hints.release();
+  // A confirm prompt belongs to the widget that asked for it: a new one on glass must not
+  // inherit "tap again to reset", or the next tap would reset something never asked about.
+  if (r.widget?.id !== widget?.id) { hints.clear(); clearEcho(); closedId = null; pendingConfirm = null; } else hints.release();
   await draw(r.widget);
   // The page for the new widget is on glass, so a gesture made while it was on its way
   // can be delivered now: routed afresh against the widget the wearer can see.
@@ -291,7 +298,7 @@ async function runRow(row: MenuRow, itemId: number) {
     case 'widget.reset':
       // Reset destroys what the wearer has done, so it confirms first, and the prompt
       // names its own action (render.ts confirmHint: "tap again to reset · 2× cancel").
-      pendingConfirm = { menuItemId: itemId, label: row.label, reset: true };
+      pendingConfirm = { widgetId: widget.id, menuItemId: itemId, label: row.label, reset: true };
       return hints.refresh();
     case 'widget.close': return closeNow(itemId);
   }
@@ -368,7 +375,7 @@ const beat = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
  * where the wearer asks for one in so many words.
  */
 async function onVoice(text: string) {
-  const turn = matchVoice(text, widget, { confirming: !!pendingConfirm });
+  const turn = matchVoice(text, widget, { confirming: !!currentConfirm() });
   hints.flash(HINTS.heard(text)); // what was heard, before what happened
   await beat(ECHO_BEAT_MS);
   switch (turn.kind) {
@@ -423,7 +430,7 @@ async function sayOp(action: Action) {
 
 /** Answer the confirm prompt on glass the way a click does. */
 async function answerConfirm(confirmed: boolean) {
-  const p = pendingConfirm;
+  const p = currentConfirm();
   pendingConfirm = null;
   if (!p) return;
   if (!confirmed) return draw(widget);
@@ -458,7 +465,7 @@ async function onInput(i: LensInput) {
   const gesture = i.gesture;
   if (i.selected != null) row = i.selected;
 
-  if (pendingConfirm) {
+  if (currentConfirm()) {
     if (gesture === 'press') return answerConfirm(true);
     return answerConfirm(false); // any other gesture cancels
   }
@@ -522,7 +529,9 @@ async function send(body: SendBody, at = selected) {
     if (r.needsConfirm) {
       // A confirmation re-runs the action that asked for it, not whatever a bare
       // press is bound to.
-      pendingConfirm = { ...(body.menuItemId != null ? { menuItemId: body.menuItemId } : { gesture: body.gesture ?? 'press' }), label: confirmLabel(body) };
+      pendingConfirm = body.menuItemId != null
+        ? { widgetId: widget.id, menuItemId: body.menuItemId, label: confirmLabel(body) }
+        : { widgetId: widget.id, gesture: body.gesture ?? 'press', label: confirmLabel(body) };
       hints.refresh();
       return;
     }
@@ -614,7 +623,7 @@ async function main() {
     () => (widget
       ? hintText(
         { ...widget, selected: onGlass() },
-        { confirm: pendingConfirm?.label ?? null },
+        { confirm: currentConfirm()?.label ?? null },
         Date.now(), clockOffset,
       )
       : homeHint()),
