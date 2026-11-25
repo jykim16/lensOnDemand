@@ -43,11 +43,14 @@ function guide(deps: AgentDeps): string {
     'is a clock; "start a stopwatch" is a stopwatch.',
     'A list opens the selected row only when every item carries a ref from a tool and the widget has a source;',
     'bind press to {op:"item.open"} only then. A list you write yourself has no refs, so never bind item.open on it.',
-    'Flashcards, study cards and quizzes are question-and-answer pairs: a reader with one page per side, so a',
-    'question is one block and its answer is the next block ("Q: what is 7 × 8?" then "A: 56" as its own block),',
-    'then the next question. A blank line separates pages, so never put a question and its answer in the same',
-    'block. Bind swipeDown to {op:"page.next"} and swipeUp to {op:"page.prev"}: a swipe turns the card over.',
-    'Never send only the questions or only the answers.',
+    'Flashcard decks, study cards and quiz cards are a list whose items are the cards (each row labels the question)',
+    'plus a sidebar that answers them: one sidebar row per card, its open.body carrying the answer (open.pages when it is',
+    'long), so the answer is one double click and a press away instead of sitting under its question. Put the answer\'s',
+    'prose inline in open, never a plugin ref or a tool call: a row that points at a tool opens nothing. A deck is 1 to',
+    `${LIMITS.sidebarRows} cards because the panel draws ${LIMITS.sidebarRows} rows, and "math flashcards" is a deck like any`,
+    'other. Never bind doublePress on a widget with a sidebar: a double click opens and closes it. Keep the reader for long',
+    'prose that will not fit one panel (an article, notes, a summary), never for cards, and never give a plain list,',
+    'checklist, counter or countdown a sidebar.',
     'For a scorekeeper, tally or points board (players, teams, rounds, two names like "keep score, me vs Sam") use a',
     'list: one item per player with a start value, press bound to {op:"item.add",delta:1} and doublePress to',
     '{op:"item.add",delta:-1}. item.add acts on the row the wearer has selected and the lens moves that selection',
@@ -60,9 +63,9 @@ function guide(deps: AgentDeps): string {
     deps.current ? `The widget on screen now (for follow-ups like "add a minute"): ${JSON.stringify(deps.current)}` : '',
     deps.refine
       ? 'This is a refinement of that draft, not a new widget. Change only what the instruction names and return the whole ' +
-        'widget again. Keep its type, its bindings, its menu actions, its source and its item refs exactly as they are unless ' +
-        'the instruction changes what the widget does, and keep every label and value nobody asked about. If the instruction ' +
-        'cannot apply to this widget, return it unchanged and say why in description.'
+        'widget again. Keep its type, its bindings, its sidebar rows, its menu actions, its source and its item refs exactly ' +
+        'as they are unless the instruction changes what the widget does, and keep every label and value nobody asked ' +
+        'about. If the instruction cannot apply to this widget, return it unchanged and say why in description.'
       : '',
     'Fill triggers with 2 to 4 short things the wearer could say to ask for this widget ("keep score", "quiz me",',
     '"ten minute timer"): they must fit this widget and its content, never its type in general, and never repeat its',
@@ -98,9 +101,10 @@ export function buildAgent(deps: AgentDeps) {
 
 /**
  * The agent's output has no pages field, so a reader arrives as body text, and the
- * wearer flips a reader one page at a time. The guidance writes a flashcard as blocks
- * separated by blank lines, so make each block a page: the answer then waits a swipe
- * away instead of sitting on screen under its question.
+ * wearer flips a reader one page at a time. The guidance can still write prose as blocks
+ * separated by blank lines, so make each block a page: a paragraph then waits a swipe
+ * away instead of sitting on screen under the one before it. Cards are not written this
+ * way any more — a deck's answers live in its sidebar, where a page cannot reach them.
  */
 function readerPages(w: Widget): Widget {
   if (w.type !== 'reader' || !w.body || w.pages?.length) return w;

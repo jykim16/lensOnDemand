@@ -154,6 +154,27 @@ describe('defaults yield to a sidebar', () => {
     expect(w.bindings.press).toEqual({ op: 'item.add', delta: 1 });
   });
 
+  it('adds no row to a deck whose rows are peeks, and still moves a capability nothing else reaches', () => {
+    // A deck: cards whose press opens a card's prose, and a panel of answer rows. The double
+    // click that popped the prose is the prose's own gesture (§4.4), so the panel gains no
+    // `close` row it never had, and the deck keeps exactly the rows it authored.
+    const deck = build('list', {
+      items: [
+        { id: 'i0', label: '7 × 8', open: { title: '7 × 8', body: '56' } },
+        { id: 'i1', label: '9 × 6', open: { title: '9 × 6', body: '54' } },
+      ],
+      sidebar: { rows: [{ label: 'card 1', open: { title: '7 × 8', body: '56' } }] },
+    });
+    const w = withDefaults(deck);
+    expect(w.sidebar?.rows).toEqual([{ label: 'card 1', open: { title: '7 × 8', body: '56' } }]);
+    expect(w.bindings.press).toEqual({ op: 'view.open' });
+    expect(w.bindings.doublePress).toBeUndefined();
+
+    // The other direction: a capability the panel is the only place left to reach still moves.
+    const counter = withDefaults(build('counter', { sidebar }));
+    expect(counter.sidebar?.rows[0]).toEqual({ label: 'undo', action: { op: 'counter.undo' } });
+  });
+
   it('adds no duplicate when a row already carries that action', () => {
     const authored = build('counter', { sidebar: { rows: [{ label: 'take one back', action: { op: 'counter.undo' } }] } });
     const w = withDefaults(authored);

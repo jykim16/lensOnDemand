@@ -1,6 +1,6 @@
 import {
   COUNTER_LIST_MIN, LIFECYCLE_OPS, LIMITS, SIDEBAR_MORE_LABEL,
-  type Gesture, type Sidebar, type Widget, type WidgetType,
+  type Action, type Gesture, type Sidebar, type Widget, type WidgetType,
 } from './schema.js';
 import { CHILD_BINDINGS, PEEK_BINDINGS } from './render/child.js';
 import { figureMode } from './render/watch.js';
@@ -113,6 +113,14 @@ const canonical = (v: unknown): string =>
   );
 
 /**
+ * The ops the page already reaches without a row: a press opens a row's prose and the
+ * double click that pops it is the prose's own gesture (§4.4), so neither becomes a row
+ * when a sidebar takes the widget's double click. Only a capability the panel is the last
+ * place to reach — a counter's undo, a score's minus — moves onto a row (§4.7).
+ */
+const NAVIGATION_OPS: readonly Action['op'][] = ['view.open', 'view.close'];
+
+/**
  * The gestures the screen on glass answers to, which is the widget's defaults unless a
  * child view is open: a child is prose, so the press turns its page and the double click
  * is the way out. One function, read by the renderer's hint band, the lens's routing and
@@ -155,9 +163,14 @@ export function withDefaults(w: Widget): Widget {
   // Save, Reset and Close are the other exception, because they are never sidebar rows: the
   // menu already carries them, in its own constant order, so a countdown's Reset loses its
   // gesture and keeps its home rather than becoming a row the schema refuses.
+  //
+  // And the page's own navigation is never a row: a deck whose press opens a card's prose
+  // keeps that prose's double click, so a row for `close` would be a row the widget never
+  // had and the wearer never needs.
   const rows = w.sidebar.rows;
   const reached = Object.values(rest).some((action) => canonical(action) === canonical(doublePress));
-  const keepable = !!doublePress && !reached && !LIFECYCLE_OPS.includes(doublePress.op);
+  const keepable = !!doublePress && !reached && !LIFECYCLE_OPS.includes(doublePress.op)
+    && !NAVIGATION_OPS.includes(doublePress.op);
   // A row that peeks carries no action, and the moved double click is always an action, so
   // only a row with one can already be the action being moved.
   const moved = keepable && !rows.some((r) => canonical(r.action) === canonical(doublePress))
