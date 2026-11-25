@@ -117,14 +117,14 @@ function matchRow(said: string[], w: Widget): MenuRow | null {
  */
 function matchSidebarRow(said: string[], rows: SidebarRow[]): { at: number; row: SidebarRow } | null {
   for (const row of rows) {
-    if (row.action.op !== 'sidebar.more' && labelMatches(said, row.label)) return { at: rows.indexOf(row), row };
+    if (row.action?.op !== 'sidebar.more' && labelMatches(said, row.label)) return { at: rows.indexOf(row), row };
   }
   return null;
 }
 
 /** The overflow row, when the utterance names nothing else. */
 function matchMore(said: string[], rows: SidebarRow[]): { at: number; row: SidebarRow } | null {
-  const more = rows.find((r) => r.action.op === 'sidebar.more');
+  const more = rows.find((r) => r.action?.op === 'sidebar.more');
   return more && labelMatches(said, more.label) ? { at: rows.indexOf(more), row: more } : null;
 }
 

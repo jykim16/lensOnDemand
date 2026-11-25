@@ -65,7 +65,7 @@ describe('the sidebar is four fixed rows', () => {
     const labels = renderPage(withMore, now, 0, { sidebar: true }).listObject?.find((l) => l.containerID === 5)?.itemContainer.itemName;
     expect(labels?.[3]).toBe('more…');
     // A sidebar that is all actions gets no overflow row from the renderer either.
-    expect(sidebarRows(labelled(4)).map((r) => r.action.op)).toEqual(['item.add', 'item.add', 'item.add', 'item.add']);
+    expect(sidebarRows(labelled(4)).map((r) => r.action?.op)).toEqual(['item.add', 'item.add', 'item.add', 'item.add']);
   });
 
   it('measures labels into the panel width, keeping whole words', () => {

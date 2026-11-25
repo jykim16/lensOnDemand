@@ -712,10 +712,13 @@ async function runSidebarRow(at: number) {
   // it was.
   const point = rowPoint(picked);
   if (point) return openRow(point);
-  if (picked.action.op === 'sidebar.more') {
+  if (picked.action?.op === 'sidebar.more') {
     await closeSidebar();
     return hints.flash(HINTS.result(SIDEBAR_RESULT.more), LIFECYCLE_REPORT_MS.done);
   }
+  // A row that carries neither an action nor a point draws and runs nothing; the schema refuses
+  // it, and a row like that reaching the lens is still not a press worth sending anywhere.
+  if (!picked.action) return;
   // A row speaks the same action language as the menu and the mic, so it goes out the
   // same way: the plugin runs it, and a confirm is asked through the same prompt.
   return send({ op: picked.action });

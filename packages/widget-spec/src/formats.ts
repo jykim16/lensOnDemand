@@ -177,18 +177,26 @@ export function cellAlignFor(name: string | null, domain?: Domain): CellAlign {
   return 'trail';
 }
 
-/** The name of the format a row draws with, named or derived. Null when it draws no cell. */
-export function formatNameFor(item: Item, domain = itemDomain(item)): string | null {
-  return item.format ?? defaultFormat(domain) ?? null;
+/**
+ * The name of the format a row draws with: the row's own when it names one, else the
+ * widget's (`format`, which a sidebar row can point, §4.7), else the one its domain
+ * implies. Null when it draws no cell.
+ */
+export function formatNameFor(item: Item, domain = itemDomain(item), widgetFormat?: string): string | null {
+  if (item.format) return item.format;
+  // A name the registry does not know is not a format, so it falls through to the domain's.
+  if (widgetFormat && formatNamed(widgetFormat)) return widgetFormat;
+  return defaultFormat(domain) ?? null;
 }
 
 /**
  * A row's cell text, in `width` pixels: the row's own format when it names one, else the
- * one its domain implies, else the value as it stands. Always already fitted.
+ * widget's, else the one its domain implies, else the value as it stands. Always already
+ * fitted.
  */
-export function cellText(item: Item, width: number, domain = itemDomain(item)): string {
+export function cellText(item: Item, width: number, domain = itemDomain(item), widgetFormat?: string): string {
   const value = itemValue(item);
-  const formatter = formatNamed(item.format) ?? formatNamed(defaultFormat(domain));
+  const formatter = formatNamed(item.format) ?? formatNamed(widgetFormat) ?? formatNamed(defaultFormat(domain));
   if (!formatter) return value == null ? '' : fit(String(value), width);
   return formatter(value, { width, domain, item });
 }

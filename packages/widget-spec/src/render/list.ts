@@ -1,7 +1,7 @@
 import { getTextWidth } from '@evenrealities/pretext';
 import { isDone, itemDomain, itemValue, rowDomain } from '../domains.js';
-import { BRIGHTNESS } from '../lens-style.js';
-import { COUNTER_LIST_MIN, type Item, type Widget } from '../schema.js';
+import { BRIGHTNESS, NO_ROWS_LINE } from '../lens-style.js';
+import { COUNTER_LIST_MIN, type Item, type Value, type Widget } from '../schema.js';
 import { CELL_PLACEHOLDER, cellAlignFor, cellText, formatNameFor } from '../formats.js';
 import type { Component, ListBox, Region } from './regions.js';
 import { INDICATOR_MAX_PX, INNER_W, LINE_HEIGHT, LIST_ROW_PX, innerWidth, listRowsIn, textBoxIn } from './regions.js';
@@ -55,14 +55,48 @@ export function rowsHost(w: Widget): RowHost | null {
 }
 
 /**
- * Display order of the rows. Items are drawn in the order they were given, always: the
- * text host keeps its own border, so nothing has to be rotated to keep it in place. A
- * counter board is a firmware list, so its selected player is drawn first, where the
+ * Display order of the rows: the wearer's own view of them (widget-types.md §4.7). By
+ * default that is the order they were given — the text host keeps its own border, so
+ * nothing has to be rotated to keep it in place — and it becomes a subset in a different
+ * order when a sidebar's `select` hook has pointed `filter` or `sort`:
+ *
+ * - `filter` keeps the rows whose value is that value, so `work` shows the work rows;
+ * - `sort: 'name'` orders by label and `sort: 'value'` by value; a name this presenter
+ *   does not know leaves the order the author gave.
+ *
+ * Everything that draws or routes rows goes through here — the labels, the window, the
+ * page's display-to-item map — so a filtered list is one list and not two answers.
+ *
+ * A counter board is a firmware list, so its selected player is drawn first, where the
  * firmware will put the border (counterOrder).
  */
 export function itemOrder(w: Widget): number[] {
   if (w.type === 'counter') return counterOrder(w);
-  return (w.items ?? []).map((_, i) => i);
+  const items = w.items ?? [];
+  const gave = items.map((_, i) => i);
+  const kept = w.filter == null
+    ? gave
+    : gave.filter((i) => {
+      const value = itemValue(items[i]!);
+      return value != null && String(value) === w.filter;
+    });
+  return sortOrder(w.sort, kept, items);
+}
+
+/** `name` orders by label, `value` by the row's value; anything else keeps the authored order. */
+function sortOrder(sort: string | undefined, order: number[], items: Item[]): number[] {
+  const key = sort?.toLowerCase();
+  if (key === 'name') return [...order].sort((a, b) => items[a]!.label.localeCompare(items[b]!.label));
+  if (key !== 'value') return order;
+  const at = (i: number) => itemValue(items[i]!);
+  // A row with no value sorts last: it is not smaller than zero, it is not a number at all.
+  return [...order].sort((a, b) => {
+    const [x, y] = [at(a), at(b)];
+    if (x == null) return y == null ? 0 : 1;
+    if (y == null) return -1;
+    if (typeof x === 'number' && typeof y === 'number') return x - y;
+    return String(x).localeCompare(String(y));
+  });
 }
 
 /** Display row -> index in widget.items. */
@@ -193,12 +227,13 @@ function listLabels(w: Widget, region: Region, loading: boolean): string[] {
   const items = w.items ?? [];
   const order = itemOrder(w);
   const rowW = rowTextWidth(innerWidth(region));
-  const scores = items.map((it) => (itemValue(it) == null ? '' : String(itemValue(it))));
+  const scores = order.map((i) => (itemValue(items[i]!) == null ? '' : String(itemValue(items[i]!))));
   const blank = loading && scores.some(Boolean) ? DATA_PLACEHOLDER : '';
   if (!blank && !scores.some(Boolean)) return order.map((i) => listRow(w, items[i], '', 0, rowW));
   const shown = blank ? scores.map(() => blank) : scores;
-  const column = Math.min(rowW, Math.max(...items.map((it) => getTextWidth(it.label))) + 2 * SPACE_PX + Math.max(...shown.map((s) => getTextWidth(s))));
-  return order.map((i) => listRow(w, items[i], shown[i] ?? '', column, rowW));
+  const widest = (texts: string[]) => Math.max(0, ...texts.map((t) => getTextWidth(t)));
+  const column = Math.min(rowW, widest(order.map((i) => items[i]!.label)) + 2 * SPACE_PX + widest(shown));
+  return order.map((i, at) => listRow(w, items[i], shown[at] ?? '', column, rowW));
 }
 
 /**
@@ -208,9 +243,9 @@ function listLabels(w: Widget, region: Region, loading: boolean): string[] {
  * never moved.
  */
 export function rowWindow(w: Widget, rowsIn: number): number {
-  const total = w.items?.length ?? 0;
+  const total = itemOrder(w).length;
   if (total <= rowsIn) return 0;
-  const border = Math.min(total - 1, Math.max(0, w.selected ?? 0));
+  const border = itemRow(w, w.selected ?? 0);
   return Math.min(Math.max(0, border - (rowsIn - 1)), total - rowsIn);
 }
 
@@ -221,7 +256,9 @@ export function rowWindow(w: Widget, rowsIn: number): number {
  */
 function rowCell(w: Widget, it: Item, width: number, loading: boolean, domain = rowDomain(w, it)): string {
   if (loading && domain && domain.kind !== 'bool') return CELL_PLACEHOLDER;
-  return cellText(it, width, domain);
+  // The widget's own `format` is the cell the whole list was pointed at (§4.7, "which value
+  // the cell shows"); a row that names its own format still wins, because it is the row's own.
+  return cellText(it, width, domain, w.format);
 }
 
 /**
@@ -259,20 +296,24 @@ function trailLine(prefix: string, cell: string, width: number): string {
  */
 export function textHostRows(w: Widget, region: Region): string[] {
   const items = w.items ?? [];
-  if (!items.length) return [];
+  const order = itemOrder(w);
+  if (!order.length) return [];
   const width = innerWidth(region);
   const rowsIn = hostRowsIn(region);
   const start = rowWindow(w, rowsIn);
-  const visible = items.slice(start, start + rowsIn);
+  const visible = order.slice(start, start + rowsIn).map((i) => items[i]!);
   const loading = (w.dataState?.state ?? 'ready') === 'loading';
   const mark = glyphFor('cursor');
   const markW = getTextWidth(mark) + SPACE_PX;
   const domains = visible.map((it) => rowDomain(w, it));
   const cells = visible.map((it, i) => rowCell(w, it, width, loading, domains[i]));
-  const aligns = visible.map((it, i) => cellAlignFor(formatNameFor(it, domains[i]), domains[i]));
+  const aligns = visible.map((it, i) => cellAlignFor(formatNameFor(it, domains[i], w.format), domains[i]));
   const trailW = Math.min(Math.floor(width * 0.4), Math.max(0, ...cells.map((c, i) => (aligns[i] === 'trail' ? getTextWidth(c) : 0))));
+  // The border is the widget's selected row, wherever the order has put it; a row a filter
+  // has hidden cannot hold it, and the window's first row does instead.
+  const border = Math.min(order.length - 1, itemRow(w, w.selected ?? 0));
   return visible.map((it, i) => {
-    const selected = start + i === Math.min(items.length - 1, Math.max(0, w.selected ?? 0));
+    const selected = start + i === border;
     const cell = cells[i] ?? '';
     const prefix = padTo(selected ? mark : '', markW);
     if (aligns[i] === 'trail') {
@@ -338,7 +379,8 @@ export const listComponent: Component = {
             value: typeof itemValue(it) === 'number' ? (itemValue(it) as number) : undefined,
           })));
         }
-        return items.length ? `${Math.min(items.length, itemRow(w, w.selected ?? 0) + 1)}/${items.length}` : '';
+        const total = itemOrder(w).length;
+        return total ? `${Math.min(total, itemRow(w, w.selected ?? 0) + 1)}/${total}` : '';
       }
     }
   },
@@ -349,7 +391,7 @@ export const listComponent: Component = {
    */
   overflow({ widget: w }, region) {
     if (rowsHost(w) === 'text') {
-      const total = w.items?.length ?? 0;
+      const total = itemOrder(w).length;
       const rows = hostRowsIn(region);
       if (total <= rows) return [false, false];
       const start = rowWindow(w, rows);
@@ -364,6 +406,11 @@ export const listComponent: Component = {
   },
   draw(region, state) {
     const w = state.widget;
+    // A filter that matches nothing leaves no rows to draw, and a container with none draws
+    // as a blank panel: one secondary line says the list is empty rather than broken (§2).
+    if (w.type !== 'counter' && w.items?.length && !itemOrder(w).length) {
+      return { text: textBoxIn(region, NO_ROWS_LINE, BRIGHTNESS.secondary, true) };
+    }
     // A scoreboard of two is prose, not a list: it has a swipe per player, so it draws
     // the same rows as text and the firmware's border stays out of it.
     if (w.type === 'counter' && !usesListBody(w)) {

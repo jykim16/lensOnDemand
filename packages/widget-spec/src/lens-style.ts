@@ -222,6 +222,13 @@ export const SIDEBAR_RESULT = { more: `menu${HINT_SEPARATOR}for more actions` } 
  */
 export const SIDEBAR_VERBS = { go: 'go', close: 'close', back: 'back' } as const;
 
+/**
+ * A component with no rows to draw: a list whose filter matched nothing. It is not a failure
+ * and not a spinner — the wearer chose a filter and the answer is that nothing is in it — so
+ * it is one secondary line, the same posture as `loading` (widget-types.md §2).
+ */
+export const NO_ROWS_LINE = 'nothing here';
+
 /** A widget-open utterance that names no action: the widget is left alone and says so. */
 export const NO_MATCH_RESULT = `${GLYPHS.error.glyph} nothing here for that${HINT_SEPARATOR}menu`;
 
