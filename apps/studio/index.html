@@ -126,7 +126,31 @@
       .chips { display: flex; flex-wrap: wrap; gap: 6px; }
       .chips .chip { border: 1px solid transparent; background: var(--bg); color: var(--text); font: 15px/20px system-ui; }
       .chips .chip[aria-pressed="false"] { background: transparent; border-color: var(--separator); color: var(--text-2); }
+      /* The rehearsal's furniture: the same keys and menu rows the glasses draw. */
+      .menu-block { margin-top: 12px; }
+      .menu-rows { display: flex; flex-wrap: wrap; gap: 6px; }
+      .menu-row { border: 1px solid var(--separator); border-radius: 8px; padding: 6px 10px;
+        background: var(--surface); color: var(--text); font: 15px/20px system-ui; }
+      .menu-row:active { background: var(--bg); }
+      .notice { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--bg);
+        font-size: 13px; line-height: 18px; color: var(--text); }
+      .add-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+      .add-row input { margin: 0; }
+      .add-row .btn { flex: none; }
+      .chip-wrap { display: inline-flex; align-items: center; border-radius: 8px; background: var(--bg); }
+      .chips .chip-wrap .chip { padding-right: 4px; background: transparent; }
+      .chip-x { border: 0; background: transparent; color: var(--text-2); font: 17px/20px system-ui; padding: 2px 6px 2px 0; }
+      .chip-clash { font-size: 11px; line-height: 20px; color: var(--danger); padding-right: 8px; }
+      .chip-input { width: auto; min-width: 8ch; margin: 0; padding: 2px 8px; border-radius: 8px;
+        font: 15px/20px system-ui; }
+      .more-chip { border: 1px dashed var(--separator); background: transparent; color: var(--text-2); }
+      .diff { margin: 10px 0 0; font-size: 15px; line-height: 20px; }
+      .diff-label { display: block; margin-top: 6px; font: 600 11px/16px system-ui; letter-spacing: .5px;
+        text-transform: uppercase; color: var(--section-label); }
+      .diff-old { color: var(--text-2); text-decoration: line-through; }
+      .diff-new { color: var(--text); }
       .hint { margin: 8px 0 0; font-size: 13px; line-height: 18px; color: var(--text-2); }
+      .hint[data-fallback="true"] { color: var(--danger); }
       .saved { margin: 12px 0 0; font-size: 15px; line-height: 20px; font-weight: 600; color: var(--accent); }
       .spec summary { font-size: 13px; line-height: 18px; color: var(--text-2); }
 

@@ -214,6 +214,38 @@ Screens, per the design doc:
 - **Connections:** every plugin with its status and Connect or Disconnect, drawn from
   the plugin manifests so a new plugin needs no studio code. Built.
 
+### Create: the draft, its phrases, and the rehearsal
+
+`src/draft.ts` holds the create flow's logic with no DOM — phrases, the menu, the
+rehearsal and the refine box — so `test/draft.test.ts` drives all of it against a fake
+transport. `src/create.ts` draws it; `main.ts` only mounts it.
+
+- **Phrases come from the drafter.** `POST /draft` returns `triggers` for the widget it
+  just built, and those are the chips. The per-type table in `draft.ts`
+  (`FALLBACK_TRIGGERS`) is reached only when the answer has no such field at all — an
+  older Worker — and the screen labels it as a fallback when it is. An empty
+  `triggers: []` is the drafter saying none fit, so it does not fall back.
+- **A phrase is the wearer's spoken words**: `normalize()` from widget-spec (lowercase,
+  no punctuation, one space), deduplicated, never the widget's own name, at most ten and
+  one breath long. A phrase another saved widget already answers to is refused with
+  that widget's name, never dropped silently.
+- **Anything editable stays drawable.** A name is checked with the renderer's own
+  `fitWords()` against the title band minus the state indicator's 40% cap, so a name
+  the glass would truncate cannot be saved.
+- **The rehearsal is the lens.** The same `renderPage()`/`drawLensPage()` page, the
+  same menu in the lens's order (`widget.menu`, then `Save`, `Reset`, `Close` from
+  `LIFECYCLE_LABELS`), the same band lines (`confirmHint` via `PageOptions.confirm`,
+  `LIFECYCLE_RESULT` for `saved · <name>` and `nothing to reset`). Gestures and the
+  widget's own rows go to `POST /draft/action`; Save is the studio's real save, Reset
+  restores the draft as it was built, and Close shows the lens's home page. A dry run
+  says so under the frame instead of pretending the write happened. A small history
+  lets the person step back.
+- **Refine is a rewrite, not a form**: one sentence in, the backend's one-sentence
+  restatement out, shown as a before/after diff. Hand edits to the name and phrases
+  survive a revision; a failed revision keeps the draft exactly as it was.
+- **The spec is behind a closed `<details>`**, so the JSON is there for debugging and
+  not on screen.
+
 ### Live: the mirror of the glasses
 
 `src/live.ts` owns the loop and touches no DOM, so `test/live.test.ts` drives it with
@@ -264,7 +296,9 @@ Full contract in `../backend/design.md`. In short (all under `/studio/api`, all 
 | `POST /saved` | `{ id?, name, triggers[], description, params: Param[], spec }` | `SavedWidget` or 400 `{ error }` |
 | `DELETE /saved/:id` | | `{ ok }` |
 | `POST /saved/:id/send` | | `{ widget }` |
-| `POST /draft` | `{ description }` | `{ widget, error? }` |
+| `POST /draft` | `{ description }` | `{ widget, triggers?, description?, error? }` — `triggers` is absent on a Worker too old to send it, which is the only case the studio seeds its fallback table |
+| `POST /draft/refine` | `{ widget, instruction }` | `{ widget, triggers?, description?, error? }` — stateless; a failure returns the original widget plus `error` |
+| `POST /draft/action` | `{ widget, gesture?, menuItemId?, selected?, confirmed?, dryRun? }` | `{ widget, needsConfirm?, dryRun?, closed?, wouldCall?, error? }` — stateless; a `plugin.call` is a dry run unless the caller sends `dryRun: false` |
 | `GET /connections` | | `[{ plugin, title, kind, status, last4? }]` |
 | `POST /connections/google/start` | | `{ url }` |
 | `POST /connections/:plugin/key` | `{ key }` | `{ ok, reason? }` |
@@ -284,7 +318,10 @@ the lens. Saving with an existing `id` updates it and bumps `version`.
 | File | What it does |
 | --- | --- |
 | `index.html` | Loads Telegram's script, inline styles using Telegram theme variables, nav (Library, Create, Connections), `#app` mount. |
-| `src/main.ts` | Everything: `api()` helper, the three screens, tab switching, `visibilitychange` refresh after Google sign-in, and Create's preview loop (`drawLensPage` at card width, `applyOp` behind the gesture keys). |
+| `src/main.ts` | The shell and the screens that are not Create: `api()` helper, Live, Library, Connections, tab switching, `visibilitychange` refresh after Google sign-in. |
+| `src/create.ts` | The Create screen: the draft frame, the phrase chips and their editor, the refine box, the rehearsal's keys and menu, the debug JSON. |
+| `src/draft.ts` | Create's logic with no DOM: phrase normalisation and collisions, the fallback table, name limits, the lens's menu order, the rehearsal and the refine call. |
+| `test/draft.test.ts` | 30 tests: phrases, collisions, the fallback, the name limit, the menu, every rehearsal path (confirm, cancel, close, reset, dry run) and refine keeping the draft on failure. |
 | `src/telegram.d.ts` | `window.Telegram` type. |
 | `vite.config.ts` | `base: '/studio/'`, dev proxy of `/studio/api` and `/oauth` to `localhost:8787`. |
 | `package.json` | `@lod/studio`: `dev` (Vite on :5174), `build`, `typecheck`. |
@@ -292,8 +329,9 @@ the lens. Saving with an existing `id` updates it and bumps `version`.
 ## Status: what exists and what doesn't
 
 Built and typechecked: Live (mirror, poll lifecycle, empty, reconnecting and stale
-states), Library (with a lens thumbnail per card), Create (draft, playable preview, name,
-suggested phrases, Save), Send to lens, Delete, Connections (Google start, API key form,
+states), Library (with a lens thumbnail per card), Create (draft, the drafter's phrases
+edited by hand, refine in plain words, a walked-through rehearsal, name, Save), Send to
+lens, Delete, Connections (Google start, API key form,
 Disconnect, refresh on return).
 Backend side verified against `wrangler dev` with test values: tampered initData is
 refused, saving a bad spec gives 400, Send to lens works.
