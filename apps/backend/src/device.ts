@@ -1,13 +1,16 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  applyOp, fillParams, fallbackWidget, matchSaved, paginate, SavedWidgetSchema, WidgetSchema, withDefaults,
+  applyOp, fillParams, fallbackWidget, LIMITS, matchSaved, paginate, SavedWidgetSchema, WidgetSchema, withDefaults,
   type SavedWidget, type Widget,
 } from '@lod/widget-spec';
 import { PluginHttpError, type LensHint, type PluginManifest, type ToolContext } from '@lod/plugin-kit';
 import type { AppEnv } from './env.js';
 import { requestWidget } from './agent.js';
 import { PLUGINS, bindSelected, findTool } from './plugins.js';
-import { resolveAction, type ActionInput } from './actions.js';
+import {
+  CONFIRM_TTL_MS, failureTitle, matchConfirm, needsSelectedRef, resolveAction,
+  type ActionInput, type PendingConfirm,
+} from './actions.js';
 import { open, seal } from './crypto.js';
 import { exchangeCode, refreshAccess, revoke, startLink } from './google.js';
 import { audioPipe, openDeepgram, type SttSession } from './deepgram.js';
@@ -30,6 +33,9 @@ type Down =
   | { type: 'error'; message: string };
 
 const authKey = (m: PluginManifest) => (m.auth.kind === 'oauth' ? m.auth.provider : m.name);
+
+/** One line the wearer can read: a plugin's own message, not a stack or a JSON body dump. */
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim().slice(0, LIMITS.bodyChars);
 
 export class DeviceObject extends DurableObject<AppEnv> {
   private sql: SqlStorage;
@@ -63,6 +69,9 @@ export class DeviceObject extends DurableObject<AppEnv> {
   }
   private kvSet(k: string, v: unknown) {
     this.sql.exec('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', k, JSON.stringify(v));
+  }
+  private kvDelete(k: string) {
+    this.sql.exec('DELETE FROM kv WHERE k = ?', k);
   }
   private newId = () => crypto.randomUUID().slice(0, 8);
 
@@ -125,6 +134,15 @@ export class DeviceObject extends DurableObject<AppEnv> {
   ): Promise<{ widget: Widget | null; needsConfirm?: boolean; badMenu?: string }> {
     let w = this.current();
     if (!w || w.id !== widgetId) {
+      // A confirming press answers the prompt that was sent, not the widget the lens
+      // happens to hold: the id can drift in the confirm round trip (a rebuilt object,
+      // a refresh, a widget sent from the studio), and dropping the press left the
+      // wearer pressing confirm at nothing.
+      const pending = matchConfirm(this.kvGet<PendingConfirm>('confirm'), widgetId, input.confirmed === true);
+      if (pending) {
+        this.kvDelete('confirm');
+        return { widget: await this.runPluginCall(pending.plugin, pending.tool, pending.args, w) };
+      }
       if (w) console.warn(`widget ${w.id}: ignoring action for stale widget id ${widgetId}`);
       return { widget: w };
     }
@@ -149,17 +167,28 @@ export class DeviceObject extends DurableObject<AppEnv> {
         const found = findTool(action.plugin, action.tool);
         if (!found) {
           console.warn(`widget ${w.id}: action names ${JSON.stringify([action.plugin, action.tool])}, which no plugin provides`);
-          this.broadcast({ type: 'state', text: 'that action is not available' });
-          return { widget: w };
+          return { widget: this.failCard(failureTitle('do that'), 'that action is not available') };
         }
         if (found.tool.name !== action.tool || found.manifest.name !== action.plugin) {
           console.warn(`widget ${w.id}: action names ${action.plugin}.${action.tool}, resolved to ${found.manifest.name}.${found.tool.name}`);
         }
-        if ((action.confirm || found.tool.destructive) && !input.confirmed) return { widget: w, needsConfirm: true };
         const ref = w.items?.[w.selected ?? 0]?.ref;
-        await this.callTool(found.manifest, found.tool.name, bindSelected(action.args, ref));
-        const stack = this.kvGet<Widget[]>('stack') ?? [];
-        return { widget: stack.length ? await this.refresh(this.back()) : await this.refresh(w) };
+        if (needsSelectedRef(action.args) && ref == null) {
+          // Nothing is selected (an emptied list, say): calling the tool would hand it
+          // undefined and blow up on its own input schema, which the lens read as a 500.
+          console.warn(`widget ${w.id}: action ${found.manifest.name}.${found.tool.name} needs a selected item, and this widget has none`);
+          return { widget: this.failCard(failureTitle(found.tool.name), 'nothing is selected on this widget') };
+        }
+        const args = bindSelected(action.args, ref);
+        if ((action.confirm || found.tool.destructive) && !input.confirmed) {
+          this.kvSet('confirm', {
+            widgetId: w.id, plugin: found.manifest.name, tool: found.tool.name, args,
+            expires: Date.now() + CONFIRM_TTL_MS,
+          } satisfies PendingConfirm);
+          return { widget: w, needsConfirm: true };
+        }
+        this.kvDelete('confirm');
+        return { widget: await this.runPluginCall(found.manifest.name, found.tool.name, args, w) };
       }
       default: {
         const r = applyOp(w, action);
@@ -329,6 +358,8 @@ export class DeviceObject extends DurableObject<AppEnv> {
 
   private async storeSecret(key: string, kind: string, scopes: string[], secret: string) {
     const sealed = await seal(secret, this.env.CONNECTIONS_KEY);
+    // A reconnect must not keep serving the access token cached for the old grant.
+    this.accessCache.delete(key);
     this.sql.exec(
       `INSERT INTO connections (key, kind, scopes, secret, status, last_ok, updated) VALUES (?, ?, ?, ?, 'connected', ?, ?)
        ON CONFLICT(key) DO UPDATE SET kind=excluded.kind, scopes=excluded.scopes, secret=excluded.secret,
@@ -345,7 +376,9 @@ export class DeviceObject extends DurableObject<AppEnv> {
   private async credential(m: PluginManifest): Promise<string> {
     const key = authKey(m);
     const row = this.sql.exec<{ secret: string; status: string }>('SELECT secret, status FROM connections WHERE key = ?', key).toArray()[0];
-    if (!row || row.status !== 'connected') throw new Error(`${m.title} is not connected`);
+    // These messages are shown to the wearer, so they say what to do about it.
+    if (!row) throw new Error(`${m.title} is not connected. Connect it in the Telegram studio.`);
+    if (row.status !== 'connected') throw new Error(`${m.title} needs reconnecting in the Telegram studio.`);
     const secret = await open(row.secret, this.env.CONNECTIONS_KEY);
     if (m.auth.kind === 'apiKey') return secret;
     const cached = this.accessCache.get(key);
@@ -367,15 +400,49 @@ export class DeviceObject extends DurableObject<AppEnv> {
   private async callTool(m: PluginManifest, toolName: string, args: Record<string, unknown>): Promise<unknown> {
     const t = m.tools.find((x) => x.name === toolName);
     if (!t) throw new Error(`no tool ${m.name}.${toolName}`);
+    // Parse here rather than throwing a ZodError through the RPC boundary, where it
+    // arrives at the Worker as a bare Error and the route turns a caller's mistake into
+    // a 500 "server error" instead of something the wearer can read.
+    const input = t.input.safeParse(args);
+    if (!input.success) {
+      const issue = input.error.issues[0];
+      throw new Error(`${m.title} ${toolName} got bad arguments: ${issue ? `${issue.path.join('.') || 'args'} ${issue.message}` : 'no detail'}`);
+    }
     try {
-      return await t.run(t.input.parse(args), await this.toolCtx(m)());
+      return await t.run(input.data as never, await this.toolCtx(m)());
     } catch (e) {
-      if (e instanceof PluginHttpError && e.isAuthError) {
-        this.markNeedsReconnect(authKey(m));
-        this.broadcast({ type: 'state', text: `reconnect ${m.title} in Telegram` });
-      }
+      if (e instanceof PluginHttpError && e.isAuthError) this.markNeedsReconnect(authKey(m));
       throw e;
     }
+  }
+
+  /**
+   * A write from a press. Its failure used to reach the lens as an unhandled RPC
+   * error (a 500, or nothing at all when a refresh hid it), so a refused archive
+   * looked exactly like a successful one. Every failure now ends on a card.
+   */
+  private async runPluginCall(
+    plugin: string, toolName: string, args: Record<string, unknown>, w: Widget | null,
+  ): Promise<Widget | null> {
+    const found = findTool(plugin, toolName);
+    if (!found) return this.failCard(failureTitle('do that'), 'that action is not available');
+    try {
+      await this.callTool(found.manifest, found.tool.name, args);
+    } catch (e) {
+      console.warn(`widget action ${found.manifest.name}.${found.tool.name} failed:`, e);
+      return this.failCard(failureTitle(found.tool.name), errorText(e));
+    }
+    const stack = this.kvGet<Widget[]>('stack') ?? [];
+    return stack.length ? this.refresh(this.back()) : this.refresh(w ?? this.current());
+  }
+
+  /** The lens already renders a text widget, so a failed action speaks in the widget the wearer is looking at. */
+  private failCard(title: string, message: string): Widget {
+    const card = withDefaults(WidgetSchema.parse({
+      id: this.newId(), type: 'text', title: title.slice(0, LIMITS.titleChars),
+      body: message.slice(0, LIMITS.bodyChars), bindings: {},
+    }));
+    return this.setCurrent(card, { push: true })!;
   }
 
   private async agentDeps(mode: 'lens' | 'studio', library: SavedWidget[]) {
@@ -398,7 +465,13 @@ export class DeviceObject extends DurableObject<AppEnv> {
     const src = this.hintFor(w);
     if (!item?.ref || !src?.hint.onOpen) return w;
     const { tool, args } = src.hint.onOpen(item.ref, w.source!.args);
-    const result = await this.callTool(src.manifest, tool, args);
+    let result: unknown;
+    try {
+      result = await this.callTool(src.manifest, tool, args);
+    } catch (e) {
+      console.warn(`opening an item on ${w.id} failed:`, e);
+      return this.failCard(failureTitle(tool), errorText(e));
+    }
     const present = findTool(src.manifest.name, tool)?.tool.lens?.present;
     const view = present ? present(result) : { title: item.label, body: JSON.stringify(result) };
     const pages = paginate(view.body);
@@ -423,6 +496,7 @@ export class DeviceObject extends DurableObject<AppEnv> {
       const it = reverted.items?.[reverted.selected ?? 0];
       if (it) it.done = !it.done;
       this.setCurrent(reverted);
+      this.broadcast({ type: 'state', text: errorText(e) });
     }
   }
 
@@ -440,7 +514,11 @@ export class DeviceObject extends DurableObject<AppEnv> {
       }));
       if (!items.length) return this.setCurrent({ ...w, type: 'text', body: 'Nothing left here.', items: undefined });
       return this.setCurrent({ ...w, items, selected: 0 });
-    } catch {
+    } catch (e) {
+      // A refresh that fails silently is why a dead connection looked like a working
+      // read: the stale list stayed on screen and only the write ever complained.
+      console.warn(`refreshing ${w.id} from ${w.source.plugin}.${w.source.tool} failed:`, e);
+      this.broadcast({ type: 'state', text: errorText(e) });
       return w;
     }
   }
