@@ -48,7 +48,7 @@ function previousIdentity(): Session {
   };
   lens.homeKey = 'home:saved-sam';
   lens.clockOffset = 42;
-  lens.shownMinute = 7;
+  lens.shownHero = 7;
   lens.pageHasDigits = true;
   lens.expiredOnGlass = true;
   lens.listening = true;
@@ -250,7 +250,7 @@ describe('resetForToken', () => {
     expect(lens).toEqual(freshSession());
     for (const field of [
       'widget', 'page', 'selected', 'row', 'launchedFrom', 'closedId', 'shown', 'shownId', 'sidebarOpen', 'sidebarSel',
-      'pendingConfirm', 'home', 'homeKey', 'clockOffset', 'shownMinute', 'pageHasDigits', 'expiredOnGlass',
+      'pendingConfirm', 'home', 'homeKey', 'clockOffset', 'shownHero', 'shownBody', 'pageHasDigits', 'expiredOnGlass',
       'listening', 'echo', 'idleIndex', 'pulses', 'tickGeneration',
     ] as const) {
       expect(lens[field], field).toEqual(freshSession()[field]);

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { GESTURES, LIMITS, WIDGET_TYPES, WidgetSchema, type Action, type Widget } from './schema.js';
+import { FIGURE_MODES, GESTURES, LIMITS, WIDGET_TYPES, WidgetSchema, type Action, type Widget } from './schema.js';
 import { createWidget } from './ops.js';
 
 /**
@@ -41,6 +41,9 @@ export const AgentWidgetSchema = z.object({
   title: z.string().describe(`One line, ${LIMITS.titleChars} chars max`),
   body: n(z.string()).describe(`text and reader only, ${LIMITS.bodyChars} chars max`),
   countdownSeconds: n(z.number().int()).describe('countdown only'),
+  figureMode: n(z.enum(FIGURE_MODES)).describe(
+    'countdown widget only: "countdown" (the default), "stopwatch" (counts up, no duration) or "clock" (the time of day); null otherwise',
+  ),
   items: n(
     z.array(
       z.object({
@@ -116,11 +119,17 @@ export function toWidget(a: AgentWidget, opts: { id: string; now?: Date }): Widg
     bindings,
   };
   if (a.body != null) draft.body = a.body.slice(0, LIMITS.bodyChars);
-  if (a.type === 'countdown' && a.countdownSeconds != null && a.countdownSeconds > 0) {
-    draft.countdown = {
-      durationSec: a.countdownSeconds,
-      endsAt: new Date(now.getTime() + a.countdownSeconds * 1000).toISOString(),
-    };
+  if (a.type === 'countdown') {
+    // The figure's mode is data (widget-types.md §4.3): a stopwatch counts from nothing
+    // and a clock reads the device, so only a countdown is given a deadline here.
+    if (a.figureMode === 'clock') draft.countdown = { mode: 'clock' };
+    else if (a.figureMode === 'stopwatch') draft.countdown = { mode: 'stopwatch', stopwatch: { elapsedMs: 0 } };
+    else if (a.countdownSeconds != null && a.countdownSeconds > 0) {
+      draft.countdown = {
+        durationSec: a.countdownSeconds,
+        endsAt: new Date(now.getTime() + a.countdownSeconds * 1000).toISOString(),
+      };
+    }
   }
   if (a.items) {
     draft.items = a.items.slice(0, LIMITS.items).map((it, i) => ({

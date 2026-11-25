@@ -3,7 +3,7 @@ import { LIMITS, SELECTED_COUNTER } from './schema.js';
 import { coerceIn, itemDomain, itemValue, rowDomain, stepIn } from './domains.js';
 import { withDefaults } from './defaults.js';
 import { childPages } from './render/child.js';
-import { itemOrder, itemRow, paginateText, readerPages, remainingSec, selectionRows } from './render.js';
+import { figureMode, itemOrder, itemRow, paginateText, readerPages, remainingSec, selectionRows, stopwatchSec } from './render.js';
 
 /**
  * Built-in ops, applied the same way on the lens (at once, optimistically) and
@@ -146,25 +146,53 @@ export function withSelection(w: Widget, selected: number): Widget {
 export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult {
   const w = clone(w0);
   switch (action.op) {
+    case 'timer.toggle':
     case 'timer.pause':
     case 'timer.resume': {
       if (!w.countdown) return { widget: w };
+      const mode = figureMode(w);
+      // A clock has no button: the time of day is not something a press starts or stops.
+      if (mode === 'clock') return { widget: w };
+      if (mode === 'stopwatch') {
+        const sw = w.countdown.stopwatch ?? { elapsedMs: 0 };
+        // `timer.pause` only stops and `timer.resume` only starts; the stopwatch's own
+        // press is `timer.toggle`, which does whichever the wearer is not in.
+        if (sw.since && action.op !== 'timer.resume') {
+          sw.elapsedMs = Math.round(stopwatchSec(w, now) * 1000);
+          delete sw.since;
+        } else if (!sw.since && action.op !== 'timer.pause') {
+          sw.since = new Date(now).toISOString();
+        }
+        w.countdown.stopwatch = sw;
+        return { widget: w };
+      }
       if (w.countdown.paused) {
         w.countdown.endsAt = new Date(now + w.countdown.paused.remainingSec * 1000).toISOString();
         delete w.countdown.paused;
-      } else if (action.op === 'timer.pause') {
+      } else if (action.op !== 'timer.resume') {
         w.countdown.paused = { remainingSec: Math.round(remainingSec(w, now)) };
       }
       return { widget: w };
     }
     case 'timer.add': {
-      if (!w.countdown) return { widget: w };
+      if (!w.countdown || figureMode(w) !== 'countdown') return { widget: w };
       if (w.countdown.paused) w.countdown.paused.remainingSec = Math.max(0, w.countdown.paused.remainingSec + action.seconds);
       else {
-        const base = Math.max(now, Date.parse(w.countdown.endsAt));
+        const ends = w.countdown.endsAt ? Date.parse(w.countdown.endsAt) : now;
+        const base = Math.max(now, Number.isFinite(ends) ? ends : now);
         w.countdown.endsAt = new Date(base + action.seconds * 1000).toISOString();
       }
-      w.countdown.durationSec = Math.max(1, w.countdown.durationSec + action.seconds);
+      w.countdown.durationSec = Math.max(1, (w.countdown.durationSec ?? 0) + action.seconds);
+      return { widget: w };
+    }
+    case 'timer.lap': {
+      if (!w.countdown || figureMode(w) !== 'stopwatch') return { widget: w };
+      const sw = w.countdown.stopwatch ?? { elapsedMs: 0 };
+      // The lap list is what the figure pages through, so the lap just recorded is the
+      // one it shows: the press is the wearer saying "mark this one".
+      const laps = [...(sw.laps ?? []), Math.round(stopwatchSec(w, now) * 1000)].slice(-LIMITS.figureLaps);
+      w.countdown.stopwatch = { ...sw, laps };
+      w.page = laps.length - 1;
       return { widget: w };
     }
     case 'timer.cancel':
@@ -279,6 +307,14 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
         // An open child turns its own pages; the widget's page is kept for the return.
         const pages = childPages(w).length;
         w.child = { ...w.child, page: Math.min(pages - 1, Math.max(0, (w.child.page ?? 0) + step)) };
+        return { widget: w };
+      }
+      // A stopwatch's pages are its laps, so the same transition steps through them: the
+      // wearer moves up to older laps and down towards the newest one.
+      if (figureMode(w) === 'stopwatch') {
+        const total = w.countdown?.stopwatch?.laps?.length ?? 0;
+        if (!total) return { widget: w };
+        w.page = Math.min(total - 1, Math.max(0, (w.page ?? total - 1) + step));
         return { widget: w };
       }
       const total = readerPages(w).length;

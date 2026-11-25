@@ -17,6 +17,7 @@ export const LIMITS = {
   menuItems: 9, // the widget's own rows; the lens appends Save, Reset and Close
   menuLabelBytes: 32,
   sidebarRows: 4, // rendered rows, the last of which is `more…` when the widget has more than four actions
+  figureLaps: 20, // a stopwatch's lap list; the panel shows one at a time
 } as const;
 
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
@@ -88,7 +89,16 @@ export type ViewRef = z.infer<typeof ViewRefSchema>;
 
 export const ActionSchema = z.discriminatedUnion('op', [
   z.object({ op: z.enum(['timer.pause', 'timer.resume', 'timer.cancel']) }),
+  /**
+   * Start or stop a figure's clock whichever way it is going: a stopwatch's press. The
+   * named pause and resume are a countdown's, whose button says which one it will do
+   * (`pause`/`resume`); a stopwatch has no deadline, and chrome.ts's rule that hides a
+   * pause on a finished timer would hide a running stopwatch's only press.
+   */
+  z.object({ op: z.literal('timer.toggle') }),
   z.object({ op: z.literal('timer.add'), seconds: z.number().int() }),
+  /** Record a lap on a stopwatch at the time the press lands. */
+  z.object({ op: z.literal('timer.lap') }),
   z.object({ op: z.enum(['item.toggle', 'item.open']) }),
   z.object({ op: z.literal('item.add'), delta: z.number().int() }),
   /** Move the bordered row's value forward or back inside its domain. */
@@ -123,7 +133,7 @@ export const ActionSchema = z.discriminatedUnion('op', [
 export type Action = z.infer<typeof ActionSchema>;
 
 /** The ops that belong to the menu alone (glasses-interaction.md section 2). */
-const LIFECYCLE_OPS: readonly Action['op'][] = ['widget.save', 'widget.reset', 'widget.close'];
+export const LIFECYCLE_OPS: readonly Action['op'][] = ['widget.save', 'widget.reset', 'widget.close'];
 
 /** The label of the sidebar's overflow row, the one row that runs nothing. */
 export const SIDEBAR_MORE_LABEL = 'more…';
@@ -155,11 +165,59 @@ export const CounterSchema = z.object({
   value: z.number().int(),
 });
 
-export const CountdownSchema = z.object({
-  endsAt: z.string(), // ISO time from the server clock
-  durationSec: z.number().int().positive(),
-  paused: z.object({ remainingSec: z.number().int().nonnegative() }).optional(),
+/**
+ * The figure's variants (widget-types.md §4.3): one presenter, three clocks. The mode is
+ * data, not a widget type, so a clock is a figure that reads the device clock and a
+ * stopwatch one that reads its own lap list — no new renderer, and no new type.
+ */
+export const FIGURE_MODES = ['countdown', 'stopwatch', 'clock'] as const;
+export type FigureMode = (typeof FIGURE_MODES)[number];
+
+/**
+ * A stopwatch's own data: the run in progress (`since`, absent when it is not running),
+ * the time banked before it (`elapsedMs`), and the laps the wearer recorded, each one
+ * the elapsed time it fell at.
+ */
+export const StopwatchSchema = z.object({
+  since: z.string().optional(),
+  elapsedMs: z.number().int().nonnegative(),
+  laps: z.array(z.number().int().nonnegative()).max(LIMITS.figureLaps).optional(),
 });
+export type Stopwatch = z.infer<typeof StopwatchSchema>;
+
+/**
+ * The figure's data block. The field is still called `countdown` because every figure
+ * began as a timer, and stored widgets and the chrome both read it by that name; `mode`
+ * says which of the three clocks it is, and each mode requires only its own fields.
+ */
+export const CountdownSchema = z
+  .object({
+    /** Absent on every timer stored before the mode existed, and then it is a countdown. */
+    mode: z.enum(FIGURE_MODES).optional(),
+    endsAt: z.string().optional(), // countdown: the server's deadline
+    durationSec: z.number().int().positive().optional(), // countdown: what it started at
+    paused: z.object({ remainingSec: z.number().int().nonnegative() }).optional(),
+    stopwatch: StopwatchSchema.optional(),
+  })
+  .superRefine((c, ctx) => {
+    const mode = c.mode ?? 'countdown';
+    const need = (ok: boolean, message: string) => {
+      if (!ok) ctx.addIssue({ code: 'custom', message });
+    };
+    if (mode === 'countdown') {
+      need(!!c.endsAt, 'a countdown needs endsAt: its deadline is what it counts to');
+      need(c.durationSec != null, 'a countdown needs durationSec: its rail is a share of it');
+    }
+    if (mode === 'stopwatch') need(!!c.stopwatch, 'a stopwatch needs its stopwatch data');
+    // A figure's data says what its clock reads and nothing else: a clock has no deadline,
+    // no duration and no laps, and a stray field would draw a rail or a lap that never was.
+    if (mode === 'clock') {
+      need(
+        !c.endsAt && c.durationSec == null && !c.paused && !c.stopwatch,
+        'a clock has no deadline, duration, pause or laps: it reads the device clock',
+      );
+    }
+  });
 
 /**
  * One step on the undo ring. Counters and scored items share it, so counter.undo
@@ -313,6 +371,13 @@ export const WidgetSchema = z
     switch (w.type) {
       case 'countdown':
         need(!!w.countdown, 'countdown widget needs countdown');
+        // A clock reads the device clock, so there is no source to be refreshing and
+        // nothing that could ever go stale: the one state it must never wear is a data
+        // state, because the band would then say `refreshing` about a number that is live.
+        need(
+          w.countdown?.mode !== 'clock' || !w.dataState,
+          'a clock reads the device clock: it has no source and no data state',
+        );
         break;
       case 'checklist':
       case 'list':

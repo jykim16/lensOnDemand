@@ -1,7 +1,8 @@
 import {
-  anchorHome, applyOp, bodyText, bootPage, BRIGHTNESS, diffPage, digitMinutes, fitWords, hintBand, hintVerb, homeAskBody,
+  anchorHome, applyOp, bodyText, bootPage, BRIGHTNESS, diffPage, figureExpired, figureLive, figureReading, figureRunning,
+  fitWords, hintBand, hintVerb, homeAskBody,
   homeBorderRow, homeHintBand, homeOrderIds, homePage, IDS, INNER_W, isLifecycle, LIFECYCLE_REPORT_MS, minuteFrame,
-  PAIRING, PAIRING_FAILURE, PAIRING_PHONE, PAIRING_PHONE_RESULT, pulseBrightness, remainingSec, renderPage, rowsHost, rowToItem,
+  PAIRING, PAIRING_FAILURE, PAIRING_PHONE, PAIRING_PHONE_RESULT, pulseBrightness, renderPage, rowsHost, rowToItem,
   SAVE_REFUSAL, SIDEBAR_RESULT, sidebarRows, TIMES_UP_PULSE,
   stateIndicator, titleText,
   type Action, type Frame, type MenuRow, type PageOptions, type Widget,
@@ -149,8 +150,10 @@ async function draw(w: Widget | null) {
   const opts = pageOptions();
   const rendered = renderPage(lens.page, now, lens.clockOffset, opts);
   const digits = !!rendered.imageObject?.length;
-  lens.expiredOnGlass = shown.type === 'countdown' && !shown.countdown?.paused
-    && remainingSec(shown, now, lens.clockOffset) <= 0.5;
+  // A figure's hero number, and whether its clock is on the panel at all. A paused one is
+  // drawn from what is already there, so nothing below it has to move to say so.
+  const reading = figureReading(shown, now, lens.clockOffset);
+  lens.expiredOnGlass = figureExpired(shown, now, lens.clockOffset);
   // What the page needs on glass, decided by the renderer's frame plan rather than by a
   // key the lens invents: as long as the containers are the same, their text is replaced
   // in place and nothing rebuilds. That is what keeps a value row still — a rebuild would
@@ -164,10 +167,13 @@ async function draw(w: Widget | null) {
     // The lens is a black box once it is on glass, so a dev build says what page it
     // pushed: the menu the wearer can pick from, exactly as the firmware got it.
     if (import.meta.env.DEV) console.debug(`page ${w ? 'widget' : 'home'} (${plan.reason}): menu [${rendered.menuObject?.menuItems.map((m) => m.itemName).join(', ') ?? ''}]`);
+    // A rebuild clears every image container, and this page's pixels are pushed in the
+    // same frame (display.ts), so the digits cannot blink on a page that had to rebuild.
     const painted = await display.show(rendered);
     if (!painted && digits) return fallBackToText();
     lens.pageHasDigits = digits;
-    lens.shownMinute = digits ? digitMinutes(remainingSec(shown, now, lens.clockOffset)) : null;
+    lens.shownHero = digits ? reading.number : null;
+    lens.shownBody = bodyText(lens.page, now, lens.clockOffset, opts);
   } else {
     // The hint band is the state channel's (hints.refresh below), so the page's copy of it
     // is never pushed over a transient line the wearer is reading.
@@ -176,6 +182,11 @@ async function draw(w: Widget | null) {
       if (import.meta.env.DEV) console.debug(`text upgrade: ${t.containerName}`);
       await display.setText(t.containerID, t.content, t.textColor);
     }
+    // An upgrade leaves the image alone, so a hero number that moved with it — a timer
+    // paused on a minute boundary, say — is re-pushed here rather than left disagreeing
+    // with the line under it.
+    lens.shownBody = bodyText(lens.page, now, lens.clockOffset, opts);
+    if (!(await syncDigits(shown, now))) return;
   }
   hints.refresh();
   restartTicker();
@@ -314,12 +325,13 @@ async function fallBackToText() {
 /**
  * The ticker is one async chain per draw: each step reschedules, and a new draw
  * retires the old chain at its next step. That way a slow image update can hold
- * the seconds back instead of racing them.
+ * the seconds back instead of racing them. Every figure ticks — a countdown, a
+ * stopwatch and a clock are the same component with a different mode.
  */
 function restartTicker() {
   lens.tickGeneration++;
   lens.pulses = 0;
-  if (lens.widget?.type !== 'countdown') return;
+  if (!lens.widget || lens.widget.type !== 'countdown') return;
   void tickLoop(lens.tickGeneration);
 }
 
@@ -331,35 +343,58 @@ async function tickLoop(generation: number) {
   }
 }
 
+/**
+ * The hero number, re-pushed only when it changed. An image takes about 800 ms on the
+ * glass, so a caller awaits it before the seconds under it are written: the cells and
+ * the line beneath them never disagree. Resolves false when the glasses would not take
+ * the image, which is the lens's cue to fall back to text.
+ */
+async function syncDigits(w: Widget, now: number): Promise<boolean> {
+  if (!lens.pageHasDigits) return true;
+  const hero = figureReading(w, now, lens.clockOffset).number;
+  if (hero === lens.shownHero) return true;
+  if (!(await display.setImage(IDS.digits, minuteFrame(hero), IMAGE_BUDGET_MS))) {
+    await fallBackToText();
+    return false;
+  }
+  lens.shownHero = hero;
+  return true;
+}
+
+/**
+ * One tick: the hero number if it moved, and the line under it. A figure that is not
+ * running, or whose source has not confirmed what is on glass, is already drawn right —
+ * a paused clock's seconds and a stale one's must not advance.
+ */
 async function tick() {
   const w = lens.widget;
   if (!w || w.type !== 'countdown') return;
   const now = Date.now();
-  const left = remainingSec(w, now, lens.clockOffset);
-  if (left <= 0 && !w.countdown?.paused) return expiry(w, now);
-  // Paused: what is on the glasses is already the remaining time, digits and all.
-  if (w.countdown?.paused) return;
+  if (figureExpired(w, now, lens.clockOffset)) return expiry(w, now);
+  if (!figureRunning(w, now, lens.clockOffset) || !figureLive(w, now)) return;
+  const body = bodyText(w, now, lens.clockOffset, pageOptions());
   if (!lens.pageHasDigits) {
-    await display.setText(IDS.body, bodyText(w, now, lens.clockOffset, pageOptions()));
+    if (body !== lens.shownBody) {
+      await display.setText(IDS.body, body);
+      lens.shownBody = body;
+    }
     return;
   }
-  const minute = digitMinutes(left);
-  if (minute !== lens.shownMinute) {
-    // An image takes about 800 ms on the glass. Push it and hold the seconds until
-    // it lands, so the big minutes and the seconds under them never disagree.
-    if (!(await display.setImage(IDS.digits, minuteFrame(minute), IMAGE_BUDGET_MS))) return fallBackToText();
-    lens.shownMinute = minute;
+  if (!(await syncDigits(w, now))) return;
+  if (body !== lens.shownBody) {
+    await display.setText(IDS.body, body);
+    lens.shownBody = body;
   }
-  await display.setText(IDS.body, bodyText(w, now, lens.clockOffset, pageOptions()));
 }
 
 /**
  * Time's up: the first tick after zero repaints the page, so the title says so and
  * the hero digits settle at 00 with the seconds under them; the pulse then only
- * moves the brightness of that text, because G2 has no speaker or haptics.
+ * moves the brightness of that text, because G2 has no speaker or haptics. The
+ * repaint is a text upgrade while the containers hold, so the digits never blink.
  */
 async function expiry(w: Widget, now: number) {
-  if (!lens.expiredOnGlass) return void draw(w); // that rebuild restarts the ticker
+  if (!lens.expiredOnGlass) return void draw(w);
   lens.pulses++;
   const elapsed = lens.pulses * TICK_MS;
   const pulsing = elapsed <= TIMES_UP_PULSE.durationMs;

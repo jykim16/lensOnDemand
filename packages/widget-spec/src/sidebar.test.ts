@@ -101,7 +101,7 @@ describe('defaults yield to a sidebar', () => {
 
   const today: Record<WidgetType, unknown> = {
     text: undefined,
-    countdown: { op: 'timer.cancel' },
+    countdown: { op: 'widget.reset' },
     checklist: undefined,
     counter: { op: 'counter.undo' },
     list: { op: 'item.add', delta: -1 },
@@ -119,11 +119,12 @@ describe('defaults yield to a sidebar', () => {
     expect(withDefaults(build(type)).bindings.doublePress).toEqual(today[type]);
   });
 
-  it("moves a countdown's cancel onto the first row, under the verb the hint band used", () => {
+  it("leaves a countdown's Reset in the menu, which is where Reset always lives", () => {
     const w = withDefaults(build('countdown', { sidebar }));
-    expect(w.sidebar?.rows[0]).toEqual({ label: 'cancel', action: { op: 'timer.cancel' } });
-    // The authored row is still there, behind the one that moved.
-    expect(w.sidebar?.rows[1]).toEqual({ label: 'archive', action: { op: 'item.open' } });
+    // Save, Reset and Close are the menu's, so the double click it lost is not a row here:
+    // the authored row is the first row and the action is still one menu press away.
+    expect(w.sidebar?.rows[0]).toEqual({ label: 'archive', action: { op: 'item.open' } });
+    expect(w.bindings.doublePress).toBeUndefined();
   });
 
   it("moves a scored list's minus tap onto the first row", () => {
@@ -140,10 +141,10 @@ describe('defaults yield to a sidebar', () => {
   });
 
   it('gives four authored rows plus the moved action three actions and the more… row', () => {
-    const w = withDefaults(build('countdown', { sidebar: { rows: fourRows } }));
+    const w = withDefaults(build('counter', { sidebar: { rows: fourRows } }));
 
     expect(w.sidebar?.rows).toEqual([
-      { label: 'cancel', action: { op: 'timer.cancel' } },
+      { label: 'undo', action: { op: 'counter.undo' } },
       fourRows[0],
       fourRows[1],
       more,
@@ -159,7 +160,7 @@ describe('defaults yield to a sidebar', () => {
   });
 
   it('keeps the moved action across a second pass, with no second more… row', () => {
-    const once = withDefaults(build('countdown', { sidebar: { rows: fourRows } }));
+    const once = withDefaults(build('counter', { sidebar: { rows: fourRows } }));
     expect(withDefaults(once).sidebar?.rows).toEqual(once.sidebar?.rows);
   });
 
