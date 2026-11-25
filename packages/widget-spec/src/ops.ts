@@ -1,4 +1,4 @@
-import type { Action, Widget } from './schema.js';
+import type { Action, Widget, WidgetState } from './schema.js';
 import { SELECTED_COUNTER } from './schema.js';
 import { itemOrder, paginateText, readerPages, remainingSec, selectionRows } from './render.js';
 
@@ -8,8 +8,40 @@ import { itemOrder, paginateText, readerPages, remainingSec, selectionRows } fro
  * here: the backend runs those.
  */
 
-export type OpResult = { widget: Widget | null; closed?: boolean };
+export type OpResult = { widget: Widget | null; closed?: boolean; nothingToReset?: boolean };
 const clone = <T>(v: T): T => structuredClone(v);
+
+/**
+ * The session state a widget starts with, read off the widget as it opens. Only the
+ * fields with something in them are kept, so a widget that opened with no selection
+ * does not come back from Reset holding one — and a widget with none of them at all
+ * (a plain text card) has nothing to reset.
+ */
+export function startState(w: Widget): WidgetState {
+  const state: WidgetState = {};
+  // A reader is on a page from its first frame, even when the agent never set one.
+  if (w.page != null || w.type === 'reader') state.page = w.page ?? 0;
+  if (w.countdown) state.countdown = clone(w.countdown);
+  if (w.items) state.items = clone(w.items);
+  if (w.selected != null) state.selected = w.selected;
+  if (w.counters) state.counters = clone(w.counters);
+  if (w.undo) state.undo = clone(w.undo);
+  return state;
+}
+
+/** A widget carrying its own starting state: what the backend records when a widget opens. */
+export function withStart(w: Widget): Widget {
+  if (w.start) return w;
+  const start = startState(w);
+  return Object.keys(start).length ? { ...w, start } : w;
+}
+
+/** Drop every field ops move and put `state` back in their place. */
+function withState(w: Widget, state: WidgetState): Widget {
+  const { page: _page, countdown: _countdown, items: _items, selected: _selected, counters: _counters, undo: _undo,
+    ...rest } = w;
+  return { ...rest, ...state };
+}
 
 /** Index of the counter an action names, with $selected read off the widget's selection. */
 export function counterIndex(w: Widget, counterId: string): number {
@@ -56,7 +88,16 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
       return { widget: w };
     }
     case 'timer.cancel':
+    case 'widget.close':
       return { widget: null, closed: true };
+    case 'widget.save':
+      // The backend persists, and nothing in the widget changes: the op exists so the
+      // menu, the voice matcher and the backend name this one action the same way.
+      return { widget: w };
+    case 'widget.reset': {
+      if (!w.start) return { widget: w, nothingToReset: true };
+      return { widget: withState(w, w.start) };
+    }
     case 'item.toggle': {
       const it = w.items?.[w.selected ?? 0];
       if (it) it.done = !it.done;

@@ -97,9 +97,53 @@ export function hintVerb(action: Action, w?: Widget): string {
     case 'counter.undo': return 'undo';
     case 'page.next': return 'next';
     case 'page.prev': return 'back';
+    case 'widget.save': return 'save';
+    case 'widget.reset': return 'reset';
+    case 'widget.close': return 'close';
     case 'plugin.call': return 'run';
   }
 }
+
+/**
+ * The three lifecycle rows, always present and always last in a widget's menu, in
+ * this order (glasses-interaction.md section 3). Close is last so a reflex
+ * menu-press-then-click cannot close the widget.
+ */
+export const LIFECYCLE_LABELS = ['Save', 'Reset', 'Close'] as const;
+
+/**
+ * What the hint band says when a lifecycle action finishes. Save names the widget by
+ * its title, because that is the name it is stored under: there is no text input on
+ * glass, and the studio is where a person renames it. `saved` and `savedAgain` are
+ * told apart by whether the widget was already in the library.
+ *
+ * Save can refuse, and the two refusals are not the same sentence: a widget with
+ * nothing in it is `nothingToSave`, while a live read with nothing durable behind it
+ * is `liveView` (nothing sends that today; it stays the line if a widget ever does).
+ * The route sends a `reason` code and SAVE_REFUSAL below is the map from code to line,
+ * so the lens renders the right one instead of one refusal line for both.
+ */
+export const LIFECYCLE_RESULT = {
+  saved: (name: string) => `saved · ${name}`,
+  savedAgain: (name: string) => `saved again · ${name}`,
+  nothingToReset: 'nothing to reset',
+  nothingToSave: "can't save this · it's empty",
+  liveView: "can't save this · it's a live view",
+} as const;
+
+/** The `reason` a refused Save carries, and the band line each one means. */
+export const SAVE_REFUSAL = {
+  no_widget: 'nothing is open to save',
+  nothing_to_save: LIFECYCLE_RESULT.nothingToSave,
+  live_view: LIFECYCLE_RESULT.liveView,
+} as const;
+export type SaveRefusal = keyof typeof SAVE_REFUSAL;
+
+/** How long a lifecycle result holds the band: a done one for 3 s, a refusal for 4 s. */
+export const LIFECYCLE_REPORT_MS = { done: 3000, refused: 4000 } as const;
+
+/** A widget-open utterance that names no action: the widget is left alone and says so. */
+export const NO_MATCH_RESULT = `${GLYPHS.error.glyph} nothing here for that${HINT_SEPARATOR}menu`;
 
 /** Time's up: 1 Hz between focal and chrome for 10 s, then steady focal. Never 0, so the digits stay readable. */
 export const TIMES_UP_PULSE = {

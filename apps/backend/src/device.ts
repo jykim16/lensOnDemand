@@ -1,8 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  applyOp, fillParams, fallbackWidget, LIMITS, matchSaved, paginate, SavedWidgetSchema, WidgetSchema, withDefaults,
-  withSelection,
-  type SavedWidget, type Widget,
+  applyOp, fillParams, fallbackWidget, LIMITS, matchSaved, paginate, SAVE_REFUSAL, SavedWidgetSchema, WidgetSchema,
+  withDefaults, withSelection, withStart,
+  type SavedWidget, type SaveRefusal, type Widget,
 } from '@lod/widget-spec';
 import { PluginHttpError, type LensHint, type PluginManifest, type ToolContext } from '@lod/plugin-kit';
 import type { AppEnv } from './env.js';
@@ -32,6 +32,9 @@ type Down =
   | { type: 'transcript'; text: string }
   | { type: 'widget'; widget: Widget | null; serverNow: number }
   | { type: 'error'; message: string };
+
+/** Why Save refused: the code the lens maps to its own line (SAVE_REFUSAL), and that line. */
+export type LifecycleRefusal = { error: string; reason: SaveRefusal };
 
 const authKey = (m: PluginManifest) => (m.auth.kind === 'oauth' ? m.auth.provider : m.name);
 
@@ -82,7 +85,9 @@ export class DeviceObject extends DurableObject<AppEnv> {
   private setCurrent(w: Widget | null, opts: { push?: boolean } = {}) {
     const prev = this.current();
     if (opts.push && prev) this.kvSet('stack', [...(this.kvGet<Widget[]>('stack') ?? []), prev].slice(-10));
-    w = w ? this.openable(w) : null;
+    // Recorded once, as the widget opens: Reset goes back to this, whatever the
+    // session does to it afterwards (withStart keeps the first snapshot).
+    w = w ? this.openable(withStart(w)) : null;
     if (w) this.sql.exec('INSERT OR REPLACE INTO widgets (id, json, created) VALUES (?, ?, ?)', w.id, JSON.stringify(w), Date.now());
     this.kvSet('current', w);
     this.broadcast({ type: 'widget', widget: w, serverNow: Date.now() });
@@ -234,6 +239,47 @@ export class DeviceObject extends DurableObject<AppEnv> {
   sendSaved(id: string): Widget | null {
     const saved = this.listSaved().find((s) => s.id === id);
     return saved ? this.setCurrent(this.stamp(withDefaults(fillParams(saved, this.newId()))), { push: true }) : null;
+  }
+
+  /**
+   * Menu Save from the lens: keep the current widget in the library under its own
+   * title. Idempotent — the first save creates the entry and the widget remembers it
+   * (`savedFrom`), so a second save updates that entry instead of adding a twin.
+   */
+  saveCurrent(): { widget: Widget; saved: SavedWidget; again: boolean } | LifecycleRefusal {
+    const w = this.current();
+    if (!w) return { error: SAVE_REFUSAL.no_widget, reason: 'no_widget' };
+    // A widget built from a plugin call is the widget this product exists to keep: its
+    // `source` goes into the snapshot with its args, so the library re-sends it exactly
+    // as it was left. Only a widget with nothing in it to render again is refused.
+    if (!w.body && !w.pages?.length && !w.items?.length && !w.counters?.length && !w.countdown) {
+      return { error: SAVE_REFUSAL.nothing_to_save, reason: 'nothing_to_save' };
+    }
+    const existing = w.savedFrom ? this.listSaved().find((s) => s.id === w.savedFrom) : undefined;
+    // Session state stays out of the definition: a saved widget opens at its own start.
+    const { id: _id, start: _start, undo: _undo, selected: _selected, savedFrom: _savedFrom, ...spec } = w;
+    const saved = this.saveWidget({
+      ...(existing ? { id: existing.id } : {}),
+      name: w.title.trim() || 'untitled',
+      triggers: existing?.triggers ?? [],
+      description: existing?.description ?? '',
+      params: [], // the definition holds this widget's own values, not $param placeholders
+      spec,
+    });
+    return { widget: this.setCurrent({ ...w, savedFrom: saved.id })!, saved, again: !!existing };
+  }
+
+  /**
+   * Menu Reset from the lens: put the widget back to the state it opened in, and keep
+   * it on glass. A widget that opened with nothing it could hold has nothing to
+   * reset; that is not an error, it is a row that reports so and leaves the widget be.
+   */
+  resetCurrent(): { widget: Widget | null; nothingToReset: boolean } {
+    const w = this.current();
+    if (!w) return { widget: null, nothingToReset: true };
+    const r = applyOp(w, { op: 'widget.reset' });
+    if (r.nothingToReset) return { widget: w, nothingToReset: true };
+    return { widget: this.setCurrent(r.widget), nothingToReset: false };
   }
 
   /** Studio Create screen: the same agent drafts a widget in studio mode. */
