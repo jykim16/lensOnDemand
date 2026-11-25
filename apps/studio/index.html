@@ -97,6 +97,28 @@
       .service-status[data-state="needs_reconnect"] { color: var(--danger); }
       .key-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
       .key-value { flex: 1; font-size: 15px; line-height: 20px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+      .dot[data-state="active"] { background: var(--accent); }
+      .dot[data-state="revoked"] { background: var(--separator); }
+      .service-status[data-state="revoked"] { color: var(--text-2); }
+
+      /* Pairing: the code is read off this screen and typed on the glasses' touchpad, so it
+         is the largest type in the studio, monospaced, in the two groups the lens accepts. */
+      .pair { padding-bottom: 12px; margin-bottom: 4px; border-bottom: 1px solid var(--separator); }
+      .pair-lead { margin: 10px 0 0; font-size: 15px; line-height: 20px; color: var(--text-2); }
+      .code { margin: 4px 0 0; font: 600 34px/42px ui-monospace, SFMono-Regular, Menlo, monospace;
+        letter-spacing: 2px; font-variant-numeric: tabular-nums; color: var(--text); }
+      .pair-timer { margin: 2px 0 0; font-size: 15px; line-height: 20px; color: var(--text-2);
+        font-variant-numeric: tabular-nums; }
+      .pair-timer[data-state="expired"] { color: var(--danger); }
+      /* An invite code is sixteen characters: smaller than a pairing code, still monospaced
+         and grouped, because it is pasted or read out rather than guessed. */
+      .code.invite { font-size: 22px; line-height: 30px; letter-spacing: 1px; }
+      /* Minting sits on one quiet line: most people never invite anyone. */
+      .btn.quiet { width: 100%; margin-top: 2px; padding: 6px; color: var(--text-2);
+        font-size: 13px; line-height: 18px; font-weight: 500; }
+      /* Whose account this is: quiet, at the bottom, one line. */
+      .who { margin: 0; padding: 0 4px; font-size: 13px; line-height: 18px; color: var(--text-2); text-align: center; }
+      .who-id { color: var(--text); font-variant-numeric: tabular-nums; }
 
       .skeleton { display: grid; gap: 8px; }
       .skeleton span { display: block; height: 12px; border-radius: 6px; background: var(--bg);
