@@ -394,6 +394,14 @@ still needs one open of the studio from Telegram.
 
 ### Where the code differs from the design doc
 
+- **Create has no mode control, and should not grow one.** A figure's mode
+  (`countdown.mode`: timer, stopwatch, clock) is the drafter's decision from the person's
+  own sentence — "time me for twelve minutes" is a timer, "start a stopwatch" a stopwatch,
+  "what time is it" a clock — so Create draws the draft in whatever mode it arrived in and
+  offers no switch. A control that asks the wearer to classify their own request makes them
+  do the drafter's job, and it is one more thing that can disagree with what the widget
+  actually does. The playable preview already changes with the mode because it is the
+  shared renderer drawing the draft, so there is nothing to add for it.
 - Create always saves `params: []`, so "pasta timer 9" style numbers can't fill
   anything. There's no UI for params.
 - The saved name defaults to the first clause of the user's own sentence, not the
