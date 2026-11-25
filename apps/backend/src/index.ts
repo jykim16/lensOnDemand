@@ -57,6 +57,9 @@ const ActionBody = z.object({
 app.post('/api/lens/widgets/:id/action', async (c) => {
   const body = ActionBody.parse(await c.req.json());
   const r = await device(c.env).action(c.req.param('id'), body);
+  // A menuItemId the widget does not have is the caller's mistake, not a server fault,
+  // and a silent 200 left the lens with no way to tell.
+  if (r.badMenu) return c.json({ error: r.badMenu }, 400);
   return c.json({ widget: r.widget, needsConfirm: r.needsConfirm ?? false, serverNow: Date.now() });
 });
 
