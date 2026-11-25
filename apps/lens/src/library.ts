@@ -99,6 +99,9 @@ export async function openBordered(api: LibraryApi, home: Home): Promise<Opened>
     // remembered here: home puts its border back on that row when the widget closes.
     return { kind: 'open', widget: r.widget, serverNow: r.serverNow ?? Date.now(), from: row.id };
   } catch (e) {
+    // A 401 is not this row's business: the credential itself is gone, and the lens
+    // takes the glass to pairing rather than blaming one entry of the library.
+    if (e instanceof ApiError && e.revoked) throw e;
     if (!(e instanceof ApiError && e.status === 404)) {
       return { kind: 'failed', reason: e instanceof Error ? e.message : String(e) };
     }

@@ -1,14 +1,71 @@
 import type { Action, Gesture, SaveRefusal, Widget } from '@lod/widget-spec';
 
-/** Device token: from the QR dev URL (?t=...) on first load, then from localStorage. */
-export function deviceToken(): string {
-  const fromUrl = new URLSearchParams(location.search).get('t');
+/**
+ * The lens's credential: one token in one localStorage key, with one marker beside it
+ * saying where it came from. `paired` means a person redeemed a pairing code for it, so
+ * it is the wearer's own identity; a `?t=` in the URL is the dev/QR convenience and is
+ * adopted only while nothing has been paired. That way a stale link cannot hand a paired
+ * lens to another identity, which under multi-user would show the previous wearer's
+ * widget and library to the next one.
+ */
+const TOKEN_KEY = 'lod.token';
+const PAIRED_KEY = 'lod.token.paired';
+
+export type TokenSource = 'paired' | 'legacy' | 'none';
+export type StoredToken = { token: string; source: TokenSource };
+
+/** What is stored now, without adopting anything from the URL. */
+export function storedToken(): StoredToken {
   try {
-    if (fromUrl) localStorage.setItem('lod.token', fromUrl);
-    return fromUrl ?? localStorage.getItem('lod.token') ?? '';
+    const token = localStorage.getItem(TOKEN_KEY) ?? '';
+    if (!token) return { token: '', source: 'none' };
+    return { token, source: localStorage.getItem(PAIRED_KEY) === '1' ? 'paired' : 'legacy' };
   } catch {
-    return fromUrl ?? '';
+    return { token: '', source: 'none' };
   }
+}
+
+/**
+ * Write the credential deliberately. Pairing redemption and the one reset path call
+ * this; nothing writes the key on the way past. An empty token clears it, which is how
+ * a revoked lens forgets an identity that no longer resolves.
+ */
+export function storeToken(token: string, source: 'paired' | 'legacy' = 'paired'): void {
+  try {
+    if (!token) {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(PAIRED_KEY);
+      return;
+    }
+    localStorage.setItem(TOKEN_KEY, token);
+    if (source === 'paired') localStorage.setItem(PAIRED_KEY, '1');
+    else localStorage.removeItem(PAIRED_KEY);
+  } catch {
+    // No storage: the ?t= path still carries this load, and pairing starts over next time.
+  }
+}
+
+const urlToken = () => new URLSearchParams(location.search).get('t') ?? '';
+
+/**
+ * The token every request carries. A paired token is the answer outright; `?t=` is
+ * adopted only while nothing is paired, which is the legacy dev/QR flow exactly as it
+ * was (`pnpm qr` opens the lens with the token in the URL and it persists).
+ */
+export function deviceToken(): string {
+  const stored = storedToken();
+  if (stored.source === 'paired') return stored.token;
+  const fromUrl = urlToken();
+  if (fromUrl) {
+    storeToken(fromUrl, 'legacy');
+    return fromUrl;
+  }
+  return stored.token;
+}
+
+/** A `?t=` the lens is ignoring because a paired token is in use, so a dev knows why. */
+export function ignoredUrlToken(): string {
+  return storedToken().source === 'paired' ? urlToken() : '';
 }
 
 /** Backend origin. Same origin by default (the Worker serves this page); ?api= overrides for a packed .ehpk. */
@@ -21,13 +78,25 @@ export type WidgetResponse = { widget: Widget | null; serverNow: number; needsCo
 
 /**
  * A route answered with a status the lens acts on rather than only reports: a 404
- * from Send means the row the wearer pressed is no longer in the library.
+ * from Send means the row the wearer pressed is no longer in the library, and a 401
+ * means the token no longer resolves to an owner — which is not the same fact as
+ * being offline.
  */
 export class ApiError extends Error {
   constructor(readonly path: string, readonly status: number, readonly reason: string | undefined) {
     super(`${path}: ${status}${reason ? ` ${reason}` : ''}`);
   }
+  /** A credential the registry no longer resolves: revoked, or never paired here. */
+  get revoked() { return this.status === 401; }
 }
+
+/**
+ * One handler for a rejected credential, installed by the lens. Every route funnels
+ * through it, so a revocation takes the wearer to pairing on the next request whether
+ * it was a fetch or the socket that noticed first.
+ */
+let unauthorized: (() => void) | null = null;
+export function onUnauthorized(handler: () => void): void { unauthorized = handler; }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${apiBase()}/api/lens${path}`, {
@@ -36,6 +105,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({})) as { reason?: string; error?: string };
+    if (res.status === 401) unauthorized?.();
     throw new ApiError(path, res.status, body.reason ?? body.error);
   }
   return res.json() as Promise<T>;
@@ -58,7 +128,51 @@ async function post<T>(path: string): Promise<{ ok: true; body: T } | { ok: fals
     headers: { authorization: `Bearer ${deviceToken()}`, 'content-type': 'application/json' },
   });
   const body = await res.json().catch(() => ({}));
+  if (!res.ok && res.status === 401) unauthorized?.();
   return res.ok ? { ok: true, body: body as T } : { ok: false, body: body as { error?: string; reason?: string } };
+}
+
+/**
+ * What a pair redemption answers. The three refusals carry a reason the lens names, and
+ * `line` is the route's own sentence for the phone to show under the field; `failed`
+ * is a route or a network the lens could not read, which is never dressed up as one of
+ * the three.
+ */
+export type PairFailure = 'unknown' | 'used' | 'expired' | 'failed';
+export type PairResult =
+  | { ok: true; token: string; deviceId: string; serverNow: number }
+  | { ok: false; reason: PairFailure; line: string };
+
+/**
+ * Pairing, step two (design.md, "Multi-user isolation"): the code alone decides whose
+ * lens this becomes, so this is the one route the lens calls without a token.
+ */
+export async function pair(code: string): Promise<PairResult> {
+  try {
+    const res = await fetch(`${apiBase()}/api/lens/pair`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    const body = await res.json().catch(() => ({})) as {
+      token?: unknown; deviceId?: unknown; serverNow?: unknown; reason?: unknown; error?: unknown;
+    };
+    const line = typeof body.error === 'string' ? body.error : '';
+    if (!res.ok || typeof body.token !== 'string') {
+      const reason = body.reason === 'unknown' || body.reason === 'used' || body.reason === 'expired'
+        ? body.reason
+        : 'failed';
+      return { ok: false, reason, line };
+    }
+    return {
+      ok: true,
+      token: body.token,
+      deviceId: typeof body.deviceId === 'string' ? body.deviceId : '',
+      serverNow: typeof body.serverNow === 'number' ? body.serverNow : Date.now(),
+    };
+  } catch {
+    return { ok: false, reason: 'failed', line: '' };
+  }
 }
 
 export const api = {
@@ -95,6 +209,7 @@ export type Down =
 export class LensSocket {
   private ws: WebSocket | null = null;
   private retry = 500;
+  private disposed = false;
   /** onClose fires on every dropped connection, so the lens can say it is offline on glass. */
   constructor(
     private onMessage: (m: Down) => void,
@@ -102,6 +217,7 @@ export class LensSocket {
   ) {}
 
   connect() {
+    if (this.disposed) return;
     const url = new URL(`${apiBase()}/api/lens/ws`);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     url.searchParams.set('t', deviceToken());
@@ -111,6 +227,7 @@ export class LensSocket {
     ws.onmessage = (ev) => { try { this.onMessage(JSON.parse(ev.data)); } catch { /* ignore */ } };
     ws.onclose = () => {
       this.ws = null;
+      if (this.disposed) return;
       this.hooks.onClose?.();
       setTimeout(() => this.connect(), this.retry);
       this.retry = Math.min(this.retry * 2, 10_000);
@@ -120,4 +237,18 @@ export class LensSocket {
   get open() { return this.ws?.readyState === WebSocket.OPEN; }
   sendJson(m: unknown) { if (this.open) this.ws!.send(JSON.stringify(m)); }
   sendAudio(pcm: Uint8Array) { if (this.open) this.ws!.send(pcm as Uint8Array<ArrayBuffer>); }
+  /**
+   * A new identity: stop reconnecting and detach, so a close caused by the swap cannot
+   * report the old credential as offline and nothing from the old socket arrives.
+   */
+  dispose() {
+    this.disposed = true;
+    const ws = this.ws;
+    this.ws = null;
+    if (!ws) return;
+    ws.onopen = null;
+    ws.onmessage = null;
+    ws.onclose = null;
+    ws.close();
+  }
 }

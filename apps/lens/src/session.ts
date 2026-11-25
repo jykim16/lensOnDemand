@@ -1,0 +1,113 @@
+import type { Action, Widget } from '@lod/widget-spec';
+import { IDLE_EXAMPLES } from './hints.js';
+import type { Home } from './library.js';
+
+/**
+ * Everything on glass that belongs to the identity that put it there: the widget and
+ * the page it is drawn as, the library home was built from, the row that widget was
+ * launched from, a prompt still waiting, and an open sidebar. All of it was module
+ * scope with no reset path, so a token change left the previous wearer's widget and
+ * library names on glass (JON-101).
+ *
+ * Making it one object is what makes one reset possible: `resetForToken` rebuilds the
+ * whole thing, so a field added here cannot be forgotten by the swap.
+ */
+export type Confirm = { widgetId: string } & (
+  | { gesture: 'press' | 'doublePress' | 'swipeUp' | 'swipeDown'; menuItemId?: undefined; op?: undefined }
+  | { menuItemId: number; gesture?: undefined; op?: undefined }
+  | { op: Action; gesture?: undefined; menuItemId?: undefined }
+) & {
+  label?: string;
+  /** The prompt waits on Reset, which the lens applies itself once it is answered. */
+  reset?: boolean;
+};
+
+export type Session = {
+  /** The one UI on glass; null is the home page. */
+  widget: Widget | null;
+  /** The widget as drawn, selection anchor included: its row order is what is on glass. */
+  page: Widget | null;
+  /** An index into widget.items: the item a press acts on. */
+  selected: number;
+  /** The display row the firmware's selection border is on; the wearer acts there. */
+  row: number;
+  /**
+   * The library row the widget on glass was launched from. A launched widget carries a
+   * session id of its own, so this is the only thing that says which row to put home's
+   * border back on when it closes.
+   */
+  launchedFrom: { widgetId: string; rowId: string } | null;
+  /** The widget the wearer just closed, so a late frame for it cannot pull it back on screen. */
+  closedId: string | null;
+  /** Widget id + structure: a change means rebuild, else a text upgrade. */
+  shownKey: string;
+  /** The widget's sidebar drawn over the body, and the row its border is on. */
+  sidebarOpen: boolean;
+  sidebarSel: number;
+  /** A prompt waiting on the next gesture, and the widget that asked for it. */
+  pendingConfirm: Confirm | null;
+  /** Home's library, and the page identity it was drawn as (the border is absent on purpose). */
+  home: Home;
+  homeKey: string;
+  /** Server clock offset, the image minute on glass, and whether the page carries digits. */
+  clockOffset: number;
+  shownMinute: number | null;
+  pageHasDigits: boolean;
+  expiredOnGlass: boolean;
+  /** The mic is open, and a live +1m echo holds the status slot until its time. */
+  listening: boolean;
+  echo: { status: string; until: number } | null;
+  /** Home's rotating example sentence, and the ticker's chain and pulse count. */
+  idleIndex: number;
+  pulses: number;
+  tickGeneration: number;
+};
+
+/** The lens before any identity has put anything on glass. */
+export function freshSession(): Session {
+  return {
+    widget: null,
+    page: null,
+    selected: 0,
+    row: 0,
+    launchedFrom: null,
+    closedId: null,
+    shownKey: '',
+    sidebarOpen: false,
+    sidebarSel: 0,
+    pendingConfirm: null,
+    home: { rows: [], border: null, ask: IDLE_EXAMPLES[0] },
+    homeKey: '',
+    clockOffset: 0,
+    shownMinute: null,
+    pageHasDigits: false,
+    expiredOnGlass: false,
+    listening: false,
+    echo: null,
+    idleIndex: 0,
+    pulses: 0,
+    tickGeneration: 0,
+  };
+}
+
+export type ResetIO = {
+  /** Write the credential the lens presents from here on. An empty token clears it. */
+  store(token: string): void;
+  /** Stop the old socket before anything new is fetched with the new token. */
+  closeSocket(): void;
+};
+
+/**
+ * The one path a token changes. The socket goes first, so no frame for the old identity
+ * can land in the new state; then the token is written; then every piece of state is
+ * replaced wholesale rather than cleared field by field, so nothing the last wearer put
+ * on glass — widget, page, library, border, prompt, panel — can survive the swap.
+ *
+ * The caller re-creates the socket and re-fetches; this function is the part that must
+ * not be forgotten, so it lives where a test can drive it without a browser.
+ */
+export function resetForToken(lens: Session, token: string, io: ResetIO): Session {
+  io.closeSocket();
+  io.store(token);
+  return Object.assign(lens, freshSession());
+}
