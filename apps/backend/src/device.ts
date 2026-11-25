@@ -55,8 +55,6 @@ export type DraftActionReply = {
   closed?: boolean;
   /** The action is the menu's Save row, which only the glasses can do; nothing was stored. */
   wouldSave?: boolean;
-  /** The action is Reset and the draft carries no `start` to go back to. */
-  nothingToReset?: boolean;
   /** The plugin call the action resolved to, whether or not it ran. */
   wouldCall?: WouldCall;
   /** Why the action could not run: an unknown tool, nothing selected, a call that failed. */
@@ -138,8 +136,9 @@ export class DeviceObject extends DurableObject<AppEnv> {
   private setCurrent(w: Widget | null, opts: { push?: boolean } = {}) {
     const prev = this.current();
     if (opts.push && prev) this.kvSet('stack', [...(this.kvGet<Widget[]>('stack') ?? []), prev].slice(-10));
-    // Recorded once, as the widget opens: Reset goes back to this, whatever the
-    // session does to it afterwards (withStart keeps the first snapshot).
+    // A constructed widget already carries the creation snapshot Reset restores; one
+    // stored or sent without it (legacy, or an older client) is given one as it opens,
+    // and a widget that already has one keeps it (withStart).
     w = w ? this.openable(withStart(w)) : null;
     if (w) this.sql.exec('INSERT OR REPLACE INTO widgets (id, json, created) VALUES (?, ?, ?)', w.id, JSON.stringify(w), Date.now());
     this.kvSet('current', w);
@@ -155,7 +154,11 @@ export class DeviceObject extends DurableObject<AppEnv> {
 
   // ---------- lens API (called over RPC from the Worker) ----------
   async getCurrent() {
-    return { widget: this.current(), serverNow: Date.now() };
+    const w = this.current();
+    // A widget stored before the creation snapshot existed gets one the first time it
+    // opens, so a legacy widget is resettable instead of being an exception.
+    const opened = w && !w.start ? this.setCurrent(w) : w;
+    return { widget: opened, serverNow: Date.now() };
   }
 
   /** A request from the lens transcript or the typed box: fast path first, then the agent. */
@@ -340,16 +343,14 @@ export class DeviceObject extends DurableObject<AppEnv> {
   }
 
   /**
-   * Menu Reset from the lens: put the widget back to the state it opened in, and keep
-   * it on glass. A widget that opened with nothing it could hold has nothing to
-   * reset; that is not an error, it is a row that reports so and leaves the widget be.
+   * Menu Reset from the lens: put the widget back to its creation state and keep it on
+   * glass. Every widget carries that snapshot, so Reset always has something to restore
+   * and the route always answers with the widget (glasses-interaction.md §5).
    */
-  resetCurrent(): { widget: Widget | null; nothingToReset: boolean } {
+  resetCurrent(): { widget: Widget | null } {
     const w = this.current();
-    if (!w) return { widget: null, nothingToReset: true };
-    const r = applyOp(w, { op: 'widget.reset' });
-    if (r.nothingToReset) return { widget: w, nothingToReset: true };
-    return { widget: this.setCurrent(r.widget), nothingToReset: false };
+    if (!w) return { widget: null };
+    return { widget: this.setCurrent(applyOp(w, { op: 'widget.reset' }).widget) };
   }
 
   /** Studio Create screen: the same agent drafts a widget in studio mode. */
@@ -393,8 +394,10 @@ export class DeviceObject extends DurableObject<AppEnv> {
       // each one answers with what it would do instead of doing it.
       if (resolved.op === 'widget.close') return { widget: w, closed: true };
       if (resolved.op === 'widget.save') return { widget: w, wouldSave: true };
-      const reset = applyOp(w, { op: 'widget.reset' });
-      return reset.nothingToReset ? { widget: w, nothingToReset: true } : { widget: reset.widget ?? w };
+      // A draft is a widget being built, so it carries its creation snapshot like any
+      // other; one sent without it (an older Worker or studio) is given one here before
+      // the rehearsal resets it.
+      return { widget: applyOp(withStart(w), { op: 'widget.reset' }).widget ?? w };
     }
     const action = resolved.action;
 
@@ -775,10 +778,15 @@ export class DeviceObject extends DurableObject<AppEnv> {
     }
   }
 
-  /** Saved countdowns get a fresh end time from the server clock when they open. */
+  /**
+   * Saved countdowns get a fresh end time from the server clock when they open, and the
+   * creation snapshot moves with it: Reset must put a timer back to a full countdown,
+   * never to the end time its definition happened to be written with.
+   */
   private stamp(w: Widget): Widget {
     if (w.type === 'countdown' && w.countdown && !w.countdown.paused) {
-      return { ...w, countdown: { ...w.countdown, endsAt: new Date(Date.now() + w.countdown.durationSec * 1000).toISOString() } };
+      const countdown = { ...w.countdown, endsAt: new Date(Date.now() + w.countdown.durationSec * 1000).toISOString() };
+      return { ...w, countdown, ...(w.start ? { start: { ...w.start, countdown } } : {}) };
     }
     return w;
   }

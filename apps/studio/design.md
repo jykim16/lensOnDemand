@@ -235,9 +235,10 @@ transport. `src/create.ts` draws it; `main.ts` only mounts it.
 - **The rehearsal is the lens.** The same `renderPage()`/`drawLensPage()` page, the
   same menu in the lens's order (`widget.menu`, then `Save`, `Reset`, `Close` from
   `LIFECYCLE_LABELS`), the same band lines (`confirmHint` via `PageOptions.confirm`,
-  `LIFECYCLE_RESULT` for `saved · <name>` and `nothing to reset`). Gestures and the
+  `LIFECYCLE_RESULT` for `saved · <name>`). Gestures and the
   widget's own rows go to `POST /draft/action`; Save is the studio's real save, Reset
-  restores the draft as it was built, and Close shows the lens's home page. A dry run
+  restores the draft as it was built (always: it was constructed with its creation
+  snapshot, so there is no "nothing to reset"), and Close shows the lens's home page. A dry run
   says so under the frame instead of pretending the write happened. A small history
   lets the person step back.
 - **Refine is a rewrite, not a form**: one sentence in, the backend's one-sentence

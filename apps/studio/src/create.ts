@@ -579,7 +579,9 @@ export function create(deps: CreateDeps): CreateScreen {
       phraseError(`“${clash}” already opens ${clashOf(clash)}. Remove it, or rename that widget.`);
       return;
     }
-    const { id: _id, ...spec } = state.widget;
+    // A definition is the widget's content, not a session: the creation snapshot and the
+    // undo ring stay out of it, and the opened widget records its own snapshot.
+    const { id: _id, start: _start, undo: _undo, ...spec } = state.widget;
     saving = true;
     renderSaveState();
     try {

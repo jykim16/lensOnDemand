@@ -317,20 +317,18 @@ async function saveNow() {
 }
 
 /**
- * Reset puts the widget back to how it started, keeping it on glass. The lens applies
- * the same op the backend does, at once, so the state the wearer sees is the state
- * that is restored; the backend's answer is then the record. Nothing to put back is
- * not an error: the row stays and says so.
+ * Reset puts the widget back to its creation state, keeping it on glass. The lens
+ * applies the same op the backend does, at once, so the state the wearer sees is the
+ * state that is restored; the backend's answer is then the record. Every widget was
+ * constructed with that snapshot, so Reset never refuses (glasses-interaction.md §5).
  */
 async function resetNow() {
   const w = widget;
   if (!w) return;
   const local = applyOp(w, { op: 'widget.reset' }, Date.now() + clockOffset);
-  if (local.nothingToReset) hints.flash(HINTS.nothingToReset(), LIFECYCLE_REPORT_MS.done);
-  else if (local.widget) void draw(local.widget);
+  if (local.widget) void draw(local.widget);
   try {
     const r = await api.reset();
-    if (r.nothingToReset) return hints.flash(HINTS.nothingToReset(), LIFECYCLE_REPORT_MS.done);
     await accept({ widget: r.widget, serverNow: r.serverNow ?? Date.now() });
   } catch (e) {
     status(`reset failed: ${e instanceof Error ? e.message : e}`);

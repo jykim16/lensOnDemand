@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { GESTURES, LIMITS, WIDGET_TYPES, WidgetSchema, type Action, type Widget } from './schema.js';
+import { createWidget } from './ops.js';
 
 /**
  * The agent's outputType.
@@ -136,5 +137,5 @@ export function toWidget(a: AgentWidget, opts: { id: string; now?: Date }): Widg
     draft.menu = a.menu.slice(0, LIMITS.menuItems).map((m) => ({ label: m.label, action: toAction(m.action, counterIds) }));
   }
   if (a.source) draft.source = { plugin: a.source.plugin, tool: a.source.tool, args: parseArgs(a.source.argsJson) };
-  return WidgetSchema.parse(draft);
+  return createWidget(WidgetSchema.parse(draft));
 }

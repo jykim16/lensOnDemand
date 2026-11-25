@@ -1,21 +1,25 @@
 import type { Action, Widget, WidgetState } from './schema.js';
-import { SELECTED_COUNTER } from './schema.js';
+import { LIMITS, SELECTED_COUNTER } from './schema.js';
+import { withDefaults } from './defaults.js';
 import { itemOrder, paginateText, readerPages, remainingSec, selectionRows } from './render.js';
 
 /**
  * Built-in ops, applied the same way on the lens (at once, optimistically) and
  * on the backend (authoritative). plugin.call and item.open are not handled
  * here: the backend runs those.
+ *
+ * Reset is why every widget carries a creation snapshot: a widget's creation state
+ * is part of its definition (glasses-interaction.md §5), so `createWidget` records
+ * it and Reset always has something to restore.
  */
 
-export type OpResult = { widget: Widget | null; closed?: boolean; nothingToReset?: boolean };
+export type OpResult = { widget: Widget | null; closed?: boolean };
 const clone = <T>(v: T): T => structuredClone(v);
 
 /**
- * The session state a widget starts with, read off the widget as it opens. Only the
- * fields with something in them are kept, so a widget that opened with no selection
- * does not come back from Reset holding one — and a widget with none of them at all
- * (a plain text card) has nothing to reset.
+ * The session state a widget carries in `start`, read off it as it is constructed.
+ * Only the fields it was built with are kept, so a widget that was built without a
+ * selection does not come back from Reset holding one.
  */
 export function startState(w: Widget): WidgetState {
   const state: WidgetState = {};
@@ -29,11 +33,27 @@ export function startState(w: Widget): WidgetState {
   return state;
 }
 
-/** A widget carrying its own starting state: what the backend records when a widget opens. */
+/**
+ * Construct a widget: the one way a widget comes into existence (glasses-interaction
+ * §5). Gesture defaults fill the gaps and the creation state is recorded, so every
+ * widget carries the snapshot `widget.reset` restores and no widget exists without
+ * one. The agent's output, a studio draft, a saved widget filled with its parameters
+ * and every test factory all go through here.
+ */
+export function createWidget(w: Widget): Widget {
+  const built = withDefaults(w);
+  return { ...built, start: startState(built) };
+}
+
+/**
+ * Give a widget the snapshot it was stored without: a widget kept before the creation
+ * snapshot existed (or one from a client that does not construct through
+ * `createWidget`) gets one the first time it opens, so legacy widgets are resettable
+ * rather than an exception. A widget that already carries its snapshot keeps it: a
+ * session's Reset goes back to the widget's creation, never to now.
+ */
 export function withStart(w: Widget): Widget {
-  if (w.start) return w;
-  const start = startState(w);
-  return Object.keys(start).length ? { ...w, start } : w;
+  return w.start ? w : { ...w, start: startState(w) };
 }
 
 /** Drop every field ops move and put `state` back in their place. */
@@ -95,7 +115,9 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
       // menu, the voice matcher and the backend name this one action the same way.
       return { widget: w };
     case 'widget.reset': {
-      if (!w.start) return { widget: w, nothingToReset: true };
+      // A widget always carries its creation snapshot (createWidget, or withStart when it
+      // opens); one that somehow does not is left as it is rather than reporting a refusal.
+      if (!w.start) return { widget: w };
       return { widget: withState(w, w.start) };
     }
     case 'item.toggle': {
@@ -152,4 +174,15 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
 /** Split long text into pages of whole rows, capped at the schema's body limit. */
 export function paginate(text: string, maxPages = 10): string[] {
   return paginateText(text).slice(0, maxPages);
+}
+
+/** Fallback the backend shows when the agent fails or returns something invalid. */
+export function fallbackWidget(id: string, request: string): Widget {
+  return createWidget({
+    id,
+    type: 'text',
+    title: "Couldn't build that",
+    body: request.slice(0, LIMITS.bodyChars),
+    bindings: {},
+  });
 }

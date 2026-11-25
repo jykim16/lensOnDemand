@@ -1,5 +1,5 @@
 import {
-  centre, fitWords, hintVerb, INNER_W, LIFECYCLE_LABELS, LIFECYCLE_RESULT, LIMITS, normalize, startState, withDefaults,
+  centre, fitWords, hintVerb, INNER_W, LIFECYCLE_LABELS, LIFECYCLE_RESULT, LIMITS, normalize, withDefaults,
   type Gesture, type Widget,
 } from '@lod/widget-spec';
 import { HttpError } from './live.js';
@@ -371,10 +371,8 @@ export async function walk(state: WalkState, input: WalkInput, send: SendAction)
       };
     }
     if (row.kind === 'reset') {
-      // What Reset restores is the state the draft opened with, so "nothing to reset"
-      // means that state has not moved — the same comparison the lens makes.
-      const moved = state.widget && JSON.stringify(startState(state.widget)) !== JSON.stringify(startState(state.start));
-      if (!moved) return { state, line: BAND.nothingToReset };
+      // Reset always has something to put back: the draft was constructed with its
+      // creation state, so the row confirms and restores the same way on any widget.
       return { state: { ...state, pending: { label: resetLabel, again: 'reset' } }, confirm: resetLabel };
     }
     return sendStep(state, input, send);

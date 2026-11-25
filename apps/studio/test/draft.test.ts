@@ -204,7 +204,7 @@ describe('the rehearsal of a draft', () => {
     expect(step.error).toContain('does not have this part');
   });
 
-  it('resets to the draft as it was built, confirming first, and says when it has not moved', async () => {
+  it('resets to the draft as it was built, confirming first, even when nothing moved', async () => {
     const send = vi.fn(async (): Promise<ActionAnswer> => ({ widget: groceries }));
     const moved = { ...start(groceries), widget: { ...groceries, items: groceries.items?.slice(1) } };
     const resetRow = rehearsalMenu(groceries).find((r) => r.kind === 'reset')!;
@@ -216,9 +216,12 @@ describe('the rehearsal of a draft', () => {
     const restored = await walk(asked.state, { kind: 'gesture', gesture: 'press' }, send);
     expect(restored.state.widget).toEqual(groceries);
 
-    const nothing = await walk(start(groceries), { kind: 'menu', row: resetRow }, send);
-    expect(nothing.line).toBe('nothing to reset');
-    expect(nothing.state.pending).toBeNull();
+    // Reset never refuses: the same row on an untouched draft asks, and puts the draft back.
+    const again = await walk(start(groceries), { kind: 'menu', row: resetRow }, send);
+    expect(again.confirm).toBe('Reset');
+    expect(again.line).toBeUndefined();
+    const unchanged = await walk(again.state, { kind: 'gesture', gesture: 'press' }, send);
+    expect(unchanged.state.widget).toEqual(groceries);
   });
 
   it('closes to the home page and can come back to the draft', async () => {

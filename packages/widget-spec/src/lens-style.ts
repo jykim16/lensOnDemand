@@ -136,7 +136,6 @@ export const LIFECYCLE_LABELS = ['Save', 'Reset', 'Close'] as const;
 export const LIFECYCLE_RESULT = {
   saved: (name: string) => `saved · ${name}`,
   savedAgain: (name: string) => `saved again · ${name}`,
-  nothingToReset: 'nothing to reset',
   nothingToSave: "can't save this · it's empty",
   liveView: "can't save this · it's a live view",
 } as const;

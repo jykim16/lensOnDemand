@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SELECTED_COUNTER, WidgetSchema, withDefaults, withStart, type Widget } from '@lod/widget-spec';
+import { createWidget, SELECTED_COUNTER, WidgetSchema, withDefaults, type Widget } from '@lod/widget-spec';
 import gmail from '@lod/plugin-gmail';
 import { DeviceObject } from '../src/device.js';
 import { seal } from '../src/crypto.js';
@@ -101,7 +101,6 @@ type Device = {
     dryRun?: boolean;
     closed?: boolean;
     wouldSave?: boolean;
-    nothingToReset?: boolean;
     wouldCall?: { plugin: string; tool: string; args: Record<string, unknown>; destructive?: boolean; issue?: string };
     error?: string;
     badMenu?: string;
@@ -179,7 +178,7 @@ describe('a draft action changes the draft and nothing else', () => {
     expect((await device.draftAction(inbox(), { menuItemId: 5 })).closed).toBe(true);
   });
 
-  it('reports Save and Reset rather than storing or resetting a draft', async () => {
+  it('reports Save rather than storing a draft', async () => {
     const { device, sql } = await makeDevice();
     const draft = scoreboard();
 
@@ -188,21 +187,29 @@ describe('a draft action changes the draft and nothing else', () => {
     expect(save.wouldSave).toBe(true);
     expect(save.widget).toEqual(draft);
     expect(sql.exec('SELECT * FROM saved_widgets').toArray()).toEqual([]);
-
-    const reset = await device.draftAction({ ...draft, selected: 2 }, { menuItemId: 2 });
-    expect(reset.nothingToReset).toBe(true); // a draft has not opened anywhere to go back to
   });
 
   it('resets a draft that carries the state it opened in', async () => {
     const { device } = await makeDevice();
-    const opened = withStart(scoreboard());
+    const opened = createWidget(scoreboard());
     const scored = (await device.draftAction(opened, { gesture: 'press', selected: 1 })).widget!;
     expect(scored.items?.[1]?.value).toBe(1);
 
     const reset = await device.draftAction(scored, { menuItemId: 2 });
 
-    expect(reset.nothingToReset).toBeUndefined();
-    expect(reset.widget?.items?.map((i) => i.value)).toEqual([3, 0, 7, 1]);
+    expect(reset.widget).toEqual(opened);
+  });
+
+  it('gives a draft sent without a snapshot one, so its Reset row always works', async () => {
+    const { device } = await makeDevice();
+    // A draft from an older Worker, which did not record a creation state.
+    const legacy = { ...scoreboard() } as Widget & { start?: unknown };
+    delete legacy.start;
+
+    const reset = await device.draftAction({ ...legacy, selected: 2 }, { menuItemId: 2 });
+
+    expect(reset.widget?.start).toEqual({ items: legacy.items, selected: 2 });
+    expect(reset.widget?.selected).toBe(2);
   });
 
   it('never writes the current widget, the back stack or the widget table', async () => {
