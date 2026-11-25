@@ -1,54 +1,68 @@
 import { getTextWidth } from '@evenrealities/pretext';
+import { isDone, itemDomain, itemValue, rowDomain } from '../domains.js';
 import { BRIGHTNESS } from '../lens-style.js';
 import { COUNTER_LIST_MIN, type Item, type Widget } from '../schema.js';
+import { CELL_PLACEHOLDER, cellText } from '../formats.js';
 import type { Component, ListBox, Region } from './regions.js';
-import { INDICATOR_MAX_PX, INNER_W, LIST_ROW_PX, innerWidth, listRowsIn, textBoxIn } from './regions.js';
-import { ROW_BYTES, SPACE_PX, fitRow, fitWords, glyphFor, rowTextWidth, utf8Bytes } from './text.js';
+import { INDICATOR_MAX_PX, INNER_W, LINE_HEIGHT, LIST_ROW_PX, innerWidth, listRowsIn, textBoxIn } from './regions.js';
+import { ROW_BYTES, SPACE_PX, fitRow, fitWords, glyphFor, padTo, rowTextWidth, utf8Bytes } from './text.js';
 
 /**
- * The list component (widget-types.md §4, "list"): rows, one border, one thing to do
- * to a row. It draws the checklist, the plain list and the scoreboard, because those
- * are the same drawing with different row labels — five whole rows, a selection the
- * firmware owns, and a value column when the rows carry values.
+ * The rows component (widget-types.md §4.3, "rows"): vertical rows, one border, a left
+ * label and a right cell. It draws the checklist, the list and the scoreboard, because
+ * those are the same drawing with different data — five whole rows, a selection, and a
+ * cell column when the rows carry values.
  *
  * It is handed a region and reads the row count and text width from it, so the same
  * list draws in the body band or in a sidebar without knowing which it is in.
+ *
+ * **Two hosts, chosen by what a click does** (§4.5). A rebuilt firmware list always
+ * returns its border to row 1 and SDK 0.0.16 has no call to move it, so a list that
+ * rebuilds on a value change has to reorder itself to keep the border where the wearer
+ * is — and a reordering list is wrong: the wearer's row jumps and a different row
+ * appears to change. So rows whose click changes a value in place are drawn in a text
+ * body, updated with a text upgrade, in a fixed order, with our own mark on the
+ * selected row. Rows whose click only opens a view or runs an action stay a firmware
+ * list, where the native border and scroll cost nothing because nothing updates in
+ * place. A widget with both kinds of row uses the text host.
  */
 
 /**
- * A list whose rows carry scores is a scoreboard: a tap moves the value on the row
- * the wearer is on (defaults.ts binds item.add), so its rows keep the scored row on
- * the border the way a counter board's do.
+ * A list whose rows carry scores is a scoreboard: a tap moves the value on the row the
+ * wearer is on, so its rows are value rows and it draws in the text host.
  */
 export function isScoredList(w: Widget): boolean {
-  return w.type === 'list' && !!w.items?.some((it) => it.value != null);
+  return w.type === 'list' && !!w.items?.some((it) => itemDomain(it) !== undefined);
+}
+
+/** Which container a widget's rows are drawn in, or null when the widget has no rows. */
+export type RowHost = 'text' | 'list';
+
+/**
+ * The host a widget's rows are drawn in (§4.5). Counters keep the firmware list they
+ * have always used: the retired type's play order is its own thing, and it is not
+ * authored any more.
+ */
+export function rowsHost(w: Widget): RowHost | null {
+  // A counter is not an items host at all: its two-player form is its own prose block and
+  // its board is a firmware list, both drawn by the counter branch in `draw`.
+  if (w.type === 'counter') return (w.counters?.length ?? 0) >= COUNTER_LIST_MIN ? 'list' : null;
+  const items = w.items ?? [];
+  if (!items.length) return null;
+  // Any row whose click changes a value makes the whole list a text host: the frequent
+  // interaction must not move the list, whichever row the wearer happens to be on.
+  return items.some((it) => rowDomain(w, it) !== undefined) ? 'text' : 'list';
 }
 
 /**
- * Display order of a checklist. The list anchors on the item the wearer is on
- * (widget.selected, an index in widget.items): row 1 is the next open item after
- * it, the rest of the open items follow, and done items come last, starting with
- * the one just finished. So the firmware's selection border lands on the next
- * thing to do and nothing looks lost when a row is ticked. Plain lists keep their
- * order; a scored list is a scoreboard and follows counterOrder's rule instead.
- *
- * `selected` is an item index, not a row: main.ts maps the firmware's row through
- * rowToItem() on the way in and is stored back as an item index.
+ * Display order of the rows. Items are drawn in the order they were given, always: the
+ * text host keeps its own border, so nothing has to be rotated to keep it in place. A
+ * counter board is a firmware list, so its selected player is drawn first, where the
+ * firmware will put the border (counterOrder).
  */
 export function itemOrder(w: Widget): number[] {
   if (w.type === 'counter') return counterOrder(w);
-  const items = w.items ?? [];
-  const indexes = items.map((_, i) => i);
-  if (isScoredList(w)) return scoreboardOrder(items.length, w.selected ?? 0);
-  if (w.type !== 'checklist' || !items.length) return indexes;
-  const anchor = Math.min(items.length - 1, Math.max(0, w.selected ?? 0));
-  const open = indexes.filter((i) => !items[i]?.done);
-  const done = indexes.filter((i) => items[i]?.done);
-  const rotateAt = (group: number[]) => {
-    const at = group.findIndex((i) => i >= anchor);
-    return at < 0 ? group : [...group.slice(at), ...group.slice(0, at)];
-  };
-  return [...rotateAt(open), ...rotateAt(done)];
+  return (w.items ?? []).map((_, i) => i);
 }
 
 /** Display row -> index in widget.items. */
@@ -68,12 +82,12 @@ export function itemRow(w: Widget, index: number): number {
 const LEADER = glyphFor('done');
 
 /**
- * Whether a widget's body is the firmware list rather than a text block. The
- * lens has to rebuild the page instead of setting text when this is true, and a
- * three- or four-player scoreboard is a list for the same reason a checklist is.
+ * Whether a widget's body is a firmware list rather than a text block. The lens used to
+ * ask this to decide a rebuild; it now asks the frame plan, but a scoreboard of three or
+ * four players is still a list for the same reason a counter board is.
  */
 export function usesListBody(w: Widget): boolean {
-  return w.type === 'checklist' || w.type === 'list' || (w.type === 'counter' && (w.counters?.length ?? 0) >= COUNTER_LIST_MIN);
+  return rowsHost(w) === 'list';
 }
 
 /** Rows a selection points at: a widget's items, or a scoreboard's players. */
@@ -147,15 +161,15 @@ function scoreRows(counters: NonNullable<Widget['counters']>, valueRight: number
 }
 
 /**
- * One row: the label and, for a scored item, its value. The value's right edge
- * sits on the list's single `column`, one gap past the longest name, so scores
- * line up down the list the way the scoreboard's do and a four-player board still
- * reads at a glance. The label is fitted to the space left before the column and
+ * One row of the firmware list host: the label and, for a scored item, its value. The
+ * value's right edge sits on the list's single `column`, one gap past the longest name,
+ * so scores line up down the list the way the scoreboard's do and a four-player board
+ * still reads at a glance. The label is fitted to the space left before the column and
  * to the row's 63-byte cap, so the score never falls off the row.
  */
 function listRow(w: Widget, it: Item | undefined, score: string, column: number, rowW: number): string {
   if (!it) return '';
-  const mark = w.type === 'checklist' ? `${glyphFor(it.done ? 'done' : 'open')} ` : '';
+  const mark = w.type === 'checklist' ? `${glyphFor(isDone(it) ? 'done' : 'open')} ` : '';
   const markPx = getTextWidth(mark);
   if (!score) return mark + fitRow(it.label, rowW - markPx, ROW_BYTES - utf8Bytes(mark));
   const scorePx = getTextWidth(score);
@@ -167,24 +181,86 @@ function listRow(w: Widget, it: Item | undefined, score: string, column: number,
 }
 
 /**
- * What a row says while its values have not arrived (widget-types.md §2): the labels
- * are the widget's definition, the values are the data, so a loading scored list
- * draws its column blank rather than inventing a score.
+ * What a cell says while its values have not arrived (widget-types.md §2): the labels
+ * are the widget's definition, the values are the data, so a loading row draws its cell
+ * blank rather than inventing a value.
  */
-export const DATA_PLACEHOLDER = '—';
+export const DATA_PLACEHOLDER = CELL_PLACEHOLDER;
 
-/** The list body's row labels, measured into the region's width and byte caps. */
+/** The firmware list host's row labels, measured into the region's width and byte caps. */
 function listLabels(w: Widget, region: Region, loading: boolean): string[] {
   if (w.type === 'counter') return counterListRows(w, innerWidth(region));
   const items = w.items ?? [];
   const order = itemOrder(w);
   const rowW = rowTextWidth(innerWidth(region));
-  const scores = items.map((it) => (it.value == null ? '' : String(it.value)));
+  const scores = items.map((it) => (itemValue(it) == null ? '' : String(itemValue(it))));
   const blank = loading && scores.some(Boolean) ? DATA_PLACEHOLDER : '';
   if (!blank && !scores.some(Boolean)) return order.map((i) => listRow(w, items[i], '', 0, rowW));
   const shown = blank ? scores.map(() => blank) : scores;
   const column = Math.min(rowW, Math.max(...items.map((it) => getTextWidth(it.label))) + 2 * SPACE_PX + Math.max(...shown.map((s) => getTextWidth(s))));
   return order.map((i) => listRow(w, items[i], shown[i] ?? '', column, rowW));
+}
+
+/**
+ * The first row the text host shows: the border is always on screen, so the window
+ * follows the selection instead of scrolling independently. That is what makes the
+ * return from a child exact — the window is a function of `selected`, which the child
+ * never moved.
+ */
+export function rowWindow(w: Widget, rowsIn: number): number {
+  const total = w.items?.length ?? 0;
+  if (total <= rowsIn) return 0;
+  const border = Math.min(total - 1, Math.max(0, w.selected ?? 0));
+  return Math.min(Math.max(0, border - (rowsIn - 1)), total - rowsIn);
+}
+
+/**
+ * What one row's cell says, in the format the row draws with (§4.3). On a first load the
+ * labels and the checklist's marks are the definition's and can be drawn, but a score that
+ * has not arrived is a hole rather than the number the widget was authored with (§2).
+ */
+function rowCell(w: Widget, it: Item, width: number, loading: boolean): string {
+  const domain = rowDomain(w, it);
+  if (loading && domain && domain.kind !== 'bool') return CELL_PLACEHOLDER;
+  return cellText(it, width, domain);
+}
+
+/**
+ * Whole rows the text host draws. 27 px lines fill a little more of the body than a
+ * firmware list's 40 px rows do — seven against five — and the spec caps it there (§4.5)
+ * rather than at the eight that would exactly fit, so the last line never sits on the band's edge.
+ */
+export const TEXT_HOST_ROWS = 7;
+export function hostRowsIn(region: Region): number {
+  return Math.max(1, Math.min(TEXT_HOST_ROWS, Math.floor(region.height / LINE_HEIGHT)));
+}
+
+/**
+ * The text host's lines: the mark on the selected row, then the cell, then the label.
+ * The cell column is reserved first and every cell is right-aligned in it, so the
+ * labels all start at one x and a score column reads down the panel.
+ */
+export function textHostRows(w: Widget, region: Region): string[] {
+  const items = w.items ?? [];
+  if (!items.length) return [];
+  const width = innerWidth(region);
+  const rowsIn = hostRowsIn(region);
+  const start = rowWindow(w, rowsIn);
+  const visible = items.slice(start, start + rowsIn);
+  const loading = (w.dataState?.state ?? 'ready') === 'loading';
+  const mark = glyphFor('cursor');
+  const markW = getTextWidth(mark) + SPACE_PX;
+  const cells = visible.map((it) => rowCell(w, it, width, loading));
+  const cellW = Math.min(Math.floor(width * 0.4), Math.max(0, ...cells.map((c) => getTextWidth(c))));
+  return visible.map((it, i) => {
+    const selected = start + i === Math.min(items.length - 1, Math.max(0, w.selected ?? 0));
+    const cell = cells[i] ?? '';
+    // The cell's right edge sits on one column for every row, and the label starts at the
+    // same pixel on every row: both are padded to a target width rather than by rounding a
+    // gap, so a cell that is a glyph narrower does not slide its row's label sideways.
+    const prefix = padTo(padTo(selected ? mark : '', markW + cellW - getTextWidth(cell)) + cell, markW + cellW);
+    return prefix + ' ' + fitWords(it.label, Math.max(0, width - getTextWidth(prefix) - SPACE_PX));
+  });
 }
 
 /**
@@ -216,7 +292,7 @@ export function leaderOf(entries: { label: string; value?: number }[], maxPx = I
   return name ? `${name} ${score}` : score;
 }
 
-/** The list family's one component: checklist, plain list and scoreboard. */
+/** The rows family's one component: checklist, plain list and scoreboard. */
 export const listComponent: Component = {
   /**
    * The value the type computes across its items (glasses-interaction.md §1):
@@ -226,7 +302,7 @@ export const listComponent: Component = {
     switch (w.type) {
       case 'checklist': {
         const items = w.items ?? [];
-        return items.length ? `${items.filter((i) => i.done).length}/${items.length}` : '';
+        return items.length ? `${items.filter((i) => isDone(i)).length}/${items.length}` : '';
       }
       case 'counter':
         return leaderOf((w.counters ?? []).map((c) => ({ label: c.label, value: c.value })));
@@ -234,17 +310,29 @@ export const listComponent: Component = {
         // A scored list is a scoreboard, so the leader is the value worth a glance; a
         // plain list carries no tag of its own, so the border's place in it is the value.
         const items = w.items ?? [];
-        if (isScoredList(w)) return leaderOf(items.map((it) => ({ label: it.label, value: it.value })));
+        if (isScoredList(w)) {
+          return leaderOf(items.map((it) => ({
+            label: it.label,
+            value: typeof itemValue(it) === 'number' ? (itemValue(it) as number) : undefined,
+          })));
+        }
         return items.length ? `${Math.min(items.length, itemRow(w, w.selected ?? 0) + 1)}/${items.length}` : '';
       }
     }
   },
   /**
-   * A list scrolls only as far as it must to keep the border on screen, so its
-   * window starts where the firmware would have to put it. A region holding fewer
-   * rows overflows sooner, and says so in the gutter.
+   * Which way the content continues past the region: the text host scrolls by moving
+   * the border, so its window says it; the firmware list scrolls natively, so it says it
+   * for the window the firmware would have to be in to keep the border on screen.
    */
   overflow({ widget: w }, region) {
+    if (rowsHost(w) === 'text') {
+      const total = w.items?.length ?? 0;
+      const rows = hostRowsIn(region);
+      if (total <= rows) return [false, false];
+      const start = rowWindow(w, rows);
+      return [start > 0, start + rows < total];
+    }
     const total = itemOrder(w).length;
     const rows = listRowsIn(region);
     if (total <= rows) return [false, false];
@@ -256,8 +344,11 @@ export const listComponent: Component = {
     const w = state.widget;
     // A scoreboard of two is prose, not a list: it has a swipe per player, so it draws
     // the same rows as text and the firmware's border stays out of it.
-    if (!usesListBody(w)) {
+    if (w.type === 'counter' && !usesListBody(w)) {
       return { text: textBoxIn(region, counterRows(w, innerWidth(region)).join('\n'), ink(w, BRIGHTNESS.content), true) };
+    }
+    if (rowsHost(w) === 'text') {
+      return { text: textBoxIn(region, textHostRows(w, region).join('\n'), ink(w, BRIGHTNESS.content), true) };
     }
     const loading = (w.dataState?.state ?? 'ready') === 'loading';
     return { list: listBoxIn(region, listLabels(w, region, loading), listRowsIn(region) * LIST_ROW_PX) };

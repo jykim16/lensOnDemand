@@ -1,4 +1,4 @@
-import { menuRows, type Action, type Gesture, type MenuRow, type Widget } from '@lod/widget-spec';
+import { bindingsFor, menuRows, type Action, type Gesture, type MenuRow, type Widget } from '@lod/widget-spec';
 
 /**
  * Exactly one UI is loaded at any time: the home page or one widget
@@ -35,7 +35,9 @@ export function menuId(w: Widget, row: MenuRow): number {
  * against the page the wearer can see rather than the one being replaced.
  */
 export function gestureAction(w: Widget, gesture: Gesture): Action | undefined {
-  return w.bindings[gesture];
+  // The bindings of the screen on glass: an open child view is prose, so its press turns
+  // the page and its double click is the way back (widget-types.md §4.4).
+  return bindingsFor(w)[gesture];
 }
 
 /**

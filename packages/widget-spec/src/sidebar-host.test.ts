@@ -40,6 +40,9 @@ const bodyOf = (w: Widget, open = false) => {
   return { text, list };
 };
 
+/** The body's rows, whichever host draws them: a firmware list's labels, or the text lines. */
+const bodyRows = (w: Widget) => bodyOf(w).list?.itemContainer.itemName ?? bodyOf(w).text!.content.split('\n');
+
 describe('the host is one rectangle and one component', () => {
   it('draws a list in the sidebar’s fixed rectangle, from the same row box as the body', () => {
     const page = renderPage(panel(), now, 0, { sidebar: true });
@@ -64,7 +67,7 @@ describe('the host is one rectangle and one component', () => {
     expect(page.listObject?.some((l) => l.containerName === 'sidebar') ?? false).toBe(false);
     expect(page.containerTotalNum).toBe(3);
     // And the body keeps the border, because nothing opened over it.
-    expect(bodyOf(plain, true).list!.isEventCapture).toBe(1);
+    expect(bodyOf(plain, true).text!.isEventCapture).toBe(1);
   });
 
   it('exposes the rectangle and the hook it will route by', () => {
@@ -126,14 +129,14 @@ describe('opening the sidebar does not change the body', () => {
 
 describe('a sidebar interaction moves the main state, and the body re-renders from it', () => {
   it('applies the row’s action to the widget when the hook says applyTo main', () => {
-    const before = bodyOf(panel()).list!.itemContainer.itemName;
+    const before = bodyRows(panel());
     const intent = sidebarIntent(panel(), 0);
     expect(intent).toEqual({ applyTo: 'main', action: plugin });
     // A plugin row changes nothing locally; the contract is that it acts on the widget.
     const w = panel();
     const result = applyOp(w, { op: 'item.toggle' }, now);
     expect(result.widget!.items![0]!.done).toBe(true);
-    expect(bodyOf(result.widget!).list!.itemContainer.itemName).not.toEqual(before);
+    expect(bodyRows(result.widget!)).not.toEqual(before);
   });
 
   it('points the declared field at the row when the hook says select', () => {

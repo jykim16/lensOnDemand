@@ -1,0 +1,79 @@
+import type { Item, Widget } from '../schema.js';
+import { BRIGHTNESS } from '../lens-style.js';
+import type { Component, Region } from './regions.js';
+import { INNER_W, bodyRows, innerWidth, textBoxIn, textRowsIn } from './regions.js';
+import { paginateText } from './reader.js';
+
+/**
+ * The child view (widget-types.md §4.4): the prose a row with `open` pushes, and the
+ * gesture map it is serviced by. It is the reader component's drawing — the same
+ * paginated text, measured into whatever region it is handed — reached through the
+ * list instead of as a widget of its own.
+ *
+ * The stack holds one child (the schema's policy: two deep on a device with no back
+ * button is a maze), so `widget.child` is the whole of it. Opening and paging a child
+ * never touches `selected`, which is why closing it restores the list's border exactly
+ * where the wearer left it.
+ */
+
+/** The row whose child is open, if any. */
+export function openRow(w: Widget): Item | undefined {
+  const child = w.child;
+  if (!child) return undefined;
+  return w.items?.find((it) => it.id === child.itemId);
+}
+
+/**
+ * The child's gesture map, and the one reason the child is not simply the widget's
+ * bindings: up and down page the text, the press turns the page, and the double click
+ * is the way out. There is no back arrow and no back row: `2× back` is the whole way
+ * back, which is why the hint band says exactly that.
+ */
+export const CHILD_BINDINGS: Widget['bindings'] = {
+  press: { op: 'page.next' },
+  swipeUp: { op: 'page.prev' },
+  swipeDown: { op: 'page.next' },
+  doublePress: { op: 'view.close' },
+};
+
+/** The child's pages, measured into the region it draws in. */
+export function childPages(w: Widget, width = INNER_W, rows = bodyRows()): string[] {
+  const view = openRow(w)?.open;
+  if (!view) return [];
+  const raw = view.pages?.length ? view.pages : [view.body ?? ''];
+  const pages = raw.flatMap((p) => paginateText(p, rows, width));
+  return pages.length ? pages : [''];
+}
+
+/** The page the child is on, held inside the pages it has. */
+export function childPage(w: Widget, pages = childPages(w)): number {
+  return Math.min(pages.length - 1, Math.max(0, w.child?.page ?? 0));
+}
+
+/** True for every state the child view has: one non-wrapping page is still a page. */
+export function childOverflow(w: Widget, region: Region): [boolean, boolean] {
+  const pages = childPages(w, innerWidth(region), textRowsIn(region)).length;
+  const page = childPage(w);
+  return [page > 0, page < pages - 1];
+}
+
+/** Old data is drawn at secondary brightness, so it reads as readable and as old. */
+function ink(w: Widget, color: number): number {
+  return w.dataState?.state === 'stale' ? BRIGHTNESS.secondary : color;
+}
+
+export const childComponent: Component = {
+  /** `2/3`, in the state indicator the reader already uses for its own pages. */
+  state({ widget: w }) {
+    const pages = childPages(w);
+    return `${childPage(w, pages) + 1}/${pages.length}`;
+  },
+  overflow({ widget: w }, region) {
+    return childOverflow(w, region);
+  },
+  draw(region, { widget: w }) {
+    const pages = childPages(w, innerWidth(region), textRowsIn(region));
+    const page = pages[childPage(w, pages)] ?? '';
+    return { text: textBoxIn(region, page, ink(w, BRIGHTNESS.content), true) };
+  },
+};

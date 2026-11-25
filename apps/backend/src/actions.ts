@@ -1,4 +1,4 @@
-import { isLifecycle, menuRows, type Action, type Gesture, type Widget } from '@lod/widget-spec';
+import { bindingsFor, isLifecycle, menuRows, type Action, type Gesture, type Widget } from '@lod/widget-spec';
 
 /**
  * Which action a press, a menu pick or a spoken command means, as plain data so it
@@ -83,6 +83,9 @@ export function resolveAction(w: Widget, input: ActionInput): Resolved {
   }
   // An unbound gesture is nothing: there is no hidden way out of a widget, because
   // Close is a menu row and a thing to say, and nothing else (glasses-interaction.md §1).
-  if (input.gesture && w.bindings[input.gesture]) return { kind: 'action', action: w.bindings[input.gesture]! };
+  // `bindingsFor` is the screen on glass: with a child view open the press turns its page
+  // and the double click pops it, not the widget's own pair.
+  const bound = bindingsFor(w);
+  if (input.gesture && bound[input.gesture]) return { kind: 'action', action: bound[input.gesture]! };
   return { kind: 'none' };
 }

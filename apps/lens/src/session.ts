@@ -1,4 +1,4 @@
-import type { Action, Widget } from '@lod/widget-spec';
+import type { Action, LensPage, Widget } from '@lod/widget-spec';
 import { IDLE_EXAMPLES } from './hints.js';
 import type { Home } from './library.js';
 
@@ -39,8 +39,13 @@ export type Session = {
   launchedFrom: { widgetId: string; rowId: string } | null;
   /** The widget the wearer just closed, so a late frame for it cannot pull it back on screen. */
   closedId: string | null;
-  /** Widget id + structure: a change means rebuild, else a text upgrade. */
-  shownKey: string;
+  /**
+   * The page on glass and the widget it was drawn for: the frame plan (render/frames.ts)
+   * compares the next page against this one, so a change that keeps the containers is a
+   * text upgrade and nothing rebuilds.
+   */
+  shown: LensPage | null;
+  shownId: string;
   /** The widget's sidebar drawn over the body, and the row its border is on. */
   sidebarOpen: boolean;
   sidebarSel: number;
@@ -72,7 +77,8 @@ export function freshSession(): Session {
     row: 0,
     launchedFrom: null,
     closedId: null,
-    shownKey: '',
+    shown: null,
+    shownId: '',
     sidebarOpen: false,
     sidebarSel: 0,
     pendingConfirm: null,

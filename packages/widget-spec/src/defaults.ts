@@ -1,4 +1,5 @@
 import { COUNTER_LIST_MIN, LIMITS, SIDEBAR_MORE_LABEL, type Gesture, type Sidebar, type Widget, type WidgetType } from './schema.js';
+import { CHILD_BINDINGS } from './render/child.js';
 import { hintVerb } from './lens-style.js';
 
 /** Default gesture bindings per type, from the design doc's render table. */
@@ -45,16 +46,22 @@ function mergeCounter(w: Widget): Widget['bindings'] {
 /**
  * A list whose items carry scores is a scoreboard too, so its gestures are the
  * ones a scoreboard has: tap adds a point to the selected row, double tap takes
- * one back. The wearer's own bindings still win, and an unscored list keeps
- * press = open.
+ * one back. A row that opens a child view gets the drill-in pair instead: the
+ * press pushes the prose and the double click pops it (widget-types.md §4.4), which
+ * is what makes the two hosts one list with two things a click can do.
  */
 function listDefaults(w: Widget): Widget['bindings'] {
   const scored = !!w.items?.some((it) => it.value != null);
-  if (!scored) return DEFAULT_BINDINGS.list;
-  return {
-    press: { op: 'item.add', delta: 1 },
-    doublePress: { op: 'item.add', delta: -1 },
-  };
+  if (scored) {
+    return {
+      press: { op: 'item.add', delta: 1 },
+      doublePress: { op: 'item.add', delta: -1 },
+    };
+  }
+  if (w.items?.some((it) => it.open)) {
+    return { press: { op: 'view.open' }, doublePress: { op: 'view.close' } };
+  }
+  return DEFAULT_BINDINGS.list;
 }
 
 /**
@@ -67,6 +74,16 @@ const canonical = (v: unknown): string =>
       ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
       : value,
   );
+
+/**
+ * The gestures the screen on glass answers to, which is the widget's defaults unless a
+ * child view is open: a child is prose, so the press turns its page and the double click
+ * is the way out. One function, read by the renderer's hint band, the lens's routing and
+ * the backend's resolver, so all three answer the same press the same way.
+ */
+export function bindingsFor(w: Widget): Widget['bindings'] {
+  return w.child ? CHILD_BINDINGS : withDefaults(w).bindings;
+}
 
 /** Bindings the widget sets win; gaps are filled from the defaults. */
 export function withDefaults(w: Widget): Widget {

@@ -1,4 +1,4 @@
-import { measureTextWrap } from '@evenrealities/pretext';
+import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
 import { describe, expect, it } from 'vitest';
 import {
   LIST_ROW_PX, innerWidth, listComponent, readerComponent, textComponent, view, watchComponent, WidgetSchema, withDefaults,
@@ -28,6 +28,11 @@ const readerBody =
 
 const list = () => widget({
     id: 'l', type: 'list', title: 'inbox',
+    items: Array.from({ length: 8 }, (_, i) => ({ id: `i${i}`, label: `row number ${i + 1}`, open: { body: `note ${i + 1}` } })),
+  });
+/** The same rows with values: a score changes in place, so this one is drawn as text. */
+const scored = () => widget({
+    id: 's', type: 'list', title: 'scores',
     items: Array.from({ length: 8 }, (_, i) => ({ id: `i${i}`, label: `row number ${i + 1}`, value: i })),
   });
 const checklist = () => widget({ id: 'c', type: 'checklist', title: 'groceries', items: [{ id: 'a', label: 'eggs', done: true }, { id: 'b', label: 'milk' }] });
@@ -42,6 +47,7 @@ const countdown = () => widget({ id: 't', type: 'countdown', title: 'pasta', cou
 /** The component each type is drawn by, so the test never asks the canvas what it is looking at. */
 const cases: Record<string, { make: () => Widget; component: Component }> = {
   list: { make: list, component: listComponent },
+  scored: { make: scored, component: listComponent },
   checklist: { make: checklist, component: listComponent },
   counter: { make: counter, component: listComponent },
   reader: { make: reader, component: readerComponent },
@@ -84,6 +90,17 @@ describe('a component draws inside the region it is handed', () => {
     for (const label of drawn.list!.itemContainer.itemName) {
       expect(label.length).toBeLessThanOrEqual(63);
     }
+  });
+
+  it('draws score rows as text in the same region, one whole line a row', () => {
+    // A value row is a text host (§4.5), so the shorter region holds whole 27 px lines
+    // rather than 40 px rows, and the gutter counts them the same way.
+    const drawn = listComponent.draw(HALF, view(scored(), now));
+    expect(drawn.list).toBeUndefined();
+    const lines = drawn.text!.content.split('\n');
+    expect(lines).toHaveLength(Math.floor(HALF.height / 27));
+    for (const line of lines) expect(getTextWidth(line)).toBeLessThanOrEqual(innerWidth(HALF));
+    expect(listComponent.overflow!(view(scored(), now), HALF)).toEqual([false, true]);
   });
 
   it('paginates the reader to the shorter region, and says which way it runs', () => {

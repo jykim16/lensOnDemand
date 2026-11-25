@@ -1,10 +1,10 @@
 import {
-  anchorHome, applyOp, bodyText, bootPage, BRIGHTNESS, digitMinutes, fitWords, hintBand, hintVerb, homeAskBody,
+  anchorHome, applyOp, bodyText, bootPage, BRIGHTNESS, diffPage, digitMinutes, fitWords, hintBand, hintVerb, homeAskBody,
   homeBorderRow, homeHintBand, homeOrderIds, homePage, IDS, INNER_W, isLifecycle, LIFECYCLE_REPORT_MS, minuteFrame,
-  PAIRING, PAIRING_FAILURE, PAIRING_PHONE, PAIRING_PHONE_RESULT, pulseBrightness, remainingSec, renderPage, rowToItem,
+  PAIRING, PAIRING_FAILURE, PAIRING_PHONE, PAIRING_PHONE_RESULT, pulseBrightness, remainingSec, renderPage, rowsHost, rowToItem,
   SAVE_REFUSAL, SIDEBAR_RESULT, sidebarRows, TIMES_UP_PULSE,
-  stateIndicator, titleText, usesListBody,
-  type Action, type MenuRow, type PageOptions, type Widget,
+  stateIndicator, titleText,
+  type Action, type Frame, type MenuRow, type PageOptions, type Widget,
 } from '@lod/widget-spec';
 import { EvenDisplay, IMAGE_BUDGET_MS, PreviewDisplay, type Display, type LensInput } from './display.js';
 import { ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, IDLE_ROTATE_MS, TRANSIENT_MS, type Hint } from './hints.js';
@@ -96,9 +96,15 @@ function setOnline(up: boolean) {
   if (!lens.widget) void drawHome();
 }
 
-/** The item under the firmware's selection border: the wearer acts on that row, not on our anchor. */
+/**
+ * The item under the selection: the wearer acts on that row, not on our anchor. A row in
+ * the text host carries our own border rather than the firmware's, so the widget's own
+ * selection is what the wearer is on; a firmware list's border is the row it reports.
+ */
 function onGlass(): number {
-  return lens.page ? rowToItem(lens.page, lens.row) : 0;
+  if (!lens.page) return 0;
+  if (rowsHost(lens.page) === 'text') return lens.page.selected ?? 0;
+  return rowToItem(lens.page, lens.row);
 }
 
 /** What the renderer is allowed to draw for what is on screen right now. */
@@ -120,6 +126,10 @@ async function draw(w: Widget | null) {
   if (!w) {
     // One UI: a widget page has just become home, so home is rebuilt in full, its
     // border anchored on the widget the wearer left, and its library re-read.
+    // Nothing of the widget's page is on glass any more, so the next page is planned
+    // against nothing rather than against a frame that has been replaced by home.
+    lens.shown = null;
+    lens.shownId = '';
     const at = previous ? rowFor(previous, lens.launchedFrom) : null;
     if (at) lens.home = anchorHome(lens.home, at);
     lens.homeKey = '';
@@ -141,23 +151,31 @@ async function draw(w: Widget | null) {
   const digits = !!rendered.imageObject?.length;
   lens.expiredOnGlass = shown.type === 'countdown' && !shown.countdown?.paused
     && remainingSec(shown, now, lens.clockOffset) <= 0.5;
-  // The status slot and the timer's digits are part of the page's identity: a pause,
-  // a page turn or a +1m echo changes what the title says without changing the
-  // widget's shape, and a timer that starts or stops drawing digits (time's up, a
-  // fallback) needs a rebuild rather than a text upgrade.
-  const key = `${w ? 'widget' : 'home'}:${shown.id}:${shown.type}:${shown.items?.length ?? 0}:${shown.page ?? 0}:`
-    + `${shown.menu?.length ?? 0}:${opts.status ?? stateIndicator(lens.page, now, lens.clockOffset)}:${digits ? 'img' : 'txt'}`;
-  if (key !== lens.shownKey || usesListBody(shown)) {
-    lens.shownKey = key;
+  // What the page needs on glass, decided by the renderer's frame plan rather than by a
+  // key the lens invents: as long as the containers are the same, their text is replaced
+  // in place and nothing rebuilds. That is what keeps a value row still — a rebuild would
+  // return the firmware's border to row 1, and the rows would have to move with it.
+  const plan: Frame = lens.shown && lens.shownId === shown.id
+    ? diffPage(lens.shown, rendered)
+    : { rebuild: true, text: [], reason: 'a different widget' };
+  lens.shown = rendered;
+  lens.shownId = shown.id;
+  if (plan.rebuild) {
     // The lens is a black box once it is on glass, so a dev build says what page it
     // pushed: the menu the wearer can pick from, exactly as the firmware got it.
-    if (import.meta.env.DEV) console.debug(`page ${w ? 'widget' : 'home'}: menu [${rendered.menuObject?.menuItems.map((m) => m.itemName).join(', ') ?? ''}]`);
+    if (import.meta.env.DEV) console.debug(`page ${w ? 'widget' : 'home'} (${plan.reason}): menu [${rendered.menuObject?.menuItems.map((m) => m.itemName).join(', ') ?? ''}]`);
     const painted = await display.show(rendered);
     if (!painted && digits) return fallBackToText();
     lens.pageHasDigits = digits;
     lens.shownMinute = digits ? digitMinutes(remainingSec(shown, now, lens.clockOffset)) : null;
   } else {
-    await display.setText(IDS.body, bodyText(lens.page, now, lens.clockOffset, opts));
+    // The hint band is the state channel's (hints.refresh below), so the page's copy of it
+    // is never pushed over a transient line the wearer is reading.
+    for (const t of plan.text) {
+      if (t.containerID === IDS.hint) continue;
+      if (import.meta.env.DEV) console.debug(`text upgrade: ${t.containerName}`);
+      await display.setText(t.containerID, t.content, t.textColor);
+    }
   }
   hints.refresh();
   restartTicker();
@@ -886,6 +904,14 @@ async function onInput(i: LensInput) {
   // replaced: wait for the page, then deliver this gesture to it.
   if (held.offer(gesture)) return;
 
+  // A text host has no list container, so the firmware has no border to move: up and down
+  // are the widget's own selection, moved through the transition set (§4.2) and painted
+  // in place, so the rows do not reorder and nothing rebuilds.
+  if ((gesture === 'swipeUp' || gesture === 'swipeDown') && rowsHost(lens.widget) === 'text'
+    && !gestureAction(lens.widget, gesture)) {
+    return void moveSelection(gesture === 'swipeUp' ? -1 : 1);
+  }
+
   // The press acts on the bordered item, and the page re-anchors on it when the
   // answer lands. The target is read once, before the optimistic redraw can move the
   // rows underneath it. Built-in ops apply at once; the backend's answer replaces it.
@@ -957,6 +983,20 @@ async function send(body: SendBody, at = lens.selected) {
     clearEcho();
     if (await refetch()) hints.flash(HINTS.error('couldn\'t do that'), ERROR_MS);
   }
+}
+
+/**
+ * Move the border in a text host. The widget owns the selection there (§4.5: our own mark
+ * rather than the firmware's), so the border moves in state and the page is upgraded in
+ * place. Nothing goes to the backend: the next press carries the row it is on with it.
+ */
+async function moveSelection(delta: 1 | -1) {
+  const w = lens.widget;
+  if (!w) return;
+  const local = applyOp({ ...w, selected: onGlass() }, { op: 'selection.move', delta }, Date.now() + lens.clockOffset);
+  if (!local.widget) return;
+  lens.selected = local.widget.selected ?? lens.selected;
+  await draw(local.widget);
 }
 
 /**

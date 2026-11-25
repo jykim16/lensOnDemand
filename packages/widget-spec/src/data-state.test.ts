@@ -26,7 +26,13 @@ const timer = (data?: Record<string, unknown>) => widget({
   countdown: { endsAt: '2026-11-25T12:06:00Z', durationSec: 720 },
   ...(data ? { dataState: data } : {}),
 });
-const rows = (w: Widget) => renderPage(w, now).listObject![0]!.itemContainer.itemName;
+/** A page's rows, whichever host draws them: a firmware list's labels, or the text host's lines. */
+const rows = (w: Widget) => {
+  const page = renderPage(w, now);
+  return page.listObject?.[0]?.itemContainer.itemName
+    ?? page.textObject.find((t) => t.containerName === 'body')!.content.split('\n');
+};
+const flat = (line: string) => line.replace(/\s+/g, ' ').trim();
 const title = (w: Widget) => renderPage(w, now).textObject[0]!.content;
 
 describe('the four states, in the one title slot', () => {
@@ -73,11 +79,12 @@ describe('the four states, in the one title slot', () => {
 
 describe('loading draws start-state data, never a skeleton', () => {
   it('keeps the list’s own rows and blanks the values that have not arrived', () => {
-    const loading = rows(list({ state: 'loading' }));
+    // A scored list is a text host, so its cells lead and an undelivered value is the
+    // format's own hole rather than a zero it invented.
+    const loading = rows(list({ state: 'loading' })).map(flat);
     expect(loading).toHaveLength(2);
-    expect(loading[0]).toContain('invoice');
-    expect(loading[0]!.trimEnd().endsWith(DATA_PLACEHOLDER)).toBe(true);
-    expect(renderPage(list({ state: 'loading' }), now).listObject?.[0]?.itemContainer.itemCount).toBe(2);
+    expect(loading[0]).toBe(`› ${DATA_PLACEHOLDER} invoice`);
+    expect(loading[1]).toBe(`${DATA_PLACEHOLDER} receipt`);
   });
 
   it('draws a checklist’s marks from its definition, with nothing to load', () => {
@@ -130,8 +137,8 @@ describe('stale keeps the data, dimmed and dated', () => {
     for (const state of ['loading', 'refreshing', 'stale']) {
       const page = renderPage(checklist({ state, asOf: '2026-11-25T11:58:00Z' }), now);
       expect(page.containerTotalNum).toBe(3);
-      expect(page.textObject.map((t) => t.containerID)).toEqual([1, 3]);
-      expect(page.listObject).toHaveLength(1);
+      expect(page.textObject.map((t) => t.containerID)).toEqual([1, 2, 3]);
+      expect(page.listObject).toBeUndefined();
     }
   });
 });
