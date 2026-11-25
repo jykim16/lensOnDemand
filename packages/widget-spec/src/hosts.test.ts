@@ -81,6 +81,42 @@ describe('the host is chosen by what a click does', () => {
   });
 });
 
+describe('density: seven lines where a firmware list holds five', () => {
+  const nine = (): Widget => widget({
+    id: 'n', type: 'checklist', title: 'groceries', selected: 0,
+    items: ['eggs', 'milk', 'basil', 'garlic', 'sourdough loaf', 'olive oil', 'tomatoes', 'lemons', 'coffee']
+      .map((label, i) => ({ id: `l${i}`, label, done: i < 2 })),
+  });
+
+  it('draws seven whole rows and says there is more below', () => {
+    expect(lines(nine())).toHaveLength(7);
+    expect(stateIndicator(nine(), now)).toBe('2/9');
+    expect(renderPage(nine(), now).textObject.find((t) => t.containerName === 'hint')!.content).toContain('▼');
+  });
+
+  it('scrolls the window with the border instead of clipping an eighth row', () => {
+    const eight = applyOp(nine(), { op: 'selection.move', delta: 7 }).widget!;
+    const ninth = applyOp(nine(), { op: 'selection.move', delta: 8 }).widget!;
+    // Seven rows every time, whole ones, with the border on the row the wearer moved to.
+    expect(lines(eight)).toHaveLength(7);
+    expect(labels(eight)[6]).toBe('lemons');
+    expect(lines(eight)[6]!.startsWith('›')).toBe(true);
+    expect(labels(eight)[0]).toBe('milk'); // the window slid, nothing was cut off
+    const hintEight = renderPage(eight, now).textObject.find((t) => t.containerName === 'hint')!.content;
+    expect(hintEight).toContain('▲');
+    expect(hintEight).toContain('▼');
+    expect(labels(ninth)[6]).toBe('coffee');
+    expect(renderPage(ninth, now).textObject.find((t) => t.containerName === 'hint')!.content).not.toContain('▼');
+  });
+
+  it('says the same thing a firmware list does: five rows, and the gutter for the rest', () => {
+    // The comparison §4.5 draws: seven 27 px lines against five 40 px rows.
+    expect(TEXT_HOST_ROWS).toBe(7);
+    const list = widget({ id: 'l', type: 'list', title: 'inbox', items: Array.from({ length: 9 }, (_, i) => ({ id: `r${i}`, label: `row ${i + 1}`, open: { body: 'x' } })) });
+    expect(renderPage(list, now).listObject![0]!.itemContainer.itemCount).toBe(9);
+  });
+});
+
 describe('a click changes one row in place, and nothing moves', () => {
   it('leaves the order exactly as it was, before and after a tick', () => {
     const before = groceries();

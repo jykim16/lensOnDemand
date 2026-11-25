@@ -1,7 +1,7 @@
 import { getTextWidth } from '@evenrealities/pretext';
 import { cellsIn, enumOption, fractionIn, itemDomain, itemValue, type EnumDomain } from './domains.js';
 import type { Domain, Item, Value } from './schema.js';
-import { fitWords, glyphFor } from './render/text.js';
+import { fitWords, glyphFor, safeGlyph } from './render/text.js';
 import { fmtClock } from './render/watch.js';
 
 /**
@@ -44,12 +44,17 @@ const number = (value: Value | undefined): number | null => {
 const enumOf = (domain: Domain | undefined): EnumDomain | undefined =>
   domain?.kind === 'enum' ? domain : undefined;
 
-/** `●`/`○`: the bool's pair, or the enum option's own glyph when it has one. */
+/**
+ * `●`/`○`: the bool's pair, or the enum option's own glyph when it has one. An authored
+ * glyph is drawn only if the font has it; otherwise the option's word stands in, so a
+ * domain cannot smuggle a missing glyph onto the panel.
+ */
 const glyphPair: CellFormatter = (value, { domain }) => {
   const options = enumOf(domain);
   if (options) {
     const option = enumOption(options, value);
-    return option?.glyph ?? (option ? option.label : '');
+    if (!option) return '';
+    return option.glyph ? safeGlyph(option.glyph, option.label) : option.label;
   }
   return glyphFor(value === true ? 'done' : 'open');
 };

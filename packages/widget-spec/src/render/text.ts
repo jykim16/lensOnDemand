@@ -20,6 +20,17 @@ export function glyphFor(name: GlyphName): string {
   return drawn ? g : ascii;
 }
 
+/**
+ * A glyph a domain or a widget asks for by hand, kept only if the firmware font can draw
+ * it. `text` is what should be drawn and `fallback` what to draw instead when it cannot —
+ * the same test `glyphFor` applies to the table, so an authored option glyph cannot put
+ * Even's missing-glyph box on the panel (widget-types.md §4.3).
+ */
+export function safeGlyph(text: string, fallback: string): string {
+  const draws = [...text].every((ch) => ch <= '\u007f' || getTextWidth(ch) > MISSING_GLYPH_PX);
+  return draws ? text : fallback;
+}
+
 /** Cut to a pixel budget on the last whole word, ending with the measured ellipsis. */
 export function fitWords(text: string, maxPx: number): string {
   const line = text.trim();
