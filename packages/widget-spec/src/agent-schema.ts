@@ -17,6 +17,9 @@ export const AgentActionSchema = z.discriminatedUnion('op', [
   z.object({ op: z.enum(['timer.pause', 'timer.resume', 'timer.cancel']) }),
   z.object({ op: z.literal('timer.add'), seconds: z.number().int() }),
   z.object({ op: z.enum(['item.toggle', 'item.open']) }),
+  z.object({ op: z.literal('item.add'), delta: z.number().int() }).describe(
+    'adds delta to the selected row\'s value: press delta 1, doublePress delta -1',
+  ),
   z.object({ op: z.literal('counter.add'), counterIndex: z.number().int(), delta: z.number().int() }),
   z.object({ op: z.literal('counter.undo') }),
   z.object({ op: z.enum(['page.next', 'page.prev']) }),
@@ -36,8 +39,17 @@ export const AgentWidgetSchema = z.object({
   body: n(z.string()).describe(`text and reader only, ${LIMITS.bodyChars} chars max`),
   countdownSeconds: n(z.number().int()).describe('countdown only'),
   items: n(
-    z.array(z.object({ label: z.string(), done: n(z.boolean()), ref: n(z.string()) })),
-  ).describe(`checklist and list only, ${LIMITS.items} max`),
+    z.array(
+      z.object({
+        label: z.string(),
+        done: n(z.boolean()),
+        ref: n(z.string()),
+        value: n(z.number().int()).describe('the score this row keeps, for a scorekeeper; null otherwise'),
+      }),
+    ),
+  ).describe(
+    `checklist and list only, ${LIMITS.items} max; a list whose items have values is a scoreboard that item.add scores`,
+  ),
   counters: n(z.array(z.object({ label: z.string(), value: z.number().int() }))).describe(
     'counter only, 2 to 4',
   ),
@@ -102,6 +114,7 @@ export function toWidget(a: AgentWidget, opts: { id: string; now?: Date }): Widg
       label: it.label.slice(0, 63),
       ...(it.done != null ? { done: it.done } : {}),
       ...(it.ref != null ? { ref: it.ref } : {}),
+      ...(it.value != null ? { value: it.value } : {}),
     }));
     draft.selected = 0;
   }

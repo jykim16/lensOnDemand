@@ -41,8 +41,25 @@ function mergeCounter(w: Widget): Widget['bindings'] {
   return { ...COUNTER_LIST_BINDINGS, ...kept };
 }
 
+/**
+ * A list whose items carry scores is a scoreboard too, so its gestures are the
+ * ones a scoreboard has: tap adds a point to the selected row, double tap takes
+ * one back. The wearer's own bindings still win, and an unscored list keeps
+ * press = open.
+ */
+function listDefaults(w: Widget): Widget['bindings'] {
+  const scored = !!w.items?.some((it) => it.value != null);
+  if (!scored) return DEFAULT_BINDINGS.list;
+  return {
+    press: { op: 'item.add', delta: 1 },
+    doublePress: { op: 'item.add', delta: -1 },
+  };
+}
+
 /** Bindings the widget sets win; gaps are filled from the defaults. */
 export function withDefaults(w: Widget): Widget {
-  const bindings = w.type === 'counter' ? mergeCounter(w) : { ...DEFAULT_BINDINGS[w.type], ...w.bindings };
+  const bindings = w.type === 'counter'
+    ? mergeCounter(w)
+    : { ...(w.type === 'list' ? listDefaults(w) : DEFAULT_BINDINGS[w.type]), ...w.bindings };
   return { ...w, bindings };
 }

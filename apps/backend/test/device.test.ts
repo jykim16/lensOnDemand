@@ -247,6 +247,38 @@ describe('confirm round trip', () => {
   });
 });
 
+describe('a scored list', () => {
+  /** What the agent builds for "a scorekeeper for 4 players". */
+  const scoreboard = (): Widget =>
+    WidgetSchema.parse({
+      id: 'w-score', type: 'list', title: 'Scores',
+      bindings: {
+        press: { op: 'item.add', delta: 1 },
+        doublePress: { op: 'item.add', delta: -1 },
+      },
+      items: ['Ana', 'Ben', 'Cleo', 'Dev'].map((label, i) => ({ id: `i${i}`, label, value: 0 })),
+      selected: 0,
+    });
+
+  it('scores the row the lens has selected, and keeps it when the press omits selected', async () => {
+    const device = await makeDevice({ status: null });
+    const w = scoreboard();
+    device.setCurrent(w);
+
+    const r = await device.action(w.id, { gesture: 'press', selected: 2 });
+    expect(r.widget?.items?.map((it) => it.value)).toEqual([0, 0, 1, 0]);
+    expect(r.widget?.selected).toBe(2);
+
+    // The lens sends selected with every gesture; a press without it stays where the list was.
+    const again = await device.action(w.id, { gesture: 'press' });
+    expect(again.widget?.items?.map((it) => it.value)).toEqual([0, 0, 2, 0]);
+
+    const back = await device.action(w.id, { gesture: 'doublePress', selected: 3 });
+    expect(back.widget?.items?.map((it) => it.value)).toEqual([0, 0, 2, -1]);
+    expect((await device.getCurrent()).widget?.items?.[2]?.value).toBe(2);
+  });
+});
+
 describe('an action with nothing selected', () => {
   it('calls no tool and shows a card, where the empty ref used to become a ZodError', async () => {
     const archive = vi.fn();

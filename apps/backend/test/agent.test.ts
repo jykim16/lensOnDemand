@@ -38,7 +38,7 @@ describe('agent loop', () => {
             kind: 'widget', saved: null,
             widget: {
               type: 'checklist', title: 'Groceries', body: null, countdownSeconds: null, counters: null, menu: null,
-              items: [{ label: 'eggs', done: false, ref: 't1' }, { label: 'milk', done: true, ref: 't2' }],
+              items: [{ label: 'eggs', done: false, ref: 't1', value: null }, { label: 'milk', done: true, ref: 't2', value: null }],
               bindings: [], source: { plugin: 'tasks', tool: 'list_tasks', argsJson: '{"list":"L1"}' },
             },
           }),
