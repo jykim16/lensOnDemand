@@ -1,6 +1,6 @@
 import { fillParams, LIFECYCLE_RESULT, withDefaults, type Gesture, type SavedWidget, type Widget } from '@lod/widget-spec';
 import {
-  addPhrase, oldNameOffer, planSave, refine as refineDraft, seedTriggers,
+  addPhrase, definitionFor, oldNameOffer, planSave, refine as refineDraft, seedTriggers,
   type ActionAnswer, type LibraryItem, type RefineAnswer, type SavePlan, type SendAction,
 } from './draft.js';
 import { HttpError } from './live.js';
@@ -52,6 +52,8 @@ export function editSavedWidget(deps: EditDeps): EditScreen {
   let triggers: string[] = [];
   /** The entry's one sentence, revised by each change. */
   let sentence = '';
+  /** The definition as it was opened: what an untouched screen would save back. */
+  let opened: Record<string, unknown> = {};
   let saving = false;
   let busy = false;
 
@@ -98,10 +100,7 @@ export function editSavedWidget(deps: EditDeps): EditScreen {
   function plan(): SavePlan | null {
     const widget = rehearsal.widget;
     if (!widget || !entry) return null;
-    if (!name.trim()) {
-      return { ok: false, field: 'name', reason: 'Give this widget a name: it is what your glasses answer to.' };
-    }
-    return planSave({ id: entry.id, name, triggers, description: sentence, widget, library });
+    return planSave({ entry, opened, name, triggers, description: sentence, widget, library });
   }
 
   /** The one rule for an edit: what you change, the glasses can still draw and say. */
@@ -223,6 +222,7 @@ export function editSavedWidget(deps: EditDeps): EditScreen {
       return;
     }
     const widget = withDefaults(fillParams(entry, entry.id));
+    opened = definitionFor(widget, entry.name);
     savedName = entry.name;
     name = entry.name;
     sentence = entry.description;
@@ -326,6 +326,14 @@ export function editSavedWidget(deps: EditDeps): EditScreen {
       deps.haptic.error();
       if (p.field === 'name') el<HTMLInputElement>('name')?.focus();
       else phrases.error(p.reason);
+      return;
+    }
+    if (!p.changed) {
+      // Nothing to write: the entry already holds this, and a version that climbed on
+      // an invisible save would make the library's history lie.
+      deps.haptic.success();
+      setSaved('Nothing changed. Opening your widgets…');
+      window.setTimeout(() => deps.onSaved(p.body.id), 900);
       return;
     }
     saving = true;

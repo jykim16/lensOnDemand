@@ -317,9 +317,16 @@ export function create(deps: CreateDeps): CreateScreen {
       seededFromDrafter = reseeded.fromDrafter;
     }
     if (!nameEdited) {
-      name = (revised.title || name).slice(0, 40);
-      const nameInput = el<HTMLInputElement>('name');
-      if (nameInput) nameInput.value = name;
+      // The name follows the widget's new title only when the band can draw that title
+      // whole. A title that would be cut is not quietly shortened here: the person's
+      // name stays what it was, and anything they type is refused with its reason by
+      // the same measurement the save uses.
+      const proposed = (revised.title || '').trim();
+      if (fitsTitle(proposed, revised)) {
+        name = proposed;
+        const nameInput = el<HTMLInputElement>('name');
+        if (nameInput) nameInput.value = name;
+      }
     }
     if (box) box.value = '';
     if (diff) {
