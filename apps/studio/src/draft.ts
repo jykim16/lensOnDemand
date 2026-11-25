@@ -1,6 +1,5 @@
 import {
-  centre, fitWords, hintVerb, INNER_W, LIFECYCLE_LABELS, LIFECYCLE_RESULT, LIMITS, normalize, withDefaults,
-  type Gesture, type Widget,
+  fitWords, hintVerb, INNER_W, LIMITS, normalize, withDefaults, type Gesture, type Widget,
 } from '@lod/widget-spec';
 import { HttpError } from './live.js';
 
@@ -209,53 +208,33 @@ export function fitsTitle(name: string): boolean {
   return fitWords(n, INNER_W - Math.round(INNER_W * 0.4)) === n;
 }
 
-// ---------- the menu ----------
+// ---------- the widget's own actions ----------
 
-/** One row of the glasses' menu. `menuItemId` is the widget's own row number. */
-export type MenuRow = {
-  label: string;
-  kind: 'plugin' | 'save' | 'reset' | 'close';
-  menuItemId?: number;
-};
+/** One of the widget's own menu rows. `menuItemId` is the row number the lens sends. */
+export type MenuRow = { label: string; menuItemId: number };
 
 /**
- * The menu in the lens's order (glasses-interaction.md §4): the widget's own
- * actions first, then Save, Reset, Close. The studio owns the last three, because
- * they are about the widget's life and not about what it holds.
+ * The widget's own actions, in the order the glasses list them. Only these are a
+ * rehearsal: Save, Reset and Close are the widget's life, they belong to the lens and
+ * to the studio's own Save button, and testing them here would say nothing about what
+ * this draft does.
  */
-export function rehearsalMenu(w: Widget): MenuRow[] {
-  const [save, reset, close] = LIFECYCLE_LABELS;
-  return [
-    ...(w.menu ?? []).map((m, i): MenuRow => ({ label: m.label, kind: 'plugin', menuItemId: i + 1 })),
-    { label: save, kind: 'save' },
-    { label: reset, kind: 'reset' },
-    { label: close, kind: 'close' },
-  ];
-}
-
-/** The band's words after a lifecycle action are the lens's own (`LIFECYCLE_RESULT` in widget-spec). */
-export const BAND = LIFECYCLE_RESULT;
-
-/** The lens's home page, drawn by the same renderer so a rehearsed Close lands on the real thing. */
-export function homeWidget(): Widget {
-  const line = centre(fitWords('say what you want, like “12-minute pasta timer”', INNER_W));
-  return { id: 'home', type: 'text', title: 'lens on demand', body: `\n\n${line}`, bindings: {} };
+export function widgetActions(w: Widget): MenuRow[] {
+  return (w.menu ?? []).map((m, i) => ({ label: m.label, menuItemId: i + 1 }));
 }
 
 // ---------- the rehearsal ----------
 
 export type Pending = {
-  /** The word the confirm prompt names ("Archive", "Reset"). */
+  /** The word the confirm prompt names ("Archive"). */
   label: string;
   /** What the confirming press repeats. */
-  again: WalkInput | 'reset';
+  again: WalkInput;
 };
 
 export type WalkState = {
-  /** What the frame shows, or null for the home page a Close lands on. */
-  widget: Widget | null;
-  /** What Reset restores: the draft as the drafter last built it. */
-  start: Widget;
+  /** The draft as the rehearsal left it. There is no other page to be on: no close. */
+  widget: Widget;
   /** The confirm the next press answers. */
   pending: Pending | null;
 };
@@ -270,8 +249,6 @@ export type WalkStep = {
   confirm?: string;
   /** A transient band line. */
   line?: string;
-  /** Save is the studio's own: the caller saves, then the band says `saved · <name>`. */
-  save?: boolean;
   /** Studio-only words for what glass can't show, such as a dry run. */
   notice?: string;
   error?: string;
@@ -301,7 +278,6 @@ function labelFor(w: Widget, input: WalkInput): string {
 
 async function sendStep(state: WalkState, input: WalkInput, send: SendAction, confirmed = false): Promise<WalkStep> {
   const w = state.widget;
-  if (!w) return { state };
   const label = labelFor(w, input);
   try {
     const answer = await send({ widget: w, selected: w.selected ?? 0, ...bodyFor(input, confirmed) });
@@ -313,14 +289,16 @@ async function sendStep(state: WalkState, input: WalkInput, send: SendAction, co
       return { state: { ...state, pending: null, widget: answer.widget ?? state.widget }, error: answer.error };
     }
     if (answer.closed) {
+      // The lens would go home here. There is no home in this view, so it ends at the
+      // draft, with the draft untouched.
       return {
-        state: { widget: null, start: state.start, pending: null },
-        notice: 'Close puts the home page on the glasses. Your draft is still here.',
+        state: { widget: state.widget, pending: null },
+        notice: 'On the glasses that closes the widget. Your draft is still here.',
       };
     }
     const issue = answer.wouldCall?.issue;
     return {
-      state: { widget: answer.widget, start: state.start, pending: null },
+      state: { widget: answer.widget ?? state.widget, pending: null },
       notice: answer.dryRun
         ? `Dry run: ${label} was rehearsed, nothing ran.${issue ? ` The tool would reject these arguments: ${issue}.` : ''}`
         : undefined,
@@ -331,53 +309,25 @@ async function sendStep(state: WalkState, input: WalkInput, send: SendAction, co
   }
 }
 
-/** Reset back to the draft as it was built: the studio's answer to the lens's Reset. */
-function reset(state: WalkState): WalkStep {
-  return { state: { widget: state.start, start: state.start, pending: null } };
-}
-
 /**
- * One input, applied to the draft. Gestures and the widget's own menu rows go to
- * the backend's stateless draft-action route, which is the only place that knows
- * how a plugin call resolves; Save, Reset and Close are the studio's, because they
- * are the widget's life rather than its content.
+ * One input, applied to the draft: a gesture or one of the widget's own rows, always
+ * through the backend's stateless draft-action route, which is the only place that
+ * knows how a plugin call resolves.
  *
- * Nothing here throws and nothing here loses the draft: a failed call comes back
- * as the state it was called with, plus the reason.
+ * Nothing here throws and nothing here loses the draft: a failed call comes back as
+ * the state it was called with, plus the reason, and an action that would close the
+ * widget on the glasses ends at the draft instead.
  */
 export async function walk(state: WalkState, input: WalkInput, send: SendAction): Promise<WalkStep> {
-  const resetLabel = LIFECYCLE_LABELS[1];
-
   // A confirm takes the press that answers it — the pad, or the row itself again —
   // and a double press cancels it, which is exactly what the band's prompt promises.
   const answersConfirm = (input.kind === 'gesture' && input.gesture === 'press')
     || (input.kind === 'menu' && input.row.label === state.pending?.label);
   const cancelsConfirm = input.kind === 'gesture' && input.gesture === 'doublePress';
   if (state.pending) {
-    if (answersConfirm) {
-      if (state.pending.again === 'reset') return reset(state);
-      return sendStep(state, state.pending.again, send, true);
-    }
+    if (answersConfirm) return sendStep(state, state.pending.again, send, true);
     if (cancelsConfirm) return { state: { ...state, pending: null } };
   }
-
-  if (input.kind === 'menu') {
-    const { row } = input;
-    if (row.kind === 'save') return { state, save: true };
-    if (row.kind === 'close') {
-      return {
-        state: { widget: null, start: state.start, pending: null },
-        notice: 'Close puts the home page on the glasses. Your draft is still here.',
-      };
-    }
-    if (row.kind === 'reset') {
-      // Reset always has something to put back: the draft was constructed with its
-      // creation state, so the row confirms and restores the same way on any widget.
-      return { state: { ...state, pending: { label: resetLabel, again: 'reset' } }, confirm: resetLabel };
-    }
-    return sendStep(state, input, send);
-  }
-
   return sendStep(state, input, send);
 }
 

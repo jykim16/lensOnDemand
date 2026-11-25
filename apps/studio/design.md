@@ -232,15 +232,15 @@ transport. `src/create.ts` draws it; `main.ts` only mounts it.
 - **Anything editable stays drawable.** A name is checked with the renderer's own
   `fitWords()` against the title band minus the state indicator's 40% cap, so a name
   the glass would truncate cannot be saved.
-- **The rehearsal is the lens.** The same `renderPage()`/`drawLensPage()` page, the
-  same menu in the lens's order (`widget.menu`, then `Save`, `Reset`, `Close` from
-  `LIFECYCLE_LABELS`), the same band lines (`confirmHint` via `PageOptions.confirm`,
-  `LIFECYCLE_RESULT` for `saved · <name>`). Gestures and the
-  widget's own rows go to `POST /draft/action`; Save is the studio's real save, Reset
-  restores the draft as it was built (always: it was constructed with its creation
-  snapshot, so there is no "nothing to reset"), and Close shows the lens's home page. A dry run
-  says so under the frame instead of pretending the write happened. A small history
-  lets the person step back.
+- **The rehearsal is the lens, for what this draft does.** The same
+  `renderPage()`/`drawLensPage()` page and the widget's own rows in the order the glasses
+  list them (`widget.menu`), with the same band lines (`confirmHint` via
+  `PageOptions.confirm`). Gestures and those rows go to `POST /draft/action`; Save, Reset
+  and Close are not here, because they are the widget's life rather than what it holds —
+  the studio's own Save button is how the person persists the draft, and an action that
+  would close the widget on the glasses just ends the rehearsal at the draft. A dry run
+  says so under the frame instead of pretending the write happened. A small history lets
+  the person step back.
 - **Refine is a rewrite, not a form**: one sentence in, the backend's one-sentence
   restatement out, shown as a before/after diff. Hand edits to the name and phrases
   survive a revision; a failed revision keeps the draft exactly as it was.
@@ -321,8 +321,8 @@ the lens. Saving with an existing `id` updates it and bumps `version`.
 | `index.html` | Loads Telegram's script, inline styles using Telegram theme variables, nav (Library, Create, Connections), `#app` mount. |
 | `src/main.ts` | The shell and the screens that are not Create: `api()` helper, Live, Library, Connections, tab switching, `visibilitychange` refresh after Google sign-in. |
 | `src/create.ts` | The Create screen: the draft frame, the phrase chips and their editor, the refine box, the rehearsal's keys and menu, the debug JSON. |
-| `src/draft.ts` | Create's logic with no DOM: phrase normalisation and collisions, the fallback table, name limits, the lens's menu order, the rehearsal and the refine call. |
-| `test/draft.test.ts` | 30 tests: phrases, collisions, the fallback, the name limit, the menu, every rehearsal path (confirm, cancel, close, reset, dry run) and refine keeping the draft on failure. |
+| `src/draft.ts` | Create's logic with no DOM: phrase normalisation and collisions, the fallback table, name limits, the widget's own actions, the rehearsal and the refine call. |
+| `test/draft.test.ts` | 27 tests: phrases, collisions, the fallback, the name limit, the widget's own rows, every rehearsal path (gesture, row, confirm, cancel, dry run, action error, closed) and refine keeping the draft on failure. |
 | `src/telegram.d.ts` | `window.Telegram` type. |
 | `vite.config.ts` | `base: '/studio/'`, dev proxy of `/studio/api` and `/oauth` to `localhost:8787`. |
 | `package.json` | `@lod/studio`: `dev` (Vite on :5174), `build`, `typecheck`. |
