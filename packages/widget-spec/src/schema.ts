@@ -16,6 +16,7 @@ export const LIMITS = {
   countersMax: 4,
   menuItems: 9, // the lens adds Close as the 10th
   menuLabelBytes: 32,
+  sidebarRows: 4, // action rows; the lens adds its own `more…` row as the fifth
 } as const;
 
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
@@ -51,6 +52,9 @@ export const ActionSchema = z.discriminatedUnion('op', [
   }),
 ]);
 export type Action = z.infer<typeof ActionSchema>;
+
+/** The ops that belong to the menu alone (glasses-interaction.md section 2). */
+const LIFECYCLE_OPS: readonly Action['op'][] = ['widget.save', 'widget.reset', 'widget.close'];
 
 export const ItemSchema = z.object({
   id: z.string(),
@@ -89,6 +93,22 @@ export const MenuItemSchema = z.object({
   action: ActionSchema,
 });
 
+export const SidebarRowSchema = z.object({
+  label: z.string(), // one or two words; the lens truncates it by measurement, not by bytes
+  action: ActionSchema,
+});
+
+/**
+ * The widget's second surface (glasses-interaction.md section 2): its own actions
+ * drawn over the body on the right edge. A double click opens it and the same
+ * double click closes it, on every widget, so the field carries no opener of its
+ * own: the gesture belongs to the sidebar, and the widget's bindings leave it free.
+ */
+export const SidebarSchema = z.object({
+  rows: z.array(SidebarRowSchema).max(LIMITS.sidebarRows),
+});
+export type Sidebar = z.infer<typeof SidebarSchema>;
+
 /**
  * The state a session writes: exactly the fields the built-in ops move. It is
  * what a widget carries in `start` so widget.reset can put it back.
@@ -117,6 +137,14 @@ export const WidgetSchema = z
     counters: z.array(CounterSchema).max(LIMITS.countersMax).optional(),
     bindings: z.partialRecord(z.enum(GESTURES), ActionSchema),
     menu: z.array(MenuItemSchema).max(LIMITS.menuItems).optional(),
+    /**
+     * The widget's own actions on a second surface, opened and closed by a double
+     * click: the sidebar owns that gesture and the defaults yield to it. Optional,
+     * so every widget stored before it existed parses unchanged, and a widget with
+     * nothing beyond lifecycle has none: its rows hold plugin actions and widget
+     * ops only, because Save, Reset and Close are the menu's.
+     */
+    sidebar: SidebarSchema.optional(),
     source: z
       .object({ plugin: z.string(), tool: z.string(), args: z.record(z.string(), z.unknown()) })
       .optional(),
@@ -156,6 +184,23 @@ export const WidgetSchema = z
       case 'text':
         break;
     }
+
+    const sidebar = w.sidebar;
+    if (!sidebar) return;
+    need(sidebar.rows.length > 0, 'sidebar needs at least one row: an empty one would draw nothing');
+    for (const row of sidebar.rows) {
+      need(
+        !LIFECYCLE_OPS.includes(row.action.op),
+        `sidebar row "${row.label}" is ${row.action.op}: Save, Reset and Close live in the menu, never in a sidebar`,
+      );
+    }
+    // A double click is the sidebar's own press, both ways, so a widget carrying one
+    // cannot spend it on an action of its own and leave the sidebar unreachable.
+    const double = w.bindings.doublePress;
+    need(
+      !double,
+      `doublePress is bound to ${double?.op}, but this widget has a sidebar: a double click has to open and close it`,
+    );
   });
 export type Widget = z.infer<typeof WidgetSchema>;
 export type WidgetType = Widget['type'];

@@ -1,0 +1,173 @@
+import { describe, expect, it } from 'vitest';
+import { LIMITS, WIDGET_TYPES, WidgetSchema, withDefaults, type WidgetType } from './index.js';
+
+/**
+ * The sidebar field of glasses-interaction.md section 2: a widget's own actions on
+ * a second surface, opened and closed by the same double click. The lens owns
+ * everything drawn; the schema only has to make a legal sidebar expressible and an
+ * illegal one unparseable.
+ */
+
+const inbox = (sidebar: unknown) => ({
+  id: 'w-mail',
+  type: 'list',
+  title: 'Inbox',
+  bindings: {},
+  items: [{ id: 'i0', label: 'Priya: invoice', ref: 'm1' }],
+  sidebar,
+});
+
+const archive = { op: 'plugin.call', plugin: 'gmail', tool: 'archive', args: { id: '$selected.ref' }, confirm: false };
+
+describe('a widget with a sidebar', () => {
+  it('parses with its action rows and no opener of its own', () => {
+    const w = WidgetSchema.parse(
+      inbox({
+        rows: [
+          { label: 'archive', action: archive },
+          { label: 'open next', action: { op: 'item.open' } },
+        ],
+      }),
+    );
+
+    expect(w.sidebar).toEqual({
+      rows: [
+        { label: 'archive', action: archive },
+        { label: 'open next', action: { op: 'item.open' } },
+      ],
+    });
+    expect(w.sidebar).not.toHaveProperty('open');
+  });
+
+  it('survives a JSON round trip', () => {
+    const w = WidgetSchema.parse(inbox({ rows: [{ label: 'snooze', action: { op: 'item.toggle' } }] }));
+    expect(WidgetSchema.parse(JSON.parse(JSON.stringify(w))).sidebar?.rows[0]?.label).toBe('snooze');
+  });
+
+  it(`holds at most ${LIMITS.sidebarRows} rows, because more than that is a list`, () => {
+    const rows = Array.from({ length: LIMITS.sidebarRows + 1 }, (_, i) => ({ label: `row ${i}`, action: { op: 'item.open' } }));
+    expect(WidgetSchema.safeParse(inbox({ rows })).success).toBe(false);
+  });
+
+  it('leaves a widget without a sidebar free to bind its double click', () => {
+    const w = WidgetSchema.parse({ ...inbox(undefined), bindings: { doublePress: { op: 'item.toggle' } } });
+    expect(w.sidebar).toBeUndefined();
+    expect(w.bindings.doublePress).toEqual({ op: 'item.toggle' });
+  });
+});
+
+describe('a widget stored before sidebars existed', () => {
+  it('parses unchanged, with no sidebar field', () => {
+    const stored = {
+      id: 'old',
+      type: 'countdown',
+      title: 'Pasta',
+      bindings: { press: { op: 'timer.pause' }, doublePress: { op: 'timer.cancel' } },
+      countdown: { endsAt: '2026-11-25T12:12:00.000Z', durationSec: 720 },
+      menu: [{ label: 'Keep warm', action: { op: 'timer.add', seconds: 60 } }],
+    };
+
+    const w = WidgetSchema.parse(stored);
+
+    expect(w.sidebar).toBeUndefined();
+    expect(w).toEqual(stored);
+  });
+});
+
+describe('defaults yield to a sidebar', () => {
+  const sidebar = { rows: [{ label: 'archive', action: { op: 'item.open' } }] };
+
+  // The least a widget of each type needs to parse: a sidebar has to be legal on
+  // every one of them, not only on the types that happen to be tested elsewhere.
+  const minimal: Record<WidgetType, Record<string, unknown>> = {
+    text: { body: 'paid' },
+    countdown: { countdown: { endsAt: '2026-11-25T12:12:00.000Z', durationSec: 720 } },
+    checklist: { items: [{ id: 'i0', label: 'eggs' }, { id: 'i1', label: 'milk' }] },
+    counter: { counters: [{ id: 'c0', label: 'me', value: 0 }, { id: 'c1', label: 'sam', value: 0 }] },
+    list: { items: [{ id: 'i0', label: 'Ana', value: 0 }, { id: 'i1', label: 'Ben', value: 0 }] },
+    reader: { pages: ['one', 'two'] },
+  };
+  const build = (type: WidgetType, extra: Record<string, unknown> = {}) =>
+    WidgetSchema.parse({ id: `w-${type}`, type, title: 'widget', bindings: {}, ...minimal[type], ...extra });
+
+  const today: Record<WidgetType, unknown> = {
+    text: undefined,
+    countdown: { op: 'timer.cancel' },
+    checklist: undefined,
+    counter: { op: 'counter.undo' },
+    list: { op: 'item.add', delta: -1 },
+    reader: undefined,
+  };
+
+  it.each(WIDGET_TYPES)('leaves a %s widget with no doublePress binding', (type) => {
+    const w = withDefaults(build(type, { sidebar }));
+    expect(w.sidebar?.rows.length).toBeGreaterThan(0);
+    expect(w.bindings.doublePress).toBeUndefined();
+    expect(WidgetSchema.parse(w).sidebar?.rows.length).toBe(w.sidebar?.rows.length);
+  });
+
+  it.each(WIDGET_TYPES)('keeps the double click a %s widget has today without one', (type) => {
+    expect(withDefaults(build(type)).bindings.doublePress).toEqual(today[type]);
+  });
+
+  it("moves a countdown's cancel onto the first row, under the verb the hint band used", () => {
+    const w = withDefaults(build('countdown', { sidebar }));
+    expect(w.sidebar?.rows[0]).toEqual({ label: 'cancel', action: { op: 'timer.cancel' } });
+    // The authored row is still there, behind the one that moved.
+    expect(w.sidebar?.rows[1]).toEqual({ label: 'archive', action: { op: 'item.open' } });
+  });
+
+  it("moves a scored list's minus tap onto the first row", () => {
+    const w = withDefaults(build('list', { sidebar }));
+    expect(w.sidebar?.rows[0]).toEqual({ label: '-1', action: { op: 'item.add', delta: -1 } });
+    // The list still taps a point on; only the double click changed address.
+    expect(w.bindings.press).toEqual({ op: 'item.add', delta: 1 });
+  });
+
+  it('adds no duplicate when a row already carries that action', () => {
+    const authored = build('counter', { sidebar: { rows: [{ label: 'take one back', action: { op: 'counter.undo' } }] } });
+    const w = withDefaults(authored);
+    expect(w.sidebar?.rows).toEqual([{ label: 'take one back', action: { op: 'counter.undo' } }]);
+  });
+
+  it('drops the last authored row when the moved one makes five, and still parses', () => {
+    const rows = [
+      { label: 'archive', action: { op: 'item.open' } },
+      { label: 'snooze', action: { op: 'item.open' } },
+      { label: 'flag', action: { op: 'item.toggle' } },
+      { label: 'share', action: { op: 'item.open' } },
+    ];
+    const w = withDefaults(build('countdown', { sidebar: { rows } }));
+
+    expect(w.sidebar?.rows.map((r) => r.label)).toEqual(['cancel', 'archive', 'snooze', 'flag']);
+    expect(WidgetSchema.parse(w).sidebar?.rows).toHaveLength(4);
+  });
+});
+
+describe('a sidebar the schema refuses', () => {
+  it('needs at least one row', () => {
+    const r = WidgetSchema.safeParse(inbox({ rows: [] }));
+    expect(r.success).toBe(false);
+    expect(r.error?.issues.map((i) => i.message)).toContain('sidebar needs at least one row: an empty one would draw nothing');
+  });
+
+  it.each(['widget.save', 'widget.reset', 'widget.close'])(
+    "never carries %s, because lifecycle is the menu's alone",
+    (op) => {
+      const r = WidgetSchema.safeParse(inbox({ rows: [{ label: 'close', action: { op } }] }));
+      expect(r.success).toBe(false);
+      expect(r.error?.issues[0]?.message).toMatch(/live in the menu/);
+    },
+  );
+
+  it('rejects a widget that spends its double click on its own action instead of the sidebar', () => {
+    const r = WidgetSchema.safeParse({
+      ...inbox({ rows: [{ label: 'archive', action: archive }] }),
+      bindings: { doublePress: { op: 'item.toggle' } },
+    });
+    expect(r.success).toBe(false);
+    expect(r.error?.issues.map((i) => i.message)).toContain(
+      'doublePress is bound to item.toggle, but this widget has a sidebar: a double click has to open and close it',
+    );
+  });
+});

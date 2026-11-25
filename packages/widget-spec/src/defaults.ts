@@ -1,4 +1,5 @@
-import { COUNTER_LIST_MIN, type Gesture, type Widget, type WidgetType } from './schema.js';
+import { COUNTER_LIST_MIN, LIMITS, type Gesture, type Widget, type WidgetType } from './schema.js';
+import { hintVerb } from './lens-style.js';
 
 /** Default gesture bindings per type, from the design doc's render table. */
 export const DEFAULT_BINDINGS: Record<WidgetType, Widget['bindings']> = {
@@ -56,10 +57,34 @@ function listDefaults(w: Widget): Widget['bindings'] {
   };
 }
 
+/**
+ * Two actions are the same action when their shapes match: a sidebar row that
+ * carries `item.add -1` already is the double click, whatever it is labelled.
+ */
+const canonical = (v: unknown): string =>
+  JSON.stringify(v, (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+      : value,
+  );
+
 /** Bindings the widget sets win; gaps are filled from the defaults. */
 export function withDefaults(w: Widget): Widget {
   const bindings = w.type === 'counter'
     ? mergeCounter(w)
     : { ...(w.type === 'list' ? listDefaults(w) : DEFAULT_BINDINGS[w.type]), ...w.bindings };
-  return { ...w, bindings };
+  const { doublePress, ...rest } = bindings;
+  if (!w.sidebar) return { ...w, bindings };
+  // The sidebar owns the double click, both ways (glasses-interaction.md section 2),
+  // so no default fills it on a widget that has one. The default action moves onto
+  // the sidebar's first row instead of disappearing: a countdown keeps "cancel", a
+  // counter keeps "undo", a scored list keeps "-1", and only its address changes,
+  // which is what keeps a gesture the wearer already learned from vanishing when a
+  // sidebar appears. Nothing authored is lost either: a fifth row falls off the
+  // bottom and stays reachable in the menu, which is the complete list.
+  const rows = w.sidebar.rows;
+  const moved = doublePress && !rows.some((r) => canonical(r.action) === canonical(doublePress))
+    ? [{ label: hintVerb(doublePress, w), action: doublePress }, ...rows]
+    : rows;
+  return { ...w, bindings: rest, sidebar: { rows: moved.slice(0, LIMITS.sidebarRows) } };
 }
