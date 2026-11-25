@@ -1,13 +1,16 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
   applyOp, fillParams, fallbackWidget, LIMITS, matchSaved, normalize, paginate, SAVE_REFUSAL, SavedWidgetSchema,
-  WidgetSchema, withDefaults, withSelection, withStart,
-  type SavedWidget, type SaveRefusal, type Widget,
+  WidgetSchema, withDefaults, withSelection, withStart, DATA_RESULT,
+  type Item, type SavedWidget, type SaveRefusal, type Widget,
 } from '@lod/widget-spec';
 import { PluginHttpError, type LensHint, type PluginManifest, type ToolContext } from '@lod/plugin-kit';
 import type { AppEnv } from './env.js';
 import { refineWidget, requestWidget } from './agent.js';
 import { PLUGINS, bindSelected, findTool } from './plugins.js';
+import {
+  expired, loading, ready, refreshing, stale, withRefreshRow,
+} from './data.js';
 import {
   CONFIRM_TTL_MS, failureTitle, matchConfirm, needsSelectedRef, resolveAction,
   type ActionInput, type LifecycleOp, type PendingConfirm,
@@ -211,7 +214,10 @@ export class DeviceObject extends DurableObject<AppEnv> {
     // A widget stored before the creation snapshot existed gets one the first time it
     // opens, so a legacy widget is resettable instead of being an exception.
     const opened = w && !w.start ? this.setCurrent(w) : w;
-    return { widget: opened, serverNow: Date.now() };
+    // The lens asks what is on glass when the wearer raises it: the moment a widget with
+    // a cadence is found past it, the rows are dated instead of drawn as live.
+    const aged = opened ? expired(opened) : null;
+    return { widget: aged ? this.setCurrent(aged) : opened, serverNow: Date.now() };
   }
 
   /** A request from the lens transcript or the typed box: fast path first, then the agent. */
@@ -237,7 +243,33 @@ export class DeviceObject extends DurableObject<AppEnv> {
       widget = fallbackWidget(this.newId(), text);
     }
     if (seq !== this.requestSeq) return this.current() ?? widget;
-    return this.setCurrent(this.stamp(widget))!;
+    return this.load(this.setCurrent(this.arrive(this.stamp(widget)))!);
+  }
+
+  /**
+   * A widget is about to go on glass. One that reads from a source is in one of two
+   * places: the agent already ran the tool in this turn, so the rows it carries are as of
+   * now and it is `ready`; or it came from a definition the fetch still has to fill, and
+   * it goes up on its start-state rows while that fetch runs (`load`).
+   */
+  private arrive(w: Widget): Widget {
+    if (!w.source) return w;
+    const hint = this.hintFor(w)?.hint;
+    // A source with no lens hint has no rows to fetch: the deadline or the text came with
+    // the definition, so the widget is current as of now and its cadence runs from there.
+    if (!hint) return withRefreshRow(ready(w));
+    // The cadence travels on the widget rather than in a timer: nothing polls, and a
+    // source that declares none is re-read only when the wearer asks.
+    const sourced = hint.ttlSec ? { ...w, source: { ...w.source, ttlSec: hint.ttlSec } } : w;
+    return loading(sourced);
+  }
+
+  /**
+   * Fetch the rows a widget went up on its start state for. Nothing happens when the
+   * widget is not waiting on a fetch, so this is safe to call on any opening path.
+   */
+  private async load(w: Widget): Promise<Widget> {
+    return w.dataState?.state === 'loading' && this.hintFor(w) ? this.fetchRows(w, true) : w;
   }
 
   /**
@@ -262,6 +294,10 @@ export class DeviceObject extends DurableObject<AppEnv> {
       if (w) console.warn(`widget ${w.id}: ignoring action for stale widget id ${widgetId}`);
       return { widget: w };
     }
+    // Rows that have outlived their source's cadence are dated before the press acts on
+    // them, so this answer never comes back looking live. A press is not a refresh.
+    const aged = expired(w);
+    if (aged) w = this.setCurrent(aged)!;
     if (input.selected != null) w = withSelection(w, input.selected);
 
     const resolved = resolveAction(w, input);
@@ -271,6 +307,8 @@ export class DeviceObject extends DurableObject<AppEnv> {
     const action = resolved.action;
 
     switch (action.op) {
+      case 'data.refresh':
+        return { widget: await this.refresh(w) };
       case 'item.open':
         return { widget: await this.openItem(w) };
       case 'item.toggle': {
@@ -404,9 +442,9 @@ export class DeviceObject extends DurableObject<AppEnv> {
   }
 
   /** Send to lens: make it the current widget and push it down the socket. */
-  sendSaved(id: string): Widget | null {
+  async sendSaved(id: string): Promise<Widget | null> {
     const saved = this.listSaved().find((s) => s.id === id);
-    return saved ? this.openSaved(saved) : null;
+    return saved ? this.load(this.openSaved(saved)) : null;
   }
 
   /**
@@ -425,7 +463,10 @@ export class DeviceObject extends DurableObject<AppEnv> {
     // own start, because the only position a widget has is prose's.
     const at = this.positions()[saved.id];
     const resumed = at != null && base.type === 'reader' ? { ...base, page: at } : base;
-    const w = this.setCurrent(this.stamp(withDefaults(resumed)), { push: true })!;
+    // A widget whose rows come from a source opens on its start state — the labels the
+    // definition knows, values blank — so the frame the wearer first sees is the widget's
+    // structure and not an empty panel. The fetch that fills it runs in `load`.
+    const w = this.setCurrent(this.arrive(this.stamp(withDefaults(resumed))), { push: true })!;
     this.sql.exec('UPDATE saved_widgets SET last_used = ? WHERE id = ?', Date.now(), saved.id);
     return w;
   }
@@ -441,7 +482,7 @@ export class DeviceObject extends DurableObject<AppEnv> {
    * is synchronous and the object runs one call at a time — so the second press always
    * sees the first one's widget in `current`.
    */
-  launchSaved(id: string): { widget: Widget; already: boolean } | { missing: true } {
+  async launchSaved(id: string): Promise<{ widget: Widget; already: boolean } | { missing: true }> {
     const saved = this.listSaved().find((s) => s.id === id);
     if (!saved) return { missing: true };
     const last = this.kvGet<{ id: string; at: number }>('lastLaunch');
@@ -451,7 +492,9 @@ export class DeviceObject extends DurableObject<AppEnv> {
     }
     const widget = this.openSaved(saved);
     this.kvSet('lastLaunch', { id, at: Date.now() });
-    return { widget, already: false };
+    // Reopening is one of the three ways a source is asked again (§2), and the start-state
+    // frame is already on the socket, so the wearer reads rows while the fetch runs.
+    return { widget: await this.load(widget), already: false };
   }
 
   /**
@@ -473,7 +516,11 @@ export class DeviceObject extends DurableObject<AppEnv> {
     const name = w.title.trim() || 'untitled';
     const existing = this.entryFor(name, w.savedFrom);
     // Session state stays out of the definition: a saved widget opens at its own start.
-    const { id: _id, start: _start, undo: _undo, selected: _selected, savedFrom: _savedFrom, ...spec } = w;
+    // `dataState` is a fact about the last fetch, not about the widget, so a library entry
+    // never carries a `stale` that was true when it was saved.
+    const {
+      id: _id, start: _start, undo: _undo, selected: _selected, savedFrom: _savedFrom, dataState: _data, ...spec
+    } = w;
     const saved = this.saveWidget({
       ...(existing ? { id: existing.id } : {}),
       name,
@@ -917,27 +964,60 @@ export class DeviceObject extends DurableObject<AppEnv> {
     }
   }
 
-  /** Re-run a widget's source tool and rebuild its items (after an archive, say). */
+  /**
+   * Re-read a widget's source and rebuild its rows (after a write, on the Refresh row, or
+   * when the wearer says "refresh"). The rows the wearer is reading go up unchanged under
+   * `refreshing` first: a panel that blanks on every fetch is a panel nobody can read.
+   */
   private async refresh(w: Widget | null): Promise<Widget | null> {
-    if (!w?.source) return w;
+    if (!w?.source || !this.hintFor(w)) return w;
+    const shown = this.setCurrent(refreshing(w));
+    return this.fetchRows(shown ?? w, false);
+  }
+
+  /**
+   * Ask the source and fold the answer into the widget's data state (widget-types.md §2).
+   * The caller has already put the state on glass — `loading` over start-state rows for a
+   * first fetch, `refreshing` over rows the wearer can read — so this owns only the two
+   * endings: `ready` with the time the data is, or `stale` with the rows and the time of
+   * the last success.
+   */
+  private async fetchRows(w: Widget, first: boolean): Promise<Widget> {
     const src = this.hintFor(w);
-    if (!src) return w;
+    if (!w.source || !src) return w;
     try {
       const rows = (await this.callTool(src.manifest, w.source.tool, w.source.args)) as Record<string, unknown>[];
-      const label = (r: Record<string, unknown>) =>
-        (src.hint.itemLabel ?? '{title}').replace(/\{(\w+)\}/g, (_m, k: string) => String(r[k] ?? '')).slice(0, 63);
-      const items = rows.slice(0, src.hint.maxItems ?? 20).map((r, i) => ({
-        id: `i${i}`, label: label(r), ref: String(r.id ?? ''), ...(typeof r.done === 'boolean' ? { done: r.done } : {}),
-      }));
-      if (!items.length) return this.setCurrent({ ...w, type: 'text', body: 'Nothing left here.', items: undefined });
-      return this.setCurrent({ ...w, items, selected: 0 });
+      const items = this.itemsFrom(src.hint, w, rows);
+      if (!items.length) {
+        // An empty row set is a card, not a list with nothing in it: the schema refuses the
+        // second and a blank panel would say nothing about why. Nothing is left to ask, so
+        // the card keeps no Refresh row and no freshness of its own.
+        const menu = (w.menu ?? []).filter((m) => m.action.op !== 'data.refresh');
+        return this.setCurrent({
+          ...w, type: 'text', body: 'Nothing left here.', items: undefined, dataState: undefined,
+          menu: menu.length ? menu : undefined,
+        })!;
+      }
+      // The border follows the row it was on, by the source's own id: a fetch that
+      // reorders the rows must not move the wearer somewhere they were not.
+      const at = Math.max(0, items.findIndex((it) => !!it.ref && it.ref === w.items?.[w.selected ?? 0]?.ref));
+      return this.setCurrent(withRefreshRow(ready({ ...w, items, selected: at })))!;
     } catch (e) {
       // A refresh that fails silently is why a dead connection looked like a working
       // read: the stale list stayed on screen and only the write ever complained.
-      console.warn(`refreshing ${w.id} from ${w.source.plugin}.${w.source.tool} failed:`, e);
-      this.broadcast({ type: 'state', text: errorText(e) });
-      return w;
+      console.warn(`${first ? 'loading' : 'refreshing'} ${w.id} from ${w.source.plugin}.${w.source.tool} failed:`, e);
+      this.broadcast({ type: 'state', text: first ? DATA_RESULT.loadFailed(errorText(e)) : errorText(e) });
+      return this.setCurrent(stale(w))!;
     }
+  }
+
+  /** A tool's rows as the widget's items: labels from the lens hint, refs from the data. */
+  private itemsFrom(hint: LensHint, w: Widget, rows: Record<string, unknown>[]): Item[] {
+    const label = (r: Record<string, unknown>) =>
+      (hint.itemLabel ?? '{title}').replace(/\{(\w+)\}/g, (_m, k: string) => String(r[k] ?? '')).slice(0, 63);
+    return rows.slice(0, hint.maxItems ?? 20).map((r, i) => ({
+      id: `i${i}`, label: label(r), ref: String(r.id ?? ''), ...(typeof r.done === 'boolean' ? { done: r.done } : {}),
+    }));
   }
 
   /**

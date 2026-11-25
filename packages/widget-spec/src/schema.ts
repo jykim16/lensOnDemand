@@ -348,7 +348,17 @@ export const WidgetSchema = z
      */
     dataState: DataStateSchema.optional(),
     source: z
-      .object({ plugin: z.string(), tool: z.string(), args: z.record(z.string(), z.unknown()) })
+      .object({
+        plugin: z.string(),
+        tool: z.string(),
+        args: z.record(z.string(), z.unknown()),
+        /**
+         * The source's own cadence, copied from the tool's lens hint when the rows
+         * arrived: how many seconds what it returns stays fresh. Absent means it does
+         * not decay, so the widget is re-read only when the wearer asks.
+         */
+        ttlSec: z.number().int().nonnegative().optional(),
+      })
       .optional(),
     savedFrom: z.string().optional(), // saved widget id when it came from the studio library
     undo: z.array(UndoEntry).max(50).optional(),

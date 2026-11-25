@@ -11,6 +11,14 @@ export type LensHint = {
   widget: 'list' | 'reader' | 'checklist';
   itemLabel?: string; // e.g. "{from} · {subject}"
   maxItems?: number;
+  /**
+   * How long this tool's rows stay fresh, in seconds. It is a cadence, not a polling
+   * interval: nothing re-reads the source on a timer, and the widget goes `stale · 2m`
+   * the next time it is looked at rather than costing battery while nobody looks.
+   * Absent means the answer does not decay (a message's text, a list's order) and the
+   * widget is only re-read when the wearer asks.
+   */
+  ttlSec?: number;
   /** Press on a list item from this tool: which tool opens it. */
   onOpen?: (ref: string, sourceArgs: Record<string, unknown>) => { tool: string; args: Record<string, unknown> };
   /** Press on a checklist item from this tool: which tool writes the tick back. */

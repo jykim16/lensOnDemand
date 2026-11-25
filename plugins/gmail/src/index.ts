@@ -58,6 +58,9 @@ export const gmail: PluginManifest = {
         widget: 'list',
         itemLabel: '{from} · {subject}',
         maxItems: 5,
+        // A mailbox moves under the wearer's feet: an inbox older than a minute is worth
+        // dating rather than drawing as live.
+        ttlSec: 60,
         onOpen: (ref) => ({ tool: 'read', args: { id: ref } }),
       },
       async run({ query, max }, ctx) {

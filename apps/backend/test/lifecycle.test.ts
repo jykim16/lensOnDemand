@@ -32,7 +32,7 @@ type Device = {
   getCurrent(): Promise<{ widget: Widget | null }>;
   listSaved(): unknown[];
   saveWidget(input: { id?: string; name: string; triggers: string[]; description: string; params: unknown[]; spec: Record<string, unknown> }): unknown;
-  sendSaved(id: string): Widget | null;
+  sendSaved(id: string): Promise<Widget | null>;
 };
 
 function harness() {
@@ -322,7 +322,7 @@ describe('POST /api/lens/widget/reset', () => {
     await press(h, w, 'press');
     const saved = (await (await post(h, '/api/lens/widget/save')).json()) as { saved: { id: string } };
 
-    const opened = h.device.sendSaved(saved.saved.id)!;
+    const opened = (await h.device.sendSaved(saved.saved.id))!;
     expect(opened.items?.[0]?.done).toBe(true);
     await press(h, opened, 'press');
     expect((await h.current()).widget?.items?.[0]?.done).toBe(false);

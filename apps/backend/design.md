@@ -186,6 +186,30 @@ A change to any of these is a change to all three apps.
 9. **API key plugin.** `POST /studio/api/connections/:plugin/key` runs the manifest's
    test call, seals the key, keeps the last four characters for display.
 
+### Data states: where they are set
+
+`render/chrome.ts` draws the four states of `widget-types.md` §2; `src/data.ts` is the
+half that decides which one a widget is in, and `DeviceObject` calls it wherever a plugin
+is read. `dataState` is session state, like `selected`: `saveCurrent` keeps it out of the
+library spec, so a reopened widget starts from its own fetch and not from a `stale` that
+was true when it was saved.
+
+| Moment | State | Glass |
+| --- | --- | --- |
+| a source widget opens, or a saved one is matched by voice | `loading` (`arrive` → `openSaved`/`request`) | the definition's rows with values blanked (`startItems`), then the fetch in `load` |
+| a fetch over rows already on screen (Refresh row, "refresh" said aloud, a write's re-read) | `refreshing` (`refresh`) | the previous rows, untouched, plus `refreshing` in the title slot |
+| the source answered | `ready` with `asOf` (`fetchRows`) | the new rows; the border follows the row it was on by `ref` |
+| the source failed | `stale` with the last success's `asOf` (`stale`) | the old rows at secondary brightness, `stale · 2m`, and one band line through the transient path: `× couldn't load` on a first load, the plugin's own message on a refresh |
+| the wearer looks or presses past the source's `ttlSec` | `stale` (`expired`, in `getCurrent` and `action`) | the rows dated rather than drawn as live; a server deadline holds the second it last confirmed |
+
+**The cadence is data, not a timer.** A tool declares `ttlSec` on its lens hint (Gmail
+search 60 s, Tasks `list_tasks` 120 s); it travels on the widget's `source`, and a source
+that declares none never expires on the clock — it is re-read only when asked. Nothing in
+the DO polls a plugin, because a device that re-reads every few seconds spends battery
+and network on a screen nobody is looking at. The Refresh row is appended to every source
+widget's menu (`withRefreshRow`), which is also what makes "refresh" work by voice: the
+voice matcher works on menu labels.
+
 ### Dev and deploy topology
 
 - Local: `pnpm dev` builds lens and studio, runs `wrangler dev` on :8787 (API, DO,
@@ -315,6 +339,7 @@ it happens. Exact request and message shapes are under [Contracts](#contracts).
 | `src/registry.ts` | `DeviceRegistry`, the control object: token hash → owner, revocation timestamps, one-time pairing codes. Holds nothing personal. |
 | `src/device.ts` | `DeviceObject`. SQLite tables, current widget + back stack, `request()` (fast path then agent), `action()` (gesture/menu ops), saved library, connections, Google OAuth, lens WebSocket, Deepgram session, plugin calls, write-backs. |
 | `src/agent.ts` | `buildAgent()` and `requestWidget()`. One `Agent` with the widget guide as instructions, read-only plugin tools as function tools, `AgentOutputSchema` as `outputType`. Always returns a valid widget (falls back on any error). |
+| `src/data.ts` | The data states (`widget-types.md` §2) where the fetch happens: `loading`/`refreshing`/`ready`/`stale`, start-state rows, `expired` by a source's `ttlSec`, and the Refresh row. |
 | `src/plugins.ts` | `PLUGINS` registry (`[gmail, tasks]`), `findTool()`, `bindSelected()` for `$selected.ref`. |
 | `src/deepgram.ts` | Outbound WebSocket to Deepgram live API. Untested spike code. |
 | `src/google.ts` | OAuth link (state + PKCE S256, 10 min expiry, offline, `prompt=consent`), code exchange, refresh, revoke. Plain `fetch`, no Google client library. |
@@ -322,6 +347,7 @@ it happens. Exact request and message shapes are under [Contracts](#contracts).
 | `src/crypto.ts` | `seal`/`open` (AES-GCM, `CONNECTIONS_KEY`), `timingSafeEqual`, random tokens, SHA-256 b64url. |
 | `src/env.ts` | `Secrets` interface, `AppEnv`, `OWNER`, `missingSecrets()`. |
 | `wrangler.toml` | Worker `lens-on-demand`, `nodejs_compat`, static assets from `./public`, DO binding `DEVICE`, migration `v1` (`new_sqlite_classes`), vars `OPENAI_MODEL`, `DEEPGRAM_MODEL`, `PUBLIC_BASE_URL`. |
+| `test/data-state.test.ts` | The three plugin cases (succeeds, fails, hangs) through the real DO: start-state rows before data, rows untouched across a refresh in flight, `stale` carrying the last success's age, and a stale countdown that does not advance. |
 | `test/agent.test.ts` | Real Agents SDK loop with a scripted model: calls `tasks_list_tasks` on a fake API, returns a checklist; and the junk-output fallback. |
 | `test/auth.test.ts` | initData accept/tamper/expiry, AES-GCM round trip. |
 | `public/index.html` | Landing page. `public/lens/` and `public/studio/` are build output (gitignored). |

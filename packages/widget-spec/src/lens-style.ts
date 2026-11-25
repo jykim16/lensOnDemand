@@ -253,6 +253,17 @@ export const LIBRARY_RESULT = {
 } as const;
 
 /**
+ * What the hint band says about data that did not arrive (widget-types.md §2). A first
+ * load that fails is not an error page: the widget keeps the start-state rows its
+ * definition knows and the band names the failure once, for a refusal's 4 s, then the
+ * title's `stale` carries it. The reason follows the colon so the actionable half of a
+ * plugin's message survives the band's fit ("Gmail needs reconnecting…").
+ */
+export const DATA_RESULT = {
+  loadFailed: (reason: string) => `${GLYPHS.error.glyph} couldn't load${HINT_SEPARATOR}${reason}`,
+} as const;
+
+/**
  * The pairing state of home (glasses-interaction.md §3): what home shows when the lens
  * has nothing to launch. It is a state of home, not a fourth screen, so it wears the same
  * bands at the same geometry, and it never advertises hold — hold creates nothing here,
