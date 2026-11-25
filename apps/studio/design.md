@@ -198,6 +198,9 @@ Track 1 link (a listed messaging app in the core loop).
 
 Screens, per the design doc:
 
+- **Live:** what is on the glasses right now, drawn with the shared renderer
+  (`drawLensPage()`) at its real 576×288 and scaled to the phone's width. Polls
+  `GET /studio/api/current` about once a second while it is open. Built.
 - **Library:** saved widgets with type, trigger phrases, Send to lens, Delete. Built.
 - **Create:** describe a widget in a sentence or paragraph; the agent drafts it in
   studio mode; the draft appears in a lens frame you can play with the gesture keys;
@@ -210,6 +213,30 @@ Screens, per the design doc:
   is saved.
 - **Connections:** every plugin with its status and Connect or Disconnect, drawn from
   the plugin manifests so a new plugin needs no studio code. Built.
+
+### Live: the mirror of the glasses
+
+`src/live.ts` owns the loop and touches no DOM, so `test/live.test.ts` drives it with
+timers it controls; the drawing is the shared `drawLensPage()` canvas, the same one the
+Create preview and `apps/lens` use.
+
+- `GET /studio/api/current` answers `{ widget, serverNow }`: the same widget JSON the
+  lens reads from `GET /api/lens/widget`, `null` until something has been sent, and
+  `Cache-Control: no-store` because it is polled about once a second.
+- The Worker's clock is the glasses' clock. Each answer's `serverNow` becomes
+  `offsetMs = serverNow - Date.now()`, and the page redraws every 500 ms off the local
+  clock with that offset, so a countdown shows the seconds the lens shows.
+- One request at a time: a tick that finds the previous request still in flight is
+  skipped rather than queued.
+- `503` (the Durable Object failed) keeps the last drawn page and shows a quiet
+  "Reconnecting to the glasses…"; polling continues and the mirror recovers on its own.
+- `401` means Telegram's initData went stale. That is a reload, not a retry: the loop
+  stops and the screen says to reopen the studio from Telegram.
+- `widget: null` is the empty state: nothing has been sent to the glasses yet, with what
+  to do about it.
+- Polling runs only while Live is the selected tab and `document.visibilityState` is
+  `visible`; switching away or hiding the page stops it, and coming back polls at once.
+  No other tab polls anything.
 
 ## Integration points
 
@@ -232,6 +259,7 @@ Full contract in `../backend/design.md`. In short (all under `/studio/api`, all 
 | Call | Body | Answer |
 | --- | --- | --- |
 | `GET /me` | | `{ userId }` (unused by the UI today) |
+| `GET /current` | | `{ widget, serverNow }`: the glasses' widget (or `null`) and the Worker's clock; `no-store`; 503 when the Durable Object fails |
 | `GET /saved` | | `SavedWidget[]` |
 | `POST /saved` | `{ id?, name, triggers[], description, params: Param[], spec }` | `SavedWidget` or 400 `{ error }` |
 | `DELETE /saved/:id` | | `{ ok }` |
@@ -263,14 +291,21 @@ the lens. Saving with an existing `id` updates it and bumps `version`.
 
 ## Status: what exists and what doesn't
 
-Built and typechecked: Library (with a lens thumbnail per card), Create (draft, playable
-preview, name, suggested phrases, Save), Send to lens, Delete, Connections (Google
-start, API key form, Disconnect, refresh on return).
+Built and typechecked: Live (mirror, poll lifecycle, empty, reconnecting and stale
+states), Library (with a lens thumbnail per card), Create (draft, playable preview, name,
+suggested phrases, Save), Send to lens, Delete, Connections (Google start, API key form,
+Disconnect, refresh on return).
 Backend side verified against `wrangler dev` with test values: tampered initData is
 refused, saving a bad spec gives 400, Send to lens works.
 
 Not verified: a real launch from Telegram (initData from a real client), Google sign-in
-started from inside Telegram on a real phone.
+started from inside Telegram on a real phone. Live was verified against `wrangler dev`
+with initData signed by a test bot token: a real agent request drove a countdown in,
+which the mirror drew and counted down one second per second; a widget taken verbatim
+from the deployed Worker rendered band-for-band against the simulator's glasses
+framebuffer; empty, reconnecting (Durable Object answering 503 mid-poll) and
+stale-session each showed their own note. The deployed `GET /studio/api/current` itself
+still needs one open of the studio from Telegram.
 
 ### Where the code differs from the design doc
 
