@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { homeRows, withDefaults, WidgetSchema, type Widget } from '@lod/widget-spec';
 import {
-  libraryFrom, LibraryPayloadError, loadHome, moveBorder, openBordered, withLibrary, type Home, type LibraryApi,
+  libraryFrom, LibraryPayloadError, loadHome, moveBorder, openBordered, rowFor, withLibrary, type Home, type LibraryApi,
 } from '../src/library.js';
 import { ApiError } from '../src/net.js';
 
@@ -134,6 +134,30 @@ describe('a widget that is gone', () => {
     const opened = await openBordered(api, state);
     expect(opened.kind).toBe('failed');
     expect(state.rows).toHaveLength(1);
+  });
+});
+
+describe('home remembers the row a widget came from', () => {
+  it('names the row a launched widget came from, not the session id the widget carries', () => {
+    // openSaved builds the widget with a fresh id and no savedFrom: its own id is on no row.
+    const launched = { id: 'session-1', type: 'list' as const, title: 'bins', bindings: {} };
+    expect(rowFor(launched, { widgetId: 'session-1', rowId: 'row-7' })).toBe('row-7');
+    // The launch remembered for another widget says nothing about this one.
+    expect(rowFor(launched, { widgetId: 'session-2', rowId: 'row-7' })).toBe('session-1');
+  });
+
+  it('prefers the entry a widget was saved to, which is its row already', () => {
+    expect(rowFor({ id: 'session-2', savedFrom: 'row-3' }, { widgetId: 'session-2', rowId: 'row-7' })).toBe('row-3');
+  });
+
+  it('anchors home on that row, so the border comes back to the widget that just closed', () => {
+    const state = home([
+      { id: 'row-1', name: 'agenda' }, { id: 'row-2', name: 'bins' }, { id: 'row-3', name: 'calls' },
+    ], 'row-1');
+    const after = withLibrary(state, { rows: state.rows, total: 3 }, rowFor({ id: 'session-1' }, { widgetId: 'session-1', rowId: 'row-3' }));
+    expect(after.border).toBe('row-3');
+    // And the widget it opened is the one ahead of the border, not the first row.
+    expect(after.order?.[0]).toBe('row-3');
   });
 });
 
