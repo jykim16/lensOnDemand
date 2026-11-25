@@ -199,12 +199,15 @@ Track 1 link (a listed messaging app in the core loop).
 Screens, per the design doc:
 
 - **Library:** saved widgets with type, trigger phrases, Send to lens, Delete. Built.
-- **Create:** describe a widget in a sentence or paragraph; the same agent drafts it in
-  studio mode; preview; name and triggers; Save. Built (params are always empty, see below).
+- **Create:** describe a widget in a sentence or paragraph; the agent drafts it in
+  studio mode; the draft appears in a lens frame you can play with the gesture keys;
+  then name, suggested phrases, Save. Built (params are always empty, see below).
 - **Edit:** fields for name, triggers, params, items or counters, and a dropdown per
   gesture. Stretch, not built.
 - **Preview:** the widget at lens size, with buttons standing in for press, double
-  press and swipes. Stretch; a rough half-size sketch exists.
+  press and swipes. Built for Create: the shared renderer draws the page at the width
+  of the card, and the keys run `applyOp` locally, so the draft is playable before it
+  is saved.
 - **Connections:** every plugin with its status and Connect or Disconnect, drawn from
   the plugin manifests so a new plugin needs no studio code. Built.
 
@@ -253,15 +256,16 @@ the lens. Saving with an existing `id` updates it and bumps `version`.
 | File | What it does |
 | --- | --- |
 | `index.html` | Loads Telegram's script, inline styles using Telegram theme variables, nav (Library, Create, Connections), `#app` mount. |
-| `src/main.ts` | Everything: `api()` helper, `notify()`, `lensSketch()`, the three screens, tab switching, `visibilitychange` refresh after Google sign-in. |
+| `src/main.ts` | Everything: `api()` helper, the three screens, tab switching, `visibilitychange` refresh after Google sign-in, and Create's preview loop (`drawLensPage` at card width, `applyOp` behind the gesture keys). |
 | `src/telegram.d.ts` | `window.Telegram` type. |
 | `vite.config.ts` | `base: '/studio/'`, dev proxy of `/studio/api` and `/oauth` to `localhost:8787`. |
 | `package.json` | `@lod/studio`: `dev` (Vite on :5174), `build`, `typecheck`. |
 
 ## Status: what exists and what doesn't
 
-Built and typechecked: Library, Create (draft, sketch, name, triggers, save), Send to
-lens, Delete, Connections (Google start, API key form, Disconnect, refresh on return).
+Built and typechecked: Library (with a lens thumbnail per card), Create (draft, playable
+preview, name, suggested phrases, Save), Send to lens, Delete, Connections (Google
+start, API key form, Disconnect, refresh on return).
 Backend side verified against `wrangler dev` with test values: tampered initData is
 refused, saving a bad spec gives 400, Send to lens works.
 
@@ -272,10 +276,13 @@ started from inside Telegram on a real phone.
 
 - Create always saves `params: []`, so "pasta timer 9" style numbers can't fill
   anything. There's no UI for params.
-- The saved name is a lower-cased draft title by default; the description saved is the
-  user's prompt text.
-- The preview is a half-size sketch (288×144, 10 px monospace) drawn from
-  `renderPage()`, not measured with the lens font and without gesture buttons.
+- The saved name defaults to the first clause of the user's own sentence, not the
+  draft title; the description saved is the user's prompt text. Phrases are suggested
+  from the widget type and the countdown length, and the name is left out of them
+  because it already routes to the widget.
+- Trigger phrases are chips you switch on or off, not a comma-separated field.
+- A failed draft shows the reason and a rephrasing hint and offers no Save at all; the
+  backend's "Couldn't build that" placeholder can never be saved.
 - No Edit screen; to change a saved widget today you delete and recreate it.
 - `/studio/api/me` exists but the UI doesn't call it.
 
