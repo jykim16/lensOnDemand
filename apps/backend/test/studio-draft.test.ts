@@ -170,8 +170,12 @@ describe('a draft action changes the draft and nothing else', () => {
     // Close is the menu's last lifecycle row (LIFECYCLE_ROWS), not a reserved id: the
     // flashcards have no rows of their own, so Close is row 3.
     expect((await device.draftAction(flashcards(), { menuItemId: 3 })).closed).toBe(true);
-    // The timer's own cancel binding closes it too.
-    const cancelled = await device.draftAction(timer(), { gesture: 'doublePress' });
+    // A binding that names the close op closes it too: the default double click on a
+    // countdown is Reset now, so the fixture asks for cancel outright.
+    const cancelled = await device.draftAction(
+      { ...timer(), bindings: { ...timer().bindings, doublePress: { op: 'timer.cancel' } } },
+      { gesture: 'doublePress' },
+    );
     expect(cancelled.closed).toBe(true);
     expect(cancelled.widget?.id).toBe('w-timer'); // the draft survives its own test
     // A widget with two rows of its own puts Close at row 5.

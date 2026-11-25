@@ -38,7 +38,7 @@ describe('agent loop', () => {
           text: JSON.stringify({
             kind: 'widget', saved: null, triggers: ['show my groceries', 'what do I need'], description: 'A shopping list.',
             widget: {
-              type: 'checklist', title: 'Groceries', body: null, countdownSeconds: null, counters: null, menu: null,
+              type: 'checklist', title: 'Groceries', body: null, countdownSeconds: null, figureMode: null, counters: null, menu: null,
               items: [{ label: 'eggs', done: false, ref: 't1', value: null }, { label: 'milk', done: true, ref: 't2', value: null }],
               bindings: [], source: { plugin: 'tasks', tool: 'list_tasks', argsJson: '{"list":"L1"}' },
             },
@@ -76,7 +76,7 @@ describe('agent loop', () => {
       text: JSON.stringify({
         kind: 'widget', saved: null, triggers: ['quiz me', 'maths flashcards'], description: null,
         widget: {
-          type: 'reader', title: 'Math flashcards', body, countdownSeconds: null, items: null, counters: null,
+          type: 'reader', title: 'Math flashcards', body, countdownSeconds: null, figureMode: null, items: null, counters: null,
           menu: null, source: null,
           bindings: [{ gesture: 'swipeDown', action: { op: 'page.next' } }, { gesture: 'swipeUp', action: { op: 'page.prev' } }],
         },
@@ -175,7 +175,7 @@ describe('suggested triggers', () => {
         text: JSON.stringify({
           kind: 'widget', saved: null, triggers: null, description: null,
           widget: {
-            type: 'text', title: 'Kitchen', body: 'Closes at nine.', countdownSeconds: null, items: null,
+            type: 'text', title: 'Kitchen', body: 'Closes at nine.', countdownSeconds: null, figureMode: null, items: null,
             counters: null, menu: null, bindings: [], source: null,
           },
         }),
@@ -207,7 +207,7 @@ describe('refining a draft', () => {
         kind: 'widget', saved: null,
         triggers: ['ten minute timer'], description: 'The timer now runs for ten minutes.',
         widget: {
-          type: 'countdown', title: 'pasta', body: null, countdownSeconds: 600, items: null, counters: null,
+          type: 'countdown', title: 'pasta', body: null, countdownSeconds: 600, figureMode: null, items: null, counters: null,
           menu: null, source: null, bindings: [{ gesture: 'press', action: { op: 'timer.pause' } }],
           ...widget,
         },
@@ -236,7 +236,12 @@ describe('refining a draft', () => {
     expect(r.widget.id).toBe('draft1');
     expect(r.widget.type).toBe('countdown');
     expect(r.widget.countdown?.durationSec).toBe(600);
-    expect(r.widget.bindings).toEqual({ press: { op: 'timer.pause' }, swipeUp: { op: 'timer.add', seconds: 60 }, doublePress: { op: 'timer.cancel' } });
+    expect(r.widget.bindings).toEqual({
+      press: { op: 'timer.pause' },
+      swipeUp: { op: 'timer.add', seconds: 60 },
+      swipeDown: { op: 'timer.add', seconds: -60 },
+      doublePress: { op: 'widget.reset' },
+    });
     expect(r.triggers).toEqual(['ten minute timer']);
     expect(r.description).toBe('The timer now runs for ten minutes.');
     // The draft travels as the thing being revised, and the instruction as the request.
@@ -260,7 +265,7 @@ describe('refining a draft', () => {
         text: JSON.stringify({
           kind: 'widget', saved: null, triggers: null, description: 'Shows the three newest messages.',
           widget: {
-            type: 'list', title: 'Newest mail', body: null, countdownSeconds: null, counters: null, menu: null,
+            type: 'list', title: 'Newest mail', body: null, countdownSeconds: null, figureMode: null, counters: null, menu: null,
             source: null, bindings: [],
             items: [{ label: 'priya · invoice', done: null, ref: 'm1', value: null }, { label: 'sam · lunch', done: null, ref: 'm2', value: null }],
           },

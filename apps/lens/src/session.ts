@@ -54,9 +54,12 @@ export type Session = {
   /** Home's library, and the page identity it was drawn as (the border is absent on purpose). */
   home: Home;
   homeKey: string;
-  /** Server clock offset, the image minute on glass, and whether the page carries digits. */
+  /** Server clock offset, the hero number on glass, and whether the page carries digits. */
   clockOffset: number;
-  shownMinute: number | null;
+  /** The number in the image container on glass; null when the page has no digits. */
+  shownHero: number | null;
+  /** The body text on glass, so a tick that changes nothing pushes nothing. */
+  shownBody: string;
   pageHasDigits: boolean;
   expiredOnGlass: boolean;
   /** The mic is open, and a live +1m echo holds the status slot until its time. */
@@ -85,7 +88,8 @@ export function freshSession(): Session {
     home: { rows: [], border: null, ask: IDLE_EXAMPLES[0] },
     homeKey: '',
     clockOffset: 0,
-    shownMinute: null,
+    shownHero: null,
+    shownBody: '',
     pageHasDigits: false,
     expiredOnGlass: false,
     listening: false,

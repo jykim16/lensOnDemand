@@ -911,11 +911,14 @@ export class DeviceObject extends DurableObject<AppEnv> {
   /**
    * Saved countdowns get a fresh end time from the server clock when they open, and the
    * creation snapshot moves with it: Reset must put a timer back to a full countdown,
-   * never to the end time its definition happened to be written with.
+   * never to the end time its definition happened to be written with. A stopwatch and a
+   * clock have no deadline to stamp: one counts from nothing and the other reads the
+   * device, so opening them is opening them as they were stored.
    */
   private stamp(w: Widget): Widget {
-    if (w.type === 'countdown' && w.countdown && !w.countdown.paused) {
-      const countdown = { ...w.countdown, endsAt: new Date(Date.now() + w.countdown.durationSec * 1000).toISOString() };
+    if (w.type === 'countdown' && w.countdown && !w.countdown.paused
+      && w.countdown.mode !== 'stopwatch' && w.countdown.mode !== 'clock') {
+      const countdown = { ...w.countdown, endsAt: new Date(Date.now() + (w.countdown.durationSec ?? 0) * 1000).toISOString() };
       return { ...w, countdown, ...(w.start ? { start: { ...w.start, countdown } } : {}) };
     }
     return w;

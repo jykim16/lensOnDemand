@@ -11,7 +11,7 @@ describe('toWidget', () => {
     const now = new Date('2026-11-25T12:00:00Z');
     const w = toWidget(
       {
-        type: 'countdown', title: 'Pasta', body: null, countdownSeconds: 720, items: null, counters: null,
+        type: 'countdown', title: 'Pasta', body: null, countdownSeconds: 720, figureMode: null, items: null, counters: null,
         bindings: [{ gesture: 'swipeUp', action: { op: 'timer.add', seconds: 60 } }], menu: null, source: null,
       },
       { id: 'w1', now },
@@ -23,7 +23,7 @@ describe('toWidget', () => {
   it('maps counter indexes to ids and parses plugin args', () => {
     const w = toWidget(
       {
-        type: 'counter', title: 'Score', body: null, countdownSeconds: null, items: null,
+        type: 'counter', title: 'Score', body: null, countdownSeconds: null, figureMode: null, items: null,
         counters: [{ label: 'me', value: 0 }, { label: 'Sam', value: 0 }],
         bindings: [{ gesture: 'swipeDown', action: { op: 'counter.add', counterIndex: 1, delta: 1 } }],
         menu: [{ label: 'Archive', action: { op: 'plugin.call', plugin: 'gmail', tool: 'archive', argsJson: '{"id":"$selected.ref"}', confirm: true } }],
@@ -38,7 +38,7 @@ describe('toWidget', () => {
   it('rejects a checklist with no items', () => {
     expect(() =>
       toWidget(
-        { type: 'checklist', title: 'x', body: null, countdownSeconds: null, items: [], counters: null, bindings: [], menu: null, source: null },
+        { type: 'checklist', title: 'x', body: null, countdownSeconds: null, figureMode: null, items: [], counters: null, bindings: [], menu: null, source: null },
         { id: 'w3' },
       ),
     ).toThrow();
@@ -185,7 +185,7 @@ describe('scored lists', () => {
   it('lets the agent author one from the strict schema', () => {
     const w = toWidget(
       {
-        type: 'list', title: 'Scores', body: null, countdownSeconds: null, counters: null, menu: null, source: null,
+        type: 'list', title: 'Scores', body: null, countdownSeconds: null, figureMode: null, counters: null, menu: null, source: null,
         items: [{ label: 'Ana', done: null, ref: null, value: 0 }, { label: 'Ben', done: null, ref: null, value: 0 }],
         bindings: [
           { gesture: 'press', action: { op: 'item.add', delta: 1 } },

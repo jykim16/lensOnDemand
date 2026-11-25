@@ -1,14 +1,38 @@
-import { COUNTER_LIST_MIN, LIMITS, SIDEBAR_MORE_LABEL, type Gesture, type Sidebar, type Widget, type WidgetType } from './schema.js';
+import {
+  COUNTER_LIST_MIN, LIFECYCLE_OPS, LIMITS, SIDEBAR_MORE_LABEL,
+  type Gesture, type Sidebar, type Widget, type WidgetType,
+} from './schema.js';
 import { CHILD_BINDINGS } from './render/child.js';
+import { figureMode } from './render/watch.js';
 import { hintVerb } from './lens-style.js';
+
+/** The countdown's map: start/pause, ±1m, and Reset back to the creation state. */
+const COUNTDOWN_BINDINGS: Widget['bindings'] = {
+  press: { op: 'timer.pause' }, // the lens flips pause/resume
+  swipeUp: { op: 'timer.add', seconds: 60 },
+  swipeDown: { op: 'timer.add', seconds: -60 },
+  doublePress: { op: 'widget.reset' }, // back to the creation state, not closed
+};
+
+function figureDefaults(w: Widget): Widget['bindings'] {
+  switch (figureMode(w)) {
+    case 'clock':
+      return {};
+    case 'stopwatch':
+      return {
+        press: { op: 'timer.toggle' },
+        swipeUp: { op: 'page.next' },
+        swipeDown: { op: 'page.prev' },
+        doublePress: { op: 'timer.lap' },
+      };
+    default:
+      return COUNTDOWN_BINDINGS;
+  }
+}
 
 /** Default gesture bindings per type, from the design doc's render table. */
 export const DEFAULT_BINDINGS: Record<WidgetType, Widget['bindings']> = {
-  countdown: {
-    press: { op: 'timer.pause' }, // the lens flips pause/resume
-    swipeUp: { op: 'timer.add', seconds: 60 },
-    doublePress: { op: 'timer.cancel' },
-  },
+  countdown: COUNTDOWN_BINDINGS,
   checklist: { press: { op: 'item.toggle' } },
   counter: {
     swipeUp: { op: 'counter.add', counterId: 'c0', delta: 1 },
@@ -85,21 +109,26 @@ export function bindingsFor(w: Widget): Widget['bindings'] {
   return w.child ? CHILD_BINDINGS : withDefaults(w).bindings;
 }
 
-/** Bindings the widget sets win; gaps are filled from the defaults. */
+/** Bindings the widget sets win; gaps are filled from the defaults, which a figure takes from its mode. */
 export function withDefaults(w: Widget): Widget {
+  const base = w.type === 'countdown' ? figureDefaults(w) : DEFAULT_BINDINGS[w.type];
   const bindings = w.type === 'counter'
     ? mergeCounter(w)
-    : { ...(w.type === 'list' ? listDefaults(w) : DEFAULT_BINDINGS[w.type]), ...w.bindings };
+    : { ...(w.type === 'list' ? listDefaults(w) : base), ...w.bindings };
   const { doublePress, ...rest } = bindings;
   if (!w.sidebar) return { ...w, bindings };
   // The sidebar owns the double click, both ways (glasses-interaction.md section 2),
   // so no default fills it on a widget that has one. The default action moves onto
-  // the sidebar's first row instead of disappearing: a countdown keeps "cancel", a
-  // counter keeps "undo", a scored list keeps "-1", and only its address changes,
-  // which is what keeps a gesture the wearer already learned from vanishing when a
-  // sidebar appears.
+  // the sidebar's first row instead of disappearing: a counter keeps "undo", a scored
+  // list keeps "-1", and only its address changes, which is what keeps a gesture the
+  // wearer already learned from vanishing when a sidebar appears.
+  //
+  // Save, Reset and Close are the exception, because they are never sidebar rows: the
+  // menu already carries them, in its own constant order, so a countdown's Reset loses
+  // its gesture and keeps its home rather than becoming a row the schema refuses.
   const rows = w.sidebar.rows;
-  const moved = doublePress && !rows.some((r) => canonical(r.action) === canonical(doublePress))
+  const keepable = doublePress && !LIFECYCLE_OPS.includes(doublePress.op);
+  const moved = keepable && !rows.some((r) => canonical(r.action) === canonical(doublePress))
     ? [{ label: hintVerb(doublePress, w), action: doublePress }, ...rows]
     : rows;
   // The hook is part of the widget's declaration, so filling rows keeps it.

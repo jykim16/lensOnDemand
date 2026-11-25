@@ -1,7 +1,7 @@
 import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
 import { describe, expect, it } from 'vitest';
 import {
-  BANDS, BRIGHTNESS, CANVAS, bodyRows, bodyText, confirmHint, DIGITS_BOX, DIGITS_FRAME, fitRows, GLYPHS, glyphFor,
+  BANDS, BRIGHTNESS, CANVAS, bodyRows, bodyText, confirmHint, DIGITS_BOX, DIGITS_FRAME, figureReading, fitRows, GLYPHS, glyphFor,
   HOME_HINT, HOME_HINT_ROWS, hintText, hintVerb, IDS, INNER_W, itemRow, MAX_BODY_ROWS, MAX_HINT_PAIRS, HINT_SEPARATOR, minuteFrame,
   paginateText, progressRail, pulseBrightness, readerPages, REGIONS, renderPage, rowToItem, stateIndicator, textHostRows,
   TEXT_HOST_ROWS, titleText, usesImageDigits, withDefaults, WidgetSchema, type Widget,
@@ -30,7 +30,10 @@ const readerBody =
 describe('hints come from the bindings', () => {
   it('names the countdown gestures at play, in order, from its bindings', () => {
     const w = widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T12:08:42Z', durationSec: 720 } });
-    expect(hintText(w, {}, now)).toBe(`tap pause${HINT_SEPARATOR}↑ +1m${HINT_SEPARATOR}2× cancel`);
+    // Every gesture the figure answers to, one pair each: pause, +1m, -1m, and Reset.
+    expect(hintText(w, {}, now)).toBe(
+      `tap pause${HINT_SEPARATOR}↑ +1m${HINT_SEPARATOR}↓ -1m${HINT_SEPARATOR}2× reset`,
+    );
   });
 
   it('follows custom bindings instead of the widget type', () => {
@@ -40,21 +43,23 @@ describe('hints come from the bindings', () => {
       bindings: { swipeUp: { op: 'timer.add', seconds: 300 }, swipeDown: { op: 'timer.add', seconds: -60 } },
     });
     // The widget's own bindings win; the gap (press) still comes from the defaults.
-    expect(hintText(w, {}, now)).toBe(`tap pause${HINT_SEPARATOR}↑ +5m${HINT_SEPARATOR}↓ -1m`);
+    expect(hintText(w, {}, now)).toBe(
+      `tap pause${HINT_SEPARATOR}↑ +5m${HINT_SEPARATOR}↓ -1m${HINT_SEPARATOR}2× reset`,
+    );
     expect(hintText(w, {}, now)).not.toContain('cancel');
   });
 
-  it('never advertises more than three pairs', () => {
+  it('never advertises more than one pair per gesture', () => {
     const w = widget({
       id: 'x', type: 'text', title: 'notes', body: 'hello',
       bindings: {
         press: { op: 'item.open' }, swipeUp: { op: 'page.prev' },
-        swipeDown: { op: 'page.next' }, doublePress: { op: 'counter.undo' },
+        swipeDown: { op: 'page.next' }, doublePress: { op: 'widget.save' },
       },
     });
     const hint = hintText(w);
     expect(hint.split(HINT_SEPARATOR)).toHaveLength(MAX_HINT_PAIRS);
-    expect(hint).toBe(`tap open${HINT_SEPARATOR}↑ back${HINT_SEPARATOR}↓ next`);
+    expect(hint).toBe(`tap open${HINT_SEPARATOR}↑ back${HINT_SEPARATOR}↓ next${HINT_SEPARATOR}2× save`);
   });
 
   it('has no per-type strings left: a reader hint carries pages, not "swipe page"', () => {
@@ -195,13 +200,22 @@ describe('timer', () => {
     expect(bodyBox.yPosition + bodyBox.height).toBeLessThanOrEqual(BANDS.hint.y);
   });
 
-  it('draws the text timer when the image is unavailable or the timer is out of range', () => {
+  it('draws the text timer only when the caller asked for text', () => {
     const text = renderPage(timer(), now, 0, { digits: 'text' });
     expect(text.imageObject).toBeUndefined();
     expect(text.textObject[1]!.content).toContain('06:00');
-    const long = widget({ id: 'l', type: 'countdown', title: 'broth', countdown: { endsAt: '2026-11-25T13:30:00Z', durationSec: 7200 } });
-    expect(renderPage(long, now).imageObject).toBeUndefined();
-    expect(usesImageDigits(long)).toBe(false);
+  });
+
+  it('keeps the hero digits on a timer longer than two digits of minutes, and puts the hour in them', () => {
+    // 100 minutes: the cells hold two digits, so the hour takes them and the minutes move
+    // under it. The timer keeps its number either way — a long timer used to fall back to a
+    // text clock, which made duration decide whether there were digits.
+    const long = widget({ id: 'l', type: 'countdown', title: 'broth', countdown: { endsAt: '2026-11-25T13:40:00Z', durationSec: 6000 } });
+    expect(usesImageDigits(long)).toBe(true);
+    expect(figureReading(long, now)).toMatchObject({ unit: 'hours', number: 1, sub: ':40:00' });
+    const page = renderPage(long, now);
+    expect(page.imageObject?.[0]?.data).toEqual(minuteFrame(1));
+    expect(bodyText(long, now).split('\n')[0]!.trim()).toBe(':40:00');
   });
 
   it('holds the hero digits at 00 through time\'s up instead of shrinking to a text clock', () => {
@@ -217,13 +231,19 @@ describe('timer', () => {
     expect(stateIndicator(up, now)).toBe("time's up");
   });
 
-  it("offers only what still works once time is up: adding a minute or cancelling", () => {
+  it("stops advertising the pause once time is up, and keeps the minute and the reset", () => {
     const up = widget({ id: 'u', type: 'countdown', title: 'tea', countdown: { endsAt: '2026-11-25T11:59:00Z', durationSec: 600 } });
-    expect(hintText(up, {}, now, 0)).toBe(`↑ +1m${HINT_SEPARATOR}2× cancel`);
-    expect(renderPage(up, now).textObject.find((t) => t.containerName === 'hint')?.content).toBe(`↑ +1m${HINT_SEPARATOR}2× cancel`);
-    // A timer still running keeps all three, and so does a paused one at zero.
+    expect(hintText(up, {}, now, 0)).toBe(
+      `↑ +1m${HINT_SEPARATOR}↓ -1m${HINT_SEPARATOR}2× reset`,
+    );
+    expect(renderPage(up, now).textObject.find((t) => t.containerName === 'hint')?.content).toBe(
+      `↑ +1m${HINT_SEPARATOR}↓ -1m${HINT_SEPARATOR}2× reset`,
+    );
+    // A timer still running keeps all four.
     const running = widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T12:08:42Z', durationSec: 720 } });
-    expect(hintText(running, {}, now, 0)).toBe(`tap pause${HINT_SEPARATOR}↑ +1m${HINT_SEPARATOR}2× cancel`);
+    expect(hintText(running, {}, now, 0)).toBe(
+      `tap pause${HINT_SEPARATOR}↑ +1m${HINT_SEPARATOR}↓ -1m${HINT_SEPARATOR}2× reset`,
+    );
   });
 
   it('keeps the digits while paused and names the state in the title status', () => {

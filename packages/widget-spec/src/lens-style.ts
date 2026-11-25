@@ -85,7 +85,12 @@ export function glyph(name: GlyphName, ascii = false): string {
 
 /** Order gestures appear in the hint band. */
 export const HINT_ORDER: readonly Gesture[] = ['press', 'swipeUp', 'swipeDown', 'doublePress'];
-export const MAX_HINT_PAIRS = 3;
+/**
+ * One pair per gesture at most, which is the four the band may advertise
+ * (glasses-interaction.md §4). The width loop still drops pairs a band cannot hold, so
+ * this is a bound rather than a promise: a figure declares four, a list one.
+ */
+export const MAX_HINT_PAIRS = 4;
 export const HINT_SEPARATOR = '  ·  ';
 
 /**
@@ -101,6 +106,13 @@ export function hintVerb(action: Action, w?: Widget): string {
   switch (action.op) {
     case 'timer.pause':
     case 'timer.resume': return w?.countdown?.paused ? 'resume' : 'pause';
+    /** The stopwatch's one press says what it will do: start from rest, resume, or stop. */
+    case 'timer.toggle': {
+      const sw = w?.countdown?.stopwatch;
+      if (sw?.since) return 'pause';
+      return (sw?.elapsedMs ?? 0) > 0 ? 'resume' : 'start';
+    }
+    case 'timer.lap': return 'lap';
     case 'timer.cancel': return 'cancel';
     case 'timer.add': {
       const s = action.seconds;
@@ -141,8 +153,9 @@ export function hintVerb(action: Action, w?: Widget): string {
       return label ? `${base} ${label}` : base;
     }
     case 'counter.undo': return 'undo';
-    case 'page.next': return 'next';
-    case 'page.prev': return 'back';
+    // On a stopwatch the pages are its laps, newest at the bottom, so up is back in time.
+    case 'page.next': return w?.countdown?.mode === 'stopwatch' ? 'older' : 'next';
+    case 'page.prev': return w?.countdown?.mode === 'stopwatch' ? 'newer' : 'back';
     case 'widget.save': return 'save';
     case 'widget.reset': return 'reset';
     case 'widget.close': return 'close';
