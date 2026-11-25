@@ -181,8 +181,9 @@ describe('a refresh in flight changes nothing but the slot', () => {
 
     const gate = deferred<unknown[]>();
     search.run = (() => gate.promise) as never;
-    // The Refresh row the source row set carries: appended after the authored menu.
-    expect(opened.widget.menu?.map((m) => m.label)).toEqual(['Archive', 'Refresh']);
+    // The refresh row the source row set carries: appended after the authored menu, and
+    // lowercase because the capitalised words are the three lifecycle constants.
+    expect(opened.widget.menu?.map((m) => m.label)).toEqual(['Archive', 'refresh']);
     const refreshing = device.action(opened.widget.id, { menuItemId: 2 });
     await tick();
 

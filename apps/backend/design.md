@@ -197,7 +197,7 @@ was true when it was saved.
 | Moment | State | Glass |
 | --- | --- | --- |
 | a source widget opens, or a saved one is matched by voice | `loading` (`arrive` → `openSaved`/`request`) | the definition's rows with values blanked (`startItems`), then the fetch in `load` |
-| a fetch over rows already on screen (Refresh row, "refresh" said aloud, a write's re-read) | `refreshing` (`refresh`) | the previous rows, untouched, plus `refreshing` in the title slot |
+| a fetch over rows already on screen (the `refresh` row, "refresh" said aloud, a write's re-read) | `refreshing` (`refresh`) | the previous rows, untouched, plus `refreshing` in the title slot |
 | the source answered | `ready` with `asOf` (`fetchRows`) | the new rows; the border follows the row it was on by `ref` |
 | the source failed | `stale` with the last success's `asOf` (`stale`) | the old rows at secondary brightness, `stale · 2m`, and one band line through the transient path: `× couldn't load` on a first load, the plugin's own message on a refresh |
 | the wearer looks or presses past the source's `ttlSec` | `stale` (`expired`, in `getCurrent` and `action`) | the rows dated rather than drawn as live; a server deadline holds the second it last confirmed |
@@ -206,9 +206,10 @@ was true when it was saved.
 search 60 s, Tasks `list_tasks` 120 s); it travels on the widget's `source`, and a source
 that declares none never expires on the clock — it is re-read only when asked. Nothing in
 the DO polls a plugin, because a device that re-reads every few seconds spends battery
-and network on a screen nobody is looking at. The Refresh row is appended to every source
-widget's menu (`withRefreshRow`), which is also what makes "refresh" work by voice: the
-voice matcher works on menu labels.
+and network on a screen nobody is looking at. A lowercase `refresh` row is appended to
+every source widget's menu (`withRefreshRow`) — after the authored rows, so no learned row
+moves — which is also what makes "refresh" work by voice: the voice matcher works on menu
+labels, and the menu's capitalised words stay the three lifecycle constants.
 
 ### Dev and deploy topology
 
@@ -339,7 +340,7 @@ it happens. Exact request and message shapes are under [Contracts](#contracts).
 | `src/registry.ts` | `DeviceRegistry`, the control object: token hash → owner, revocation timestamps, one-time pairing codes. Holds nothing personal. |
 | `src/device.ts` | `DeviceObject`. SQLite tables, current widget + back stack, `request()` (fast path then agent), `action()` (gesture/menu ops), saved library, connections, Google OAuth, lens WebSocket, Deepgram session, plugin calls, write-backs. |
 | `src/agent.ts` | `buildAgent()` and `requestWidget()`. One `Agent` with the widget guide as instructions, read-only plugin tools as function tools, `AgentOutputSchema` as `outputType`. Always returns a valid widget (falls back on any error). |
-| `src/data.ts` | The data states (`widget-types.md` §2) where the fetch happens: `loading`/`refreshing`/`ready`/`stale`, start-state rows, `expired` by a source's `ttlSec`, and the Refresh row. |
+| `src/data.ts` | The data states (`widget-types.md` §2) where the fetch happens: `loading`/`refreshing`/`ready`/`stale`, start-state rows, `expired` by a source's `ttlSec`, and the appended `refresh` row. |
 | `src/plugins.ts` | `PLUGINS` registry (`[gmail, tasks]`), `findTool()`, `bindSelected()` for `$selected.ref`. |
 | `src/deepgram.ts` | Outbound WebSocket to Deepgram live API. Untested spike code. |
 | `src/google.ts` | OAuth link (state + PKCE S256, 10 min expiry, offline, `prompt=consent`), code exchange, refresh, revoke. Plain `fetch`, no Google client library. |
