@@ -120,7 +120,17 @@ describe('agent loop', () => {
     expect(instructions).toMatch(/Flashcards, study cards and quizzes are question-and-answer pairs/);
     expect(instructions).toMatch(/page\.next/);
     expect(instructions).toMatch(/every item carries a ref from a tool and the widget has a source/);
-    expect(instructions).toMatch(/leave its press empty/);
+    expect(instructions).toMatch(/so never bind item\.open on it/);
+  });
+
+  it('sends every tally to a scored list and never teaches a counter widget', () => {
+    const instructions = buildAgent({ apiKey: 'x', model: 'x', mode: 'lens', library: [], current: null, connected: [] }).instructions ?? '';
+
+    expect(instructions).toMatch(/Never author\s+a counter widget/);
+    expect(instructions).toMatch(/one item per player with a start value, press bound to \{op:"item\.add",delta:1\}/);
+    expect(instructions).toMatch(/doublePress to\s*\{op:"item\.add",delta:-1\}/);
+    expect(instructions).not.toMatch(/counter \(2 to 4 counters\)/);
+    expect(instructions).not.toMatch(/A counter with 3 or 4 players/);
   });
 
   it('falls back to a text widget when the model returns junk', async () => {

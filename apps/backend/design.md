@@ -377,6 +377,10 @@ WebSocket, a real Telegram launch, Google sign-in started from Telegram.
   `kind: "saved"` with `{ id, paramsJson }`; `requestWidget()` fills it.
 - The agent only gets read-only tools. Write tools appear in the instructions so the
   model can attach them to widgets as `plugin.call` actions.
+- `counter` is a legal type but never an authored one. The guide sends every tally
+  ("keep score, me vs Sam", "scorekeeper for four players") to a `list` with a value
+  per row and `item.add` on press and double press. `counter` still parses, renders,
+  stores and answers `counter.add`, so stored widgets keep working.
 - A saved widget's title gets " (saved)" (in `renderPage`), but the doc's "Build fresh
   instead" menu item is not built.
 - The doc's fallback (same Hono app on Node on the laptop behind a cloudflared tunnel)

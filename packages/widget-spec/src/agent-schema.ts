@@ -20,7 +20,9 @@ export const AgentActionSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('item.add'), delta: z.number().int() }).describe(
     'adds delta to the selected row\'s value: press delta 1, doublePress delta -1',
   ),
-  z.object({ op: z.literal('counter.add'), counterIndex: z.number().int(), delta: z.number().int() }),
+  z.object({ op: z.literal('counter.add'), counterIndex: z.number().int(), delta: z.number().int() }).describe(
+    'legacy counter widgets only; score a list row with item.add instead',
+  ),
   z.object({ op: z.literal('counter.undo') }),
   z.object({ op: z.enum(['page.next', 'page.prev']) }),
   z.object({
@@ -51,7 +53,7 @@ export const AgentWidgetSchema = z.object({
     `checklist and list only, ${LIMITS.items} max; a list whose items have values is a scoreboard that item.add scores`,
   ),
   counters: n(z.array(z.object({ label: z.string(), value: z.number().int() }))).describe(
-    'counter only, 2 to 4',
+    'legacy counter widgets only, 2 to 4; never set this: a tally is a list with a value per row',
   ),
   bindings: z.array(z.object({ gesture: z.enum(GESTURES), action: AgentActionSchema })),
   menu: n(z.array(z.object({ label: z.string(), action: AgentActionSchema }))),

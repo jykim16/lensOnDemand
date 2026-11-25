@@ -1,7 +1,7 @@
 # Lens on Demand
 
 Say a sentence, get a small working tool on the Even Realities G2 lens: a countdown, a
-checklist from your Google Tasks, a score counter, a Gmail triage list. Widgets you like
+checklist from your Google Tasks, a scoreboard, a Gmail triage list. Widgets you like
 are saved in a Telegram Mini App ("the studio") and come back instantly by name.
 
 Built for the Even Realities hackathon on DoraHacks (tracks 1 and 4). The design doc is
