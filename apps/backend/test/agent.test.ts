@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Usage, type Model, type ModelRequest, type ModelResponse } from '@openai/agents';
+import { applyOp } from '@lod/widget-spec';
 import tasks from '@lod/plugin-tasks';
-import { requestWidget } from '../src/agent.js';
+import { buildAgent, requestWidget } from '../src/agent.js';
 
 /**
  * Runs the real Agents SDK loop with a scripted model (no network): turn 1 calls
@@ -64,6 +65,60 @@ describe('agent loop', () => {
     const toolNames = model.requests[0]!.tools.map((t) => ('name' in t ? t.name : ''));
     expect(toolNames).toEqual(['tasks_list_lists', 'tasks_list_tasks']);
     expect(model.requests[0]!.outputType).not.toBe('text');
+  });
+
+  const reader = (body: string): ModelResponse['output'] => [{
+    type: 'message', role: 'assistant', status: 'completed',
+    content: [{
+      type: 'output_text',
+      text: JSON.stringify({
+        kind: 'widget', saved: null,
+        widget: {
+          type: 'reader', title: 'Math flashcards', body, countdownSeconds: null, items: null, counters: null,
+          menu: null, source: null,
+          bindings: [{ gesture: 'swipeDown', action: { op: 'page.next' } }, { gesture: 'swipeUp', action: { op: 'page.prev' } }],
+        },
+      }),
+    }],
+  }];
+
+  it('makes each blank-line block of a reader a page, so a flashcard answer waits a swipe away', async () => {
+    const model = new ScriptedModel([reader('Q: what is 7 × 8?\n\nA: 56\n\nQ: what is 12 + 19?\n\nA: 31')]);
+    const { widget } = await requestWidget(
+      'make math flashcards',
+      { apiKey: 'x', model: 'x', mode: 'lens', library: [], current: null, modelOverride: model, connected: [] },
+      () => 'w1',
+    );
+
+    expect(widget.type).toBe('reader');
+    expect(widget.pages).toEqual(['Q: what is 7 × 8?', 'A: 56', 'Q: what is 12 + 19?', 'A: 31']);
+    expect(widget.bindings).toEqual({ swipeDown: { op: 'page.next' }, swipeUp: { op: 'page.prev' } });
+
+    const flipped = applyOp(widget, { op: 'page.next' }).widget!;
+    expect(flipped.page).toBe(1);
+    expect(flipped.pages?.[flipped.page!]).toBe('A: 56');
+  });
+
+  it('leaves a reader with one paragraph on one page', async () => {
+    const model = new ScriptedModel([reader('The kitchen closes at nine.')]);
+    const { widget } = await requestWidget(
+      'when does the kitchen close',
+      { apiKey: 'x', model: 'x', mode: 'lens', library: [], current: null, modelOverride: model, connected: [] },
+      () => 'w1',
+    );
+
+    expect(widget.pages).toBeUndefined();
+    expect(widget.body).toBe('The kitchen closes at nine.');
+  });
+
+  it('sends question-and-answer requests to a reader, and item.open only to a sourced list', () => {
+    const agent = buildAgent({ apiKey: 'x', model: 'x', mode: 'lens', library: [], current: null, connected: [] });
+    const instructions = agent.instructions ?? '';
+
+    expect(instructions).toMatch(/Flashcards, study cards and quizzes are question-and-answer pairs/);
+    expect(instructions).toMatch(/page\.next/);
+    expect(instructions).toMatch(/every item carries a ref from a tool and the widget has a source/);
+    expect(instructions).toMatch(/leave its press empty/);
   });
 
   it('falls back to a text widget when the model returns junk', async () => {

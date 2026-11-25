@@ -339,3 +339,83 @@ describe('a scoreboard for three or four players', () => {
     expect((await device.action(w.id, { gesture: 'swipeUp', selected: 1 })).widget?.counters?.map((c) => c.value)).toEqual([1, 1]);
   });
 });
+
+describe('a list that cannot open its rows', () => {
+  /** What the model built for "make math flashcards": questions only, no refs, no source. */
+  const flashcards = (): Widget =>
+    WidgetSchema.parse({
+      id: 'w-cards', type: 'list', title: 'Math flashcards',
+      bindings: { press: { op: 'item.open' } },
+      items: ['What is 7 × 8?', 'What is 12 + 19?'].map((label, i) => ({ id: `i${i}`, label })),
+      selected: 0,
+    });
+
+  it('drops a press it cannot honour, so the hint band stops promising "open"', async () => {
+    const device = await makeDevice({ status: null });
+    device.setCurrent(flashcards());
+
+    const w = (await device.getCurrent()).widget!;
+
+    expect(w.items).toHaveLength(2);
+    expect(w.bindings.press).toBeUndefined();
+  });
+
+  it('says why nothing opens, where the identical list used to come back', async () => {
+    const readTool = gmail.tools.find((t) => t.name === 'read')!;
+    const read = vi.fn();
+    const originalRead = readTool.run;
+    readTool.run = read as never;
+    const device = await makeDevice();
+    const w = WidgetSchema.parse({
+      ...flashcards(),
+      bindings: {},
+      menu: [{ label: 'Open', action: { op: 'item.open' } }],
+    });
+    device.setCurrent(w);
+
+    try {
+      const r = await device.action(w.id, { menuItemId: 1 });
+
+      expect(read).not.toHaveBeenCalled();
+      expect(r.widget?.type).toBe('text');
+      expect(r.widget?.title).toBe('Nothing to open');
+      expect(r.widget?.body).toMatch(/nothing behind them/);
+    } finally {
+      readTool.run = originalRead;
+    }
+  });
+});
+
+describe('a plugin-backed list', () => {
+  it('still opens the selected row as a reader, and pages through it', async () => {
+    const readTool = gmail.tools.find((t) => t.name === 'read')!;
+    const originalRead = readTool.run;
+    const read = vi.fn(async () => ({ id: 'm2', from: 'Sam', subject: 'Lunch', text: 'line\n'.repeat(40) }));
+    readTool.run = read as never;
+    const device = await makeDevice();
+    // As the agent builds a sourced list: the default press = item.open is filled in.
+    const w = withDefaults(WidgetSchema.parse({
+      ...inbox(),
+      source: { plugin: 'gmail', tool: 'search', args: { query: 'in:inbox', max: 5 } },
+    }));
+    device.setCurrent(w);
+
+    try {
+      // The real hint has an onOpen route, so its press survives and stays advertised.
+      expect((await device.getCurrent()).widget?.bindings.press).toEqual({ op: 'item.open' });
+
+      const r = await device.action(w.id, { gesture: 'press', selected: 1 });
+
+      expect(read).toHaveBeenCalledWith({ id: 'm2' }, expect.anything());
+      expect(r.widget?.type).toBe('reader');
+      expect(r.widget?.title).toBe('Lunch');
+      expect(r.widget?.pages?.length ?? 0).toBeGreaterThan(1);
+      expect(r.widget?.bindings).toEqual({ swipeDown: { op: 'page.next' }, swipeUp: { op: 'page.prev' } });
+
+      const next = await device.action(r.widget!.id, { gesture: 'swipeDown' });
+      expect(next.widget?.page).toBe(1);
+    } finally {
+      readTool.run = originalRead;
+    }
+  });
+});

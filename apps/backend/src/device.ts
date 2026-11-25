@@ -82,6 +82,7 @@ export class DeviceObject extends DurableObject<AppEnv> {
   private setCurrent(w: Widget | null, opts: { push?: boolean } = {}) {
     const prev = this.current();
     if (opts.push && prev) this.kvSet('stack', [...(this.kvGet<Widget[]>('stack') ?? []), prev].slice(-10));
+    w = w ? this.openable(w) : null;
     if (w) this.sql.exec('INSERT OR REPLACE INTO widgets (id, json, created) VALUES (?, ?, ?)', w.id, JSON.stringify(w), Date.now());
     this.kvSet('current', w);
     this.broadcast({ type: 'widget', widget: w, serverNow: Date.now() });
@@ -461,10 +462,28 @@ export class DeviceObject extends DurableObject<AppEnv> {
     return found?.tool.lens ? { manifest: found.manifest, hint: found.tool.lens } : null;
   }
 
+  /**
+   * An item.open press only works when every row carries a plugin ref and the source
+   * tool has an onOpen route. The lens's hint band reads these bindings, so an
+   * invented list must not advertise an "open" the backend cannot honour.
+   */
+  private openable(w: Widget): Widget {
+    if (w.bindings.press?.op !== 'item.open') return w;
+    const rows = w.items ?? [];
+    if (rows.length && rows.every((it) => it.ref) && this.hintFor(w)?.hint.onOpen) return w;
+    const { press: _drop, ...bindings } = w.bindings;
+    return { ...w, bindings };
+  }
+
   private async openItem(w: Widget): Promise<Widget | null> {
     const item = w.items?.[w.selected ?? 0];
     const src = this.hintFor(w);
-    if (!item?.ref || !src?.hint.onOpen) return w;
+    // A press that cannot open anything used to hand back the same list, so the wearer
+    // pressed a row again while the hint band kept promising "open". Say so instead.
+    if (!item?.ref || !src?.hint.onOpen) {
+      console.warn(`widget ${w.id}: asked to open a row, but it has ${item?.ref ? 'no open route' : 'nothing to open'}`);
+      return this.failCard('Nothing to open', "this list's rows aren't linked to anything I can open, so there's nothing behind them");
+    }
     const { tool, args } = src.hint.onOpen(item.ref, w.source!.args);
     let result: unknown;
     try {
