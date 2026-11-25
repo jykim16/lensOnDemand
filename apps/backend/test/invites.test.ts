@@ -9,26 +9,23 @@ import { sqlStorage, type TestSql } from './sql.js';
 
 /**
  * The door, end to end: the real Hono app over a real control object and a real
- * DeviceObject per owner. One rule — a row in the users table — admits the operator,
- * an allowlisted id and a redeemed invitee alike, and every test here is a way that
- * rule could be widened by accident: a var naming someone the table does not,
- * a code spent for the wrong account, a code spent twice, a guess with no cost.
+ * DeviceObject per owner. One rule — a row in the users table — admits the operator and
+ * a redeemed invitee alike, and every test here is a way that rule could be widened by
+ * accident: a code spent for the wrong account, a code spent twice, a guess with no cost.
  */
 
 const BOT = '123456:TEST-token';
 const KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 
-/** 1 is the operator and the only admin. 3 is allowlisted, seeded as an ordinary user. */
+/** 1 is the operator (the one admin row) and 9 and 10 have no row until an invite is redeemed. */
 const OWNER = 1;
-const LISTED = 3;
-/** 9 and 10 have no row until an invite is redeemed. */
 const INVITEE = 9;
 const OTHER = 10;
 
 const ENV = {
   OPENAI_API_KEY: 'test', OPENAI_MODEL: 'test', DEEPGRAM_API_KEY: 'test', DEEPGRAM_MODEL: 'test',
   GOOGLE_CLIENT_ID: 'client', GOOGLE_CLIENT_SECRET: 'secret', TELEGRAM_BOT_TOKEN: BOT,
-  TELEGRAM_OWNER_ID: String(OWNER), TELEGRAM_ALLOWED_IDS: String(LISTED),
+  TELEGRAM_OWNER_ID: String(OWNER),
   DEVICE_TOKEN: 'legacy-device-token', CONNECTIONS_KEY: KEY, PUBLIC_BASE_URL: 'http://localhost:8787',
 };
 
@@ -112,15 +109,16 @@ describe('minting', () => {
     expect(body.code).toMatch(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$/);
     expect(body.expiresAt).toBeGreaterThan(Date.now() + INVITE_TTL_MS - 60_000);
 
-    // An allowlisted id is an ordinary user row: seeded, admitted, and not a co-admin.
-    const listed = await h.mint(LISTED);
-    expect(listed.res.status).toBe(403);
-    expect(listed.body.reason).toBe('not_admin');
-
     // An account with no row never reaches the route at all, and says so with its own reason.
     const stranger = await h.mint(INVITEE);
     expect(stranger.res.status).toBe(403);
     expect(stranger.body.reason).toBe('invite_required');
+
+    // An invited account is in like the operator, but it is not a co-admin.
+    expect((await h.redeem(INVITEE, body.code!)).res.status).toBe(200);
+    const invitee = await h.mint(INVITEE);
+    expect(invitee.res.status).toBe(403);
+    expect(invitee.body.reason).toBe('not_admin');
   });
 
   it('stores only the hash of the code, never the code', async () => {
@@ -148,7 +146,7 @@ describe('redeeming', () => {
     const { res, body: redeemed } = await h.redeem(INVITEE, body.code!, { telegramId: String(OWNER), userId: OWNER });
     expect(res.status).toBe(200);
     expect(redeemed).toMatchObject({ userId: INVITEE, registered: true, alreadyRegistered: false });
-    expect(h.users().map((u) => u.telegram_id)).toEqual(['1', '3', '9']);
+    expect(h.users().map((u) => u.telegram_id)).toEqual(['1', '9']);
 
     // After: the same routes the operator uses, on this account's own object.
     expect((await h.studio(INVITEE, '/studio/api/saved')).status).toBe(200);
@@ -174,7 +172,7 @@ describe('redeeming', () => {
     const again = await h.redeem(OTHER, body.code!);
     expect(again.res.status).toBe(409);
     expect(again.body.reason).toBe('invite_used');
-    expect(h.users().map((u) => u.telegram_id)).toEqual(['1', '3', '9']);
+    expect(h.users().map((u) => u.telegram_id)).toEqual(['1', '9']);
     expect(h.invites()[0]!.redeemed_by).toBe('9');
     expect(await (await h.studio(OTHER, '/studio/api/saved')).json())
       .toEqual({ error: 'invite required', reason: 'invite_required' });
@@ -208,7 +206,7 @@ describe('redeeming', () => {
     const { res, body } = await h.redeem(INVITEE, code);
     expect(res.status).toBe(410);
     expect(body.reason).toBe('invite_expired');
-    expect(h.users().map((u) => u.telegram_id)).toEqual(['1', '3']);
+    expect(h.users().map((u) => u.telegram_id)).toEqual(['1']);
     expect(h.invites()[0]!.redeemed_by).toBeNull();
   });
 
@@ -217,7 +215,7 @@ describe('redeeming', () => {
     const { res, body } = await h.redeem(INVITEE, 'ZZZZ-ZZZZ-ZZZZ-ZZZZ');
     expect(res.status).toBe(404);
     expect(body.reason).toBe('invite_unknown');
-    expect(h.users().map((u) => u.telegram_id)).toEqual(['1', '3']);
+    expect(h.users().map((u) => u.telegram_id)).toEqual(['1']);
   });
 
   it('makes a guessing account wait out its window, and lets a real code through after it', async () => {
@@ -251,12 +249,11 @@ describe('redeeming', () => {
 });
 
 describe('the door is the users table', () => {
-  it('admits an allowlisted id with no invite at all', async () => {
+  it('seeds exactly one row, the owner as admin', async () => {
     const h = harness();
-    expect((await h.studio(LISTED, '/studio/api/saved')).status).toBe(200);
-    expect(await (await h.studio(LISTED, '/studio/api/me')).json())
-      .toEqual({ userId: LISTED, owner: 'tg:3', admin: false, source: 'operator' });
-    expect(h.users()).toContainEqual({ telegram_id: '3', source: 'operator', admin: 0 });
+    expect(h.users()).toEqual([{ telegram_id: '1', source: 'operator', admin: 1 }]);
+    expect(await (await h.studio(OWNER, '/studio/api/me')).json())
+      .toEqual({ userId: OWNER, owner: 'owner', admin: true, source: 'operator' });
   });
 
   it('admits the operator and an invitee by the same rule: delete the row and it is the same 403', async () => {
@@ -267,7 +264,7 @@ describe('the door is the users table', () => {
     // Both are in, through one middleware and with one row shape.
     expect((await h.studio(OWNER, '/studio/api/saved')).status).toBe(200);
     expect((await h.studio(INVITEE, '/studio/api/saved')).status).toBe(200);
-    const [operator, invitee] = h.users().filter((u) => u.telegram_id !== '3');
+    const [operator, invitee] = h.users();
     expect(Object.keys(operator!)).toEqual(Object.keys(invitee!));
     expect(operator).toMatchObject({ telegram_id: '1', source: 'operator', admin: 1 });
     expect(invitee).toMatchObject({ telegram_id: '9', source: 'invite', admin: 0 });
@@ -298,7 +295,10 @@ describe('the door is the users table', () => {
     expect((await tampered.json() as { reason: string }).reason).toBe('initdata_bad_hash');
 
     expect((await h.studio(INVITEE, '/studio/api/saved')).status).toBe(403);
-    expect((await h.mint(LISTED)).body.reason).toBe('not_admin');
+    // An invited account is registered and still not an admin.
+    const { code: spent } = (await h.mint()).body;
+    expect((await h.redeem(INVITEE, spent!)).res.status).toBe(200);
+    expect((await h.mint(INVITEE)).body.reason).toBe('not_admin');
   });
 
   it("leaves the owner's own data alone throughout", async () => {

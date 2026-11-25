@@ -93,7 +93,7 @@ Key facts:
 | Boundary | Mechanism | Code |
 | --- | --- | --- |
 | Lens to backend | A device token minted by pairing, sent as `Authorization: Bearer` (the WebSocket passes `?t=`); the legacy `DEVICE_TOKEN` still works and maps to the legacy owner | `apps/lens/src/net.ts`, `apps/backend/src/index.ts` (`ownerForToken`), `src/owner.ts` |
-| Studio to backend | Telegram `initData` as `Authorization: tma <initData>`, HMAC-checked with the bot token, max age 24 h, then the user id must have a row in the control object's `users` table — seeded for `TELEGRAM_OWNER_ID` and `TELEGRAM_ALLOWED_IDS`, or written by redeeming an invite code | `apps/studio/src/main.ts` (`api`), `apps/backend/src/telegram.ts`, `src/registry.ts` (`user`, `redeemInvite`), `src/owner.ts` (`operatorAccounts`) |
+| Studio to backend | Telegram `initData` as `Authorization: tma <initData>`, HMAC-checked with the bot token, max age 24 h, then the user id must have a row in the control object's `users` table — seeded for `TELEGRAM_OWNER_ID`, or written by redeeming an invite code | `apps/studio/src/main.ts` (`api`), `apps/backend/src/telegram.ts`, `src/registry.ts` (`seedOwner`, `user`, `redeemInvite`) |
 | Backend to Google | OAuth web client, state + PKCE, refresh token sealed with AES-GCM (`CONNECTIONS_KEY`) in the DO | `apps/backend/src/google.ts`, `crypto.ts`, `device.ts` |
 | Backend to OpenAI, Deepgram | API keys as Worker secrets | `wrangler secret put`, `.dev.vars` locally |
 
@@ -103,11 +103,11 @@ App secrets (Worker secrets): `OPENAI_API_KEY`, `DEEPGRAM_API_KEY`, `GOOGLE_CLIE
 the studio and stored sealed in the DO. Nothing secret reaches the lens, and the studio
 never gets a stored key back (only its last four characters). Never commit `.dev.vars`.
 
-`TELEGRAM_ALLOWED_IDS` is the one exception to "everything is a secret": it is a plain
-var (comma separated Telegram ids), not a secret, and changing it needs no redeploy of
-code — it only seeds `users` rows for the operator's own accounts. Everyone else is
-registered by an invite code, which is what the studio's door actually reads. `OPENAI_API_KEY` and `DEEPGRAM_API_KEY`
-stay shared deployment secrets: they are never per user and never stored in an object.
+There is no allowlist var and no second way in. `TELEGRAM_OWNER_ID` is the only identity
+lever outside the control object: it seeds the one admin row, and without it nobody could
+mint the first code. Everyone else is a row in `users`, written by redeeming an invite.
+`OPENAI_API_KEY` and `DEEPGRAM_API_KEY` stay shared deployment secrets: they are never per
+user and never stored in an object.
 
 ### The shared contract: the widget
 
@@ -275,16 +275,13 @@ inside the owner's own object as before.
 3. They press "Pair a lens" in the studio and enter the code on the glasses, or open the
    lens with the code. They connect Google themselves; their token is sealed in their own
    object and the deployment's `GOOGLE_CLIENT_ID`/`SECRET` stay shared and never per user.
-4. An account the operator already had is seeded instead: put its id in
-   `TELEGRAM_ALLOWED_IDS` (comma separated) and the next activation writes its row as
-   `source: operator`, `admin: false`. That row is the same row an invite writes — only
-   the metadata differs. Remove the id and the row stays until it is deleted, because
-   registration is the table, not the var.
-5. To revoke a person: delete their `users` row (studio access ends on the next request)
+That is the only way in: mint a code, or be the seeded `TELEGRAM_OWNER_ID`.
+
+4. To revoke a person: delete their `users` row (studio access ends on the next request)
    and revoke their lenses with `DELETE /studio/api/devices/:id` (lens access ends). Their
-   object is untouched, so re-inviting them brings their library back. A seeded operator
-   row comes back on the next activation, which is how the owner cannot lock himself out
-   of his own studio; an invite row does not.
+   object is untouched, so re-inviting them brings their library back. Deleting the
+   owner's row revokes them too, and the row comes back on the next activation — that is
+   how the owner cannot lock himself out of his own studio; an invite row does not.
 
 `OPENAI_API_KEY` and `DEEPGRAM_API_KEY` are deployment secrets for every owner; they are
 never entered per user and never stored in an object.
@@ -305,7 +302,7 @@ it happens. Exact request and message shapes are under [Contracts](#contracts).
 | Deepgram | out: WebSocket | PCM frames up, `Results`/`Metadata` down, `CloseStream` | `src/deepgram.ts`, `device.ts` (`listen.start` / `listen.end`) | `DEEPGRAM_API_KEY`, `DEEPGRAM_MODEL` |
 | Google OAuth | out: HTTPS + browser redirect in | Consent URL, code exchange, refresh, revoke | `src/google.ts`, `device.ts` (`googleStart`, `googleCallback`, `credential`), `index.ts` (`/oauth/google/callback`) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `PUBLIC_BASE_URL` |
 | Gmail and Tasks APIs | out: HTTPS | Tool calls with a bearer access token | inside `plugins/gmail`, `plugins/tasks` (called from `device.ts`) | Google |
-| Telegram | in: signed initData only | HMAC check against the bot token, then a `users` row in the control object | `src/telegram.ts`, `index.ts` middleware, `src/registry.ts` (`user`, `redeemInvite`) | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_ID`, `TELEGRAM_ALLOWED_IDS`; no webhook |
+| Telegram | in: signed initData only | HMAC check against the bot token, then a `users` row in the control object | `src/telegram.ts`, `index.ts` middleware, `src/registry.ts` (`user`, `redeemInvite`) | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_ID`; no webhook |
 | Cloudflare | platform | Worker, DO namespaces `DEVICE` (one object per owner) and `CONTROL` (tokens and pairing codes), migrations `v1`+`v2`, secrets, logs | `wrangler.toml`, `src/env.ts` | `wrangler deploy`, `wrangler secret put`, `wrangler tail` |
 | Scripts | in: HTTP | `scripts/demo/run.mjs` posts `/api/lens/request` with the dev token; `scripts/lib.mjs` reads `DEVICE_TOKEN` from `.dev.vars` | none | `scripts/` |
 
@@ -314,7 +311,7 @@ it happens. Exact request and message shapes are under [Contracts](#contracts).
 | File | What it does |
 | --- | --- |
 | `src/index.ts` | Hono app. Lens routes (`/api/lens/*`, bearer device token), studio routes (`/studio/api/*`, Telegram initData + a `users` row), invites, pairing, OAuth callback, health, static assets fallback. Resolves the owner per request and gets that owner's stub via `env.DEVICE.idFromName(ownerId)`. |
-| `src/owner.ts` | The two owner-id shapes, the operator accounts seeded into `users`, and the owner segment of an OAuth state. Everything that decides "whose data is this" starts here. |
+| `src/owner.ts` | The two owner-id shapes and the owner segment of an OAuth state. Everything that decides "whose data is this" starts here. |
 | `src/registry.ts` | `DeviceRegistry`, the control object: token hash → owner, revocation timestamps, one-time pairing codes. Holds nothing personal. |
 | `src/device.ts` | `DeviceObject`. SQLite tables, current widget + back stack, `request()` (fast path then agent), `action()` (gesture/menu ops), saved library, connections, Google OAuth, lens WebSocket, Deepgram session, plugin calls, write-backs. |
 | `src/agent.ts` | `buildAgent()` and `requestWidget()`. One `Agent` with the widget guide as instructions, read-only plugin tools as function tools, `AgentOutputSchema` as `outputType`. Always returns a valid widget (falls back on any error). |
@@ -424,9 +421,9 @@ Auth is two checks, in this order, and each refusal has its own stable reason:
    touched. `POST /studio/api/invite/redeem` is the only route exempt from this check,
    because it is how a row gets written.
 
-`TELEGRAM_OWNER_ID` and `TELEGRAM_ALLOWED_IDS` are not a second door: the control object
-seeds a `users` row for each on startup (`operatorAccounts`), so they are admitted by the
-same row an invitee has. The user id decides which object every route below reads.
+`TELEGRAM_OWNER_ID` is not a second door: the control object seeds a `users` row for it on
+startup, so it is admitted by the same row an invitee has. The user id decides which
+object every route below reads.
 
 | Method and path | Body | Response |
 | --- | --- | --- |
@@ -434,7 +431,7 @@ same row an invitee has. The user id decides which object every route below read
 | `POST /studio/api/invites` | none | `{ code, expiresAt }`: one single-use code, 24 hours, admin rows only (403 `reason: "not_admin"` otherwise) |
 | `POST /studio/api/invite/redeem` | `{ code (1..64) }` | `{ userId, registered, alreadyRegistered }`; failures are 404 `invite_unknown`, 409 `invite_used`, 410 `invite_expired`, 429 `invite_rate_limited` with `retryAfterMs` and `Retry-After` |
 | `POST /studio/api/devices/pairing` | none | `{ code, expiresAt }`: a one-time code for a lens, 5 minutes, bound to the caller |
-| `GET /studio/api/devices` | none | `Device[]`: `{ id, createdAt, revokedAt }`, this owner's only, never a token |
+| `GET /studio/api/devices` | none | `Device[]`: `{ id, createdAt, revokedAt }` for this owner's **live** lenses, newest first, never a token. A revoked lens is not listed and `revokedAt` is always null here; the `devices` row keeps its timestamp as the audit trail |
 | `DELETE /studio/api/devices/:id` | none | `{ ok: true }`, or 404 if this owner has no such live device; takes effect on the next lens request |
 | `GET /studio/api/saved` | none | `SavedWidget[]`, newest first |
 | `POST /studio/api/saved` | `{ id?, name (1..40), triggers: string[] (<=10), description (<=200), params: Param[] (<=8), spec: object }` | `SavedWidget`, or 400 `{ error }` if the spec can't become a valid widget with defaults filled |

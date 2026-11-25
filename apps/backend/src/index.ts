@@ -201,10 +201,10 @@ app.use('/studio/api/*', async (c, next) => {
 const INVITE_REDEEM_PATH = '/studio/api/invite/redeem';
 
 /**
- * The door: one rule, the users table. TELEGRAM_OWNER_ID and TELEGRAM_ALLOWED_IDS are in
- * it because the control object seeded rows for them, and an invitee is in it because a
- * code was redeemed — the request-time check is identical, so there is no bypass to leave
- * on and no order of conditions to get wrong. A 403 here touches no device object.
+ * The door: one rule, the users table. The owner is in it because TELEGRAM_OWNER_ID seeded
+ * a row, and everyone else is in it because a code was redeemed — the request-time check
+ * is identical, so there is no bypass to leave on and no order of conditions to get wrong.
+ * A 403 here touches no device object.
  */
 app.use('/studio/api/*', async (c, next) => {
   if (c.req.path === INVITE_REDEEM_PATH) return next();
@@ -225,7 +225,7 @@ app.get('/studio/api/me', (c) => c.json({
 
 /**
  * Minting is the admin row's, and only the admin row's: TELEGRAM_OWNER_ID is seeded with
- * `admin`, an allowlisted id and a redeemed invite with `admin` false. One code per call:
+ * `admin` and every other row is written with `admin` false. One code per call:
  * a queue of judges is a handful of taps, and a batch route would need a count, a cap and
  * a list response to save those taps — the small route is worth more than the typing.
  */

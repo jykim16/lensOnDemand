@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { AppEnv } from './env.js';
 import { randomToken, sha256b64url } from './crypto.js';
-import { isOwnerId, operatorAccounts } from './owner.js';
+import { isOwnerId } from './owner.js';
 
 /**
  * The control object: which device token belongs to which owner, the pairing codes a
@@ -20,8 +20,8 @@ import { isOwnerId, operatorAccounts } from './owner.js';
  *
  * Registration is the `users` table and nothing else: a Telegram id with a row is in,
  * a Telegram id without one is not, whatever the environment says. TELEGRAM_OWNER_ID
- * and TELEGRAM_ALLOWED_IDS only seed rows here on startup (`operatorAccounts`), so the
- * owner's door and an invitee's door are the same door.
+ * only seeds the first row here on startup, so the owner's door and an invitee's door
+ * are the same door; everyone else exists in the table because a code was redeemed.
  */
 
 /** The single instance's name. One control object, so a lookup never has to guess. */
@@ -121,28 +121,25 @@ export class DeviceRegistry extends DurableObject<AppEnv> {
       CREATE TABLE IF NOT EXISTS invite_attempts (
         telegram_id TEXT PRIMARY KEY, failures INTEGER NOT NULL, window_start INTEGER NOT NULL);
     `);
-    this.seedOperators();
+    this.seedOwner();
   }
 
   /**
-   * The deployment's own accounts, as ordinary rows in the same table an invite writes.
-   * TELEGRAM_OWNER_ID gets `admin` (it may mint); an id in TELEGRAM_ALLOWED_IDS gets a
-   * normal user row and nothing more.
+   * The owner's row, so there is always one admin who can mint the first code. It is an
+   * ordinary row in the same table an invite writes, differing only in `source: operator`
+   * and `admin: true`; TELEGRAM_OWNER_ID is the only thing that writes it.
    *
-   * Idempotent by primary key and run on every activation, so a var change takes effect
-   * on the next wake without a code deploy, and the owner is restored if their row is
-   * ever lost — that is the "cannot lock himself out" guard. It never touches a row that
-   * exists: a redeemed invitee who is later listed in TELEGRAM_ALLOWED_IDS keeps `invite`
-   * and their own admin flag.
+   * Idempotent by primary key and run on every activation, so the owner is restored if
+   * the row is ever lost — that is the "cannot lock himself out" guard — and it never
+   * touches a row that exists.
    */
-  private seedOperators(): void {
-    const now = Date.now();
-    for (const { telegramId, admin } of operatorAccounts(this.env)) {
-      this.sql.exec(
-        'INSERT OR IGNORE INTO users (telegram_id, created, source, admin) VALUES (?, ?, ?, ?)',
-        telegramId, now, 'operator', admin ? 1 : 0,
-      );
-    }
+  private seedOwner(): void {
+    const telegramId = (this.env.TELEGRAM_OWNER_ID ?? '').trim();
+    if (!telegramId) return;
+    this.sql.exec(
+      'INSERT OR IGNORE INTO users (telegram_id, created, source, admin) VALUES (?, ?, ?, 1)',
+      telegramId, Date.now(), 'operator',
+    );
   }
 
   /** The users table's answer to "may this account open a studio", and the only one. */
@@ -257,13 +254,17 @@ export class DeviceRegistry extends DurableObject<AppEnv> {
     return row ? { owner: row.owner } : null;
   }
 
-  /** An owner's lenses, newest first, without any secret: the clear token is never recoverable. */
+  /**
+   * An owner's live lenses, newest first, without any secret: the clear token is never
+   * recoverable, and a revoked one is not in the list — revocation is permanent from the
+   * caller's side, so the studio's screen can only shrink. The row and its `revoked`
+   * timestamp stay in storage as the audit trail. `revokedAt` is kept in the reply shape
+   * (always null here) so a caller that types the row does not have to change.
+   */
   listDevices(owner: string): DeviceRow[] {
-    return this.sql.exec<Record<string, number | string | null>>(
-      'SELECT id, created, revoked FROM devices WHERE owner = ? ORDER BY created DESC, id ASC', owner,
-    ).toArray().map((r) => ({
-      id: String(r.id), createdAt: Number(r.created), revokedAt: r.revoked == null ? null : Number(r.revoked),
-    }));
+    return this.sql.exec<{ id: string; created: number }>(
+      'SELECT id, created FROM devices WHERE owner = ? AND revoked IS NULL ORDER BY created DESC, id ASC', owner,
+    ).toArray().map((r) => ({ id: String(r.id), createdAt: Number(r.created), revokedAt: null }));
   }
 
   /** Kill one lens. The next request carrying its token is a 401, with no cache to wait out. */

@@ -8,7 +8,7 @@
  * Two shapes exist, and only two:
  *   owner        the single-owner build's object, which TELEGRAM_OWNER_ID keeps so
  *                the data already in it is not lost
- *   tg:<id>      every other Telegram account on the studio allowlist
+ *   tg:<id>      every other registered Telegram account
  *
  * The id is also the object's name (`env.DEVICE.idFromName(ownerId)`), so an owner
  * is a tenant by construction: two owners cannot reach one object, because there is
@@ -30,25 +30,6 @@ export const isOwnerId = (s: string): boolean => OWNER.test(s);
 export function ownerForTelegram(id: number | string, legacyTelegramId: string | undefined): string {
   const s = String(id);
   return legacyTelegramId && s === String(legacyTelegramId) ? LEGACY_OWNER : `tg:${s}`;
-}
-
-/**
- * The accounts the deployment seeds into the control object's users table when it
- * starts, so TELEGRAM_OWNER_ID never has to be invited to its own studio.
- *
- * TELEGRAM_OWNER_ID is the admin (it may mint invite codes); an id in
- * TELEGRAM_ALLOWED_IDS is an ordinary user row with `admin` false. Neither is a
- * bypass at request time: the gate reads the users table, and an id in these vars is
- * admitted because a row was seeded for it, not because the var names it. Invitees get
- * rows the same way and are then indistinguishable from an allowlisted id except in
- * `source`.
- */
-export function operatorAccounts(
-  env: { TELEGRAM_ALLOWED_IDS?: string; TELEGRAM_OWNER_ID?: string },
-): { telegramId: string; admin: boolean }[] {
-  const owner = (env.TELEGRAM_OWNER_ID ?? '').trim();
-  const ids = [owner, ...(env.TELEGRAM_ALLOWED_IDS ?? '').split(',')].map((s) => s.trim()).filter(Boolean);
-  return [...new Set(ids)].map((telegramId) => ({ telegramId, admin: telegramId === owner }));
 }
 
 const b64url = (s: string) => btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
