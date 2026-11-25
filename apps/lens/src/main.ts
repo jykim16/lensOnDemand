@@ -8,6 +8,7 @@ import {
   ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, IDLE_ROTATE_MS, idleBody, idleWidget, IDLE_TITLE,
   type Hint,
 } from './hints.js';
+import { GestureHold } from './hold.js';
 import { api, deviceToken, LensSocket, type Down, type WidgetResponse } from './net.js';
 import { pageFor } from './selection.js';
 
@@ -38,6 +39,8 @@ let row = 0;
 let page: Widget | null = null;
 let listening = false;
 let online = true;
+/** Gestures made while a widget change is on its way, delivered to the widget that lands. */
+const held = new GestureHold();
 let idleIndex = 0;
 let pendingConfirm: { gesture?: 'press' | 'doublePress' | 'swipeUp' | 'swipeDown'; menuItemId?: number; label?: string } | null = null;
 /** The countdown's hero digits are an image the glass paints slowly; `?digits=text` opts out. */
@@ -72,6 +75,9 @@ async function paintIdle() {
 function setOnline(up: boolean) {
   if (up === online) return;
   online = up;
+  // Nothing is arriving with the socket down: a swipe held for a widget that is not
+  // coming should not reappear minutes later against something else.
+  if (!up) held.clear();
   status(up ? 'ready' : 'offline: retrying');
   if (up) hints.release(); else hints.hold(HINTS.offline());
   void paintIdle();
@@ -221,6 +227,9 @@ async function accept(r: WidgetResponse) {
   // action's own response race each other).
   if (r.widget?.id !== widget?.id) { hints.clear(); clearEcho(); } else hints.release();
   await draw(r.widget);
+  // The page for the new widget is on glass, so a gesture made while it was on its way
+  // can be delivered now: routed afresh against the widget the wearer can see.
+  held.deliver((gesture) => void onInput({ kind: 'gesture', gesture }));
 }
 
 async function refetch(): Promise<boolean> {
@@ -265,6 +274,10 @@ async function onInput(i: LensInput) {
     if (gesture === 'press') return send({ ...p, confirmed: true });
     return draw(widget); // any other gesture cancels
   }
+
+  // A new widget is on its way and the backend would discard an action for the one being
+  // replaced: wait for the page, then deliver this gesture to it.
+  if (held.offer(gesture)) return;
 
   // The press acts on the bordered item, and the page re-anchors on it when the
   // answer lands. The target is read once, before the optimistic redraw can move the
@@ -339,6 +352,7 @@ async function stopListening() {
   if (display.typedAsk) {
     const text = display.typedAsk();
     if (!text) return hints.release();
+    held.expect();
     hints.hold(HINTS.thinking());
     try {
       await accept(await api.request(text));
@@ -350,6 +364,7 @@ async function stopListening() {
     return;
   }
   await display.mic(false);
+  held.expect();
   socket.sendJson({ type: 'listen.end' });
   hints.hold(HINTS.thinking());
 }
@@ -358,7 +373,10 @@ async function stopListening() {
 function onState(text: string) {
   if (text === 'pong') return;
   if (text.startsWith('listening')) return hints.hold(HINTS.listening());
-  if (text.startsWith('thinking')) return hints.hold(HINTS.thinking());
+  if (text.startsWith('thinking')) {
+    held.expect();
+    return hints.hold(HINTS.thinking());
+  }
   if (/catch that|reconnect|not connected|not available/i.test(text)) return hints.flash(HINTS.error(text), ERROR_MS);
   hints.flash({ text, color: BRIGHTNESS.chrome });
 }
