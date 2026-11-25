@@ -16,7 +16,7 @@ export const LIMITS = {
   countersMax: 4,
   menuItems: 9, // the lens adds Close as the 10th
   menuLabelBytes: 32,
-  sidebarRows: 4, // action rows; the lens adds its own `more…` row as the fifth
+  sidebarRows: 4, // rendered rows, the last of which is `more…` when the widget has more than four actions
 } as const;
 
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
@@ -43,6 +43,10 @@ export const ActionSchema = z.discriminatedUnion('op', [
   // widget.reset are the backend's to persist and to restore; widget.close is the
   // one that ends the widget, the same way timer.cancel does.
   z.object({ op: z.enum(['widget.save', 'widget.reset', 'widget.close']) }),
+  // The sidebar's overflow row (glasses-interaction.md section 2): it runs nothing
+  // itself. The lens closes the sidebar and reports the menu hint, and the backend
+  // parses the row so one vocabulary covers glass and server.
+  z.object({ op: z.literal('sidebar.more') }),
   z.object({
     op: z.literal('plugin.call'),
     plugin: z.string(),
@@ -55,6 +59,9 @@ export type Action = z.infer<typeof ActionSchema>;
 
 /** The ops that belong to the menu alone (glasses-interaction.md section 2). */
 const LIFECYCLE_OPS: readonly Action['op'][] = ['widget.save', 'widget.reset', 'widget.close'];
+
+/** The label of the sidebar's overflow row, the one row that runs nothing. */
+export const SIDEBAR_MORE_LABEL = 'more…';
 
 export const ItemSchema = z.object({
   id: z.string(),
@@ -185,13 +192,33 @@ export const WidgetSchema = z
         break;
     }
 
+    // `sidebar.more` is a row of the sidebar and nothing else: as a gesture binding or a
+    // menu row it would be a press that runs nothing and says nothing.
+    for (const [gesture, action] of Object.entries(w.bindings)) {
+      need(
+        action?.op !== 'sidebar.more',
+        `${gesture} is bound to sidebar.more: \`more…\` is the sidebar's overflow row, not an action`,
+      );
+    }
+    for (const item of w.menu ?? []) {
+      need(
+        item.action.op !== 'sidebar.more',
+        `menu row "${item.label}" is sidebar.more: \`more…\` is the sidebar's overflow row, never a menu one`,
+      );
+    }
+
     const sidebar = w.sidebar;
     if (!sidebar) return;
     need(sidebar.rows.length > 0, 'sidebar needs at least one row: an empty one would draw nothing');
-    for (const row of sidebar.rows) {
+    for (const [i, row] of sidebar.rows.entries()) {
       need(
         !LIFECYCLE_OPS.includes(row.action.op),
         `sidebar row "${row.label}" is ${row.action.op}: Save, Reset and Close live in the menu, never in a sidebar`,
+      );
+      // It is the last of the four rendered rows by definition, so nothing can follow it.
+      need(
+        row.action.op !== 'sidebar.more' || i === sidebar.rows.length - 1,
+        `sidebar row "${row.label}" is sidebar.more: the overflow row is the last row of a sidebar and nothing follows it`,
       );
     }
     // A double click is the sidebar's own press, both ways, so a widget carrying one

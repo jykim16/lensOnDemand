@@ -90,6 +90,10 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
     case 'timer.cancel':
     case 'widget.close':
       return { widget: null, closed: true };
+    case 'sidebar.more':
+      // The lens closes the sidebar and reports the menu hint; the menu is the complete
+      // list. Nothing about the widget moves, so the backend only has to parse the row.
+      return { widget: w };
     case 'widget.save':
       // The backend persists, and nothing in the widget changes: the op exists so the
       // menu, the voice matcher and the backend name this one action the same way.

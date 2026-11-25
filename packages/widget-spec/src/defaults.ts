@@ -1,4 +1,4 @@
-import { COUNTER_LIST_MIN, LIMITS, type Gesture, type Widget, type WidgetType } from './schema.js';
+import { COUNTER_LIST_MIN, LIMITS, SIDEBAR_MORE_LABEL, type Gesture, type Sidebar, type Widget, type WidgetType } from './schema.js';
 import { hintVerb } from './lens-style.js';
 
 /** Default gesture bindings per type, from the design doc's render table. */
@@ -80,11 +80,21 @@ export function withDefaults(w: Widget): Widget {
   // the sidebar's first row instead of disappearing: a countdown keeps "cancel", a
   // counter keeps "undo", a scored list keeps "-1", and only its address changes,
   // which is what keeps a gesture the wearer already learned from vanishing when a
-  // sidebar appears. Nothing authored is lost either: a fifth row falls off the
-  // bottom and stays reachable in the menu, which is the complete list.
+  // sidebar appears.
   const rows = w.sidebar.rows;
   const moved = doublePress && !rows.some((r) => canonical(r.action) === canonical(doublePress))
     ? [{ label: hintVerb(doublePress, w), action: doublePress }, ...rows]
     : rows;
-  return { ...w, bindings: rest, sidebar: { rows: moved.slice(0, LIMITS.sidebarRows) } };
+  return { ...w, bindings: rest, sidebar: { rows: overflowing(moved) } };
+}
+
+/**
+ * The four rows the lens draws. A fifth action is never dropped on the floor: the
+ * fourth row becomes `more…`, which closes the sidebar and points the wearer at the
+ * menu, so an action is at worst one press further away and never gone.
+ */
+function overflowing(rows: Sidebar['rows']): Sidebar['rows'] {
+  if (rows.length <= LIMITS.sidebarRows) return rows;
+  const more: Sidebar['rows'][number] = { label: SIDEBAR_MORE_LABEL, action: { op: 'sidebar.more' } };
+  return [...rows.slice(0, LIMITS.sidebarRows - 1), more];
 }

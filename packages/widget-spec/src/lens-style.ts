@@ -111,6 +111,7 @@ export function hintVerb(action: Action, w?: Widget): string {
     case 'widget.reset': return 'reset';
     case 'widget.close': return 'close';
     case 'plugin.call': return 'run';
+    case 'sidebar.more': return 'more';
   }
 }
 
