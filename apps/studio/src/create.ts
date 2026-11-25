@@ -228,9 +228,12 @@ export function create(deps: CreateDeps): CreateScreen {
     const note = el<HTMLElement>('phrase-note');
     if (note) {
       const unshared = libraryChecked ? '' : ' (Couldn’t check your other widgets for clashes just now.)';
-      note.textContent = (seededFromDrafter
-        ? 'These are the phrases the drafter picked for this widget. Say any of them, or its name.'
-        : "The drafter didn't suggest phrases, so these are this studio's fallback by widget type. Edit them to fit.") + unshared;
+      // An empty list is an answer, not a gap: the drafter looked and had no phrase.
+      note.textContent = (triggers.length === 0
+        ? "No phrases yet. Add how you'd ask for it; its name works on its own."
+        : seededFromDrafter
+          ? 'These are the phrases the drafter picked for this widget. Say any of them, or its name.'
+          : "The drafter didn't suggest phrases, so these are this studio's fallback by widget type. Edit them to fit.") + unshared;
       note.dataset.fallback = String(!seededFromDrafter);
     }
     renderSaveState();
