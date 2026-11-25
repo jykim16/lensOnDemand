@@ -38,6 +38,10 @@ export const ActionSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('counter.add'), counterId: z.string(), delta: z.number().int() }),
   z.object({ op: z.literal('counter.undo') }),
   z.object({ op: z.enum(['page.next', 'page.prev']) }),
+  // The lifecycle ops (glasses-interaction.md section 3). widget.save and
+  // widget.reset are the backend's to persist and to restore; widget.close is the
+  // one that ends the widget, the same way timer.cancel does.
+  z.object({ op: z.enum(['widget.save', 'widget.reset', 'widget.close']) }),
   z.object({
     op: z.literal('plugin.call'),
     plugin: z.string(),
@@ -85,6 +89,20 @@ export const MenuItemSchema = z.object({
   action: ActionSchema,
 });
 
+/**
+ * The state a session writes: exactly the fields the built-in ops move. It is
+ * what a widget carries in `start` so widget.reset can put it back.
+ */
+export const WidgetStateSchema = z.object({
+  page: z.number().int().nonnegative().optional(),
+  countdown: CountdownSchema.optional(),
+  items: z.array(ItemSchema).max(LIMITS.items).optional(),
+  selected: z.number().int().nonnegative().optional(),
+  counters: z.array(CounterSchema).max(LIMITS.countersMax).optional(),
+  undo: z.array(UndoEntry).max(50).optional(),
+});
+export type WidgetState = z.infer<typeof WidgetStateSchema>;
+
 export const WidgetSchema = z
   .object({
     id: z.string(),
@@ -104,6 +122,15 @@ export const WidgetSchema = z
       .optional(),
     savedFrom: z.string().optional(), // saved widget id when it came from the studio library
     undo: z.array(UndoEntry).max(50).optional(),
+    /**
+     * The widget's starting state, recorded when it opens, which widget.reset
+     * restores. It holds only the fields ops overwrite (WidgetStateSchema), so a
+     * widget that has not changed yet and never will needs nothing here: absent,
+     * Reset has nothing to restore and says so. Optional, so every widget stored
+     * before Reset existed still parses. The backend records it once per widget
+     * (`withStart`), and a saved definition never carries it.
+     */
+    start: WidgetStateSchema.optional(),
   })
   .superRefine((w, ctx) => {
     const need = (cond: boolean, msg: string) => {

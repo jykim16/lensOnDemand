@@ -97,9 +97,38 @@ export function hintVerb(action: Action, w?: Widget): string {
     case 'counter.undo': return 'undo';
     case 'page.next': return 'next';
     case 'page.prev': return 'back';
+    case 'widget.save': return 'save';
+    case 'widget.reset': return 'reset';
+    case 'widget.close': return 'close';
     case 'plugin.call': return 'run';
   }
 }
+
+/**
+ * The three lifecycle rows, always present and always last in a widget's menu, in
+ * this order (glasses-interaction.md section 3). Close is last so a reflex
+ * menu-press-then-click cannot close the widget.
+ */
+export const LIFECYCLE_LABELS = ['Save', 'Reset', 'Close'] as const;
+
+/**
+ * What the hint band says when a lifecycle action finishes. Save names the widget by
+ * its title, because that is the name it is stored under: there is no text input on
+ * glass, and the studio is where a person renames it. `saved` and `savedAgain` are
+ * told apart by whether the widget was already in the library.
+ */
+export const LIFECYCLE_RESULT = {
+  saved: (name: string) => `saved · ${name}`,
+  savedAgain: (name: string) => `saved again · ${name}`,
+  nothingToReset: 'nothing to reset',
+  liveView: "can't save this · it's a live view",
+} as const;
+
+/** How long a lifecycle result holds the band: a done one for 3 s, a refusal for 4 s. */
+export const LIFECYCLE_REPORT_MS = { done: 3000, refused: 4000 } as const;
+
+/** A widget-open utterance that names no action: the widget is left alone and says so. */
+export const NO_MATCH_RESULT = `${GLYPHS.error.glyph} nothing here for that${HINT_SEPARATOR}menu`;
 
 /** Time's up: 1 Hz between focal and chrome for 10 s, then steady focal. Never 0, so the digits stay readable. */
 export const TIMES_UP_PULSE = {

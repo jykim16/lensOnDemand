@@ -18,6 +18,7 @@ export { DeviceObject } from './device.js';
 type DeviceApi = Pick<
   DeviceObject,
   | 'getCurrent' | 'request' | 'action' | 'listSaved' | 'saveWidget' | 'deleteSaved' | 'sendSaved' | 'draft'
+  | 'saveCurrent' | 'resetCurrent'
   | 'listConnections' | 'saveApiKey' | 'disconnect' | 'googleStart' | 'googleCallback' | 'fetch'
 >;
 
@@ -66,6 +67,20 @@ app.post('/api/lens/widgets/:id/action', async (c) => {
 // One socket per lens: PCM frames up, widget updates down. Token is in the URL
 // because a browser WebSocket can't set headers.
 app.get('/api/lens/ws', (c) => device(c.env).fetch(c.req.raw));
+
+/**
+ * The three lifecycle actions of glasses-interaction.md: the lens applies what it can
+ * at once and reconciles here. Save and Reset change stored state, so they are routes
+ * with a body the lens shows; Close runs through the ordinary action route as a
+ * widget.close op, so the lens's own state machine owns returning to home.
+ */
+app.post('/api/lens/widget/save', async (c) => {
+  const r = await device(c.env).saveCurrent();
+  // 409: the widget is fine, this one cannot be saved. The lens shows r.error as-is.
+  if ('reason' in r) return c.json(r, 409);
+  return c.json({ ...r, serverNow: Date.now() });
+});
+app.post('/api/lens/widget/reset', async (c) => c.json({ ...(await device(c.env).resetCurrent()), serverNow: Date.now() }));
 
 // ---------- studio API: Telegram initData, owner only ----------
 app.use('/studio/api/*', async (c, next) => {

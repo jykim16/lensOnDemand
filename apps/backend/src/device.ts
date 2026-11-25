@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  applyOp, fillParams, fallbackWidget, LIMITS, matchSaved, paginate, SavedWidgetSchema, WidgetSchema, withDefaults,
-  withSelection,
+  applyOp, fillParams, fallbackWidget, LIFECYCLE_RESULT, LIMITS, matchSaved, paginate, SavedWidgetSchema, WidgetSchema,
+  withDefaults, withSelection, withStart,
   type SavedWidget, type Widget,
 } from '@lod/widget-spec';
 import { PluginHttpError, type LensHint, type PluginManifest, type ToolContext } from '@lod/plugin-kit';
@@ -32,6 +32,9 @@ type Down =
   | { type: 'transcript'; text: string }
   | { type: 'widget'; widget: Widget | null; serverNow: number }
   | { type: 'error'; message: string };
+
+/** Why Save refused: a word for the lens to branch on, and the band's own line. */
+export type LifecycleRefusal = { error: string; reason: 'no_widget' | 'live_view' };
 
 const authKey = (m: PluginManifest) => (m.auth.kind === 'oauth' ? m.auth.provider : m.name);
 
@@ -82,7 +85,9 @@ export class DeviceObject extends DurableObject<AppEnv> {
   private setCurrent(w: Widget | null, opts: { push?: boolean } = {}) {
     const prev = this.current();
     if (opts.push && prev) this.kvSet('stack', [...(this.kvGet<Widget[]>('stack') ?? []), prev].slice(-10));
-    w = w ? this.openable(w) : null;
+    // Recorded once, as the widget opens: Reset goes back to this, whatever the
+    // session does to it afterwards (withStart keeps the first snapshot).
+    w = w ? this.openable(withStart(w)) : null;
     if (w) this.sql.exec('INSERT OR REPLACE INTO widgets (id, json, created) VALUES (?, ?, ?)', w.id, JSON.stringify(w), Date.now());
     this.kvSet('current', w);
     this.broadcast({ type: 'widget', widget: w, serverNow: Date.now() });
@@ -234,6 +239,44 @@ export class DeviceObject extends DurableObject<AppEnv> {
   sendSaved(id: string): Widget | null {
     const saved = this.listSaved().find((s) => s.id === id);
     return saved ? this.setCurrent(this.stamp(withDefaults(fillParams(saved, this.newId()))), { push: true }) : null;
+  }
+
+  /**
+   * Menu Save from the lens: keep the current widget in the library under its own
+   * title. Idempotent — the first save creates the entry and the widget remembers it
+   * (`savedFrom`), so a second save updates that entry instead of adding a twin.
+   */
+  saveCurrent(): { widget: Widget; saved: SavedWidget; again: boolean } | LifecycleRefusal {
+    const w = this.current();
+    if (!w) return { error: 'nothing is open to save', reason: 'no_widget' };
+    // A live view is a snapshot of a plugin's data: the rows are stale by tomorrow,
+    // and a library entry that opens stale would lie to the wearer every time.
+    if (w.source) return { error: LIFECYCLE_RESULT.liveView, reason: 'live_view' };
+    const existing = w.savedFrom ? this.listSaved().find((s) => s.id === w.savedFrom) : undefined;
+    // Session state stays out of the definition: a saved widget opens at its own start.
+    const { id: _id, start: _start, undo: _undo, selected: _selected, savedFrom: _savedFrom, ...spec } = w;
+    const saved = this.saveWidget({
+      ...(existing ? { id: existing.id } : {}),
+      name: w.title.trim() || 'untitled',
+      triggers: existing?.triggers ?? [],
+      description: existing?.description ?? '',
+      params: [], // the definition holds this widget's own values, not $param placeholders
+      spec,
+    });
+    return { widget: this.setCurrent({ ...w, savedFrom: saved.id })!, saved, again: !!existing };
+  }
+
+  /**
+   * Menu Reset from the lens: put the widget back to the state it opened in, and keep
+   * it on glass. A widget that opened with nothing it could hold has nothing to
+   * reset; that is not an error, it is a row that reports so and leaves the widget be.
+   */
+  resetCurrent(): { widget: Widget | null; nothingToReset: boolean } {
+    const w = this.current();
+    if (!w) return { widget: null, nothingToReset: true };
+    const r = applyOp(w, { op: 'widget.reset' });
+    if (r.nothingToReset) return { widget: w, nothingToReset: true };
+    return { widget: this.setCurrent(r.widget), nothingToReset: false };
   }
 
   /** Studio Create screen: the same agent drafts a widget in studio mode. */
