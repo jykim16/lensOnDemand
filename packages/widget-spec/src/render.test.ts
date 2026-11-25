@@ -30,7 +30,7 @@ const readerBody =
 describe('hints come from the bindings', () => {
   it('names the countdown gestures at play, in order, from its bindings', () => {
     const w = widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T12:08:42Z', durationSec: 720 } });
-    expect(hintText(w)).toBe(`tap pause${HINT_SEPARATOR}↑ +1m${HINT_SEPARATOR}2× cancel`);
+    expect(hintText(w, {}, now)).toBe(`tap pause${HINT_SEPARATOR}↑ +1m${HINT_SEPARATOR}2× cancel`);
   });
 
   it('follows custom bindings instead of the widget type', () => {
@@ -40,8 +40,8 @@ describe('hints come from the bindings', () => {
       bindings: { swipeUp: { op: 'timer.add', seconds: 300 }, swipeDown: { op: 'timer.add', seconds: -60 } },
     });
     // The widget's own bindings win; the gap (press) still comes from the defaults.
-    expect(hintText(w)).toBe(`tap pause${HINT_SEPARATOR}↑ +5m${HINT_SEPARATOR}↓ -1m`);
-    expect(hintText(w)).not.toContain('cancel');
+    expect(hintText(w, {}, now)).toBe(`tap pause${HINT_SEPARATOR}↑ +5m${HINT_SEPARATOR}↓ -1m`);
+    expect(hintText(w, {}, now)).not.toContain('cancel');
   });
 
   it('never advertises more than three pairs', () => {
@@ -88,8 +88,8 @@ describe('the hint verb follows the widget state', () => {
   const paused = () => widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T12:00:00Z', durationSec: 720, paused: { remainingSec: 394 } } });
 
   it('says pause on a running timer and resume on a paused one, whatever op is bound', () => {
-    expect(hintText(running())).toContain(`${glyphFor('press')} pause`);
-    expect(hintText(paused())).toContain(`${glyphFor('press')} resume`);
+    expect(hintText(running(), {}, now)).toContain(`${glyphFor('press')} pause`);
+    expect(hintText(paused(), {}, now)).toContain(`${glyphFor('press')} resume`);
     expect(stateIndicator(paused(), now)).toBe('paused');
     // The binding is the same op either way: only the state makes the verb differ.
     expect(withDefaults(paused()).bindings.press).toEqual({ op: 'timer.pause' });
