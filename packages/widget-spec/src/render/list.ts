@@ -2,7 +2,7 @@ import { getTextWidth } from '@evenrealities/pretext';
 import { isDone, itemDomain, itemValue, rowDomain } from '../domains.js';
 import { BRIGHTNESS } from '../lens-style.js';
 import { COUNTER_LIST_MIN, type Item, type Widget } from '../schema.js';
-import { CELL_PLACEHOLDER, cellText } from '../formats.js';
+import { CELL_PLACEHOLDER, cellAlignFor, cellText, formatNameFor } from '../formats.js';
 import type { Component, ListBox, Region } from './regions.js';
 import { INDICATOR_MAX_PX, INNER_W, LINE_HEIGHT, LIST_ROW_PX, innerWidth, listRowsIn, textBoxIn } from './regions.js';
 import { ROW_BYTES, SPACE_PX, fitRow, fitWords, glyphFor, padTo, rowTextWidth, utf8Bytes } from './text.js';
@@ -219,8 +219,7 @@ export function rowWindow(w: Widget, rowsIn: number): number {
  * labels and the checklist's marks are the definition's and can be drawn, but a score that
  * has not arrived is a hole rather than the number the widget was authored with (§2).
  */
-function rowCell(w: Widget, it: Item, width: number, loading: boolean): string {
-  const domain = rowDomain(w, it);
+function rowCell(w: Widget, it: Item, width: number, loading: boolean, domain = rowDomain(w, it)): string {
   if (loading && domain && domain.kind !== 'bool') return CELL_PLACEHOLDER;
   return cellText(it, width, domain);
 }
@@ -236,9 +235,27 @@ export function hostRowsIn(region: Region): number {
 }
 
 /**
- * The text host's lines: the mark on the selected row, then the cell, then the label.
- * The cell column is reserved first and every cell is right-aligned in it, so the
- * labels all start at one x and a score column reads down the panel.
+ * A line with its cell on the right edge: `label … cell`. The cell's own right edge sits
+ * on the row's inner width for every row, so the column lines up down the panel; the gap
+ * is written in spaces and then walked back until the row really fits, because a space is
+ * 5 px and a row that overflows the body wraps.
+ */
+function trailLine(prefix: string, cell: string, width: number): string {
+  let gap = Math.max(1, Math.round((width - getTextWidth(cell) - getTextWidth(prefix)) / SPACE_PX));
+  let line = prefix + ' '.repeat(gap) + cell;
+  while (gap > 1 && getTextWidth(line) > width) {
+    gap--;
+    line = prefix + ' '.repeat(gap) + cell;
+  }
+  return line;
+}
+
+/**
+ * The text host's lines. The mark for the border comes first on every row; where the cell
+ * goes is the format's decision (§4.3, amended 2026-11-25): a marker a wearer scans down
+ * the column leads (`› ● milk`, `› ●●○○○ risotto`), and a value compared across rows sits
+ * right-aligned at the row's end (`› algebra            A`). A status that led would read
+ * like a checkbox.
  */
 export function textHostRows(w: Widget, region: Region): string[] {
   const items = w.items ?? [];
@@ -250,16 +267,21 @@ export function textHostRows(w: Widget, region: Region): string[] {
   const loading = (w.dataState?.state ?? 'ready') === 'loading';
   const mark = glyphFor('cursor');
   const markW = getTextWidth(mark) + SPACE_PX;
-  const cells = visible.map((it) => rowCell(w, it, width, loading));
-  const cellW = Math.min(Math.floor(width * 0.4), Math.max(0, ...cells.map((c) => getTextWidth(c))));
+  const domains = visible.map((it) => rowDomain(w, it));
+  const cells = visible.map((it, i) => rowCell(w, it, width, loading, domains[i]));
+  const aligns = visible.map((it, i) => cellAlignFor(formatNameFor(it, domains[i]), domains[i]));
+  const trailW = Math.min(Math.floor(width * 0.4), Math.max(0, ...cells.map((c, i) => (aligns[i] === 'trail' ? getTextWidth(c) : 0))));
   return visible.map((it, i) => {
     const selected = start + i === Math.min(items.length - 1, Math.max(0, w.selected ?? 0));
     const cell = cells[i] ?? '';
-    // The cell's right edge sits on one column for every row, and the label starts at the
-    // same pixel on every row: both are padded to a target width rather than by rounding a
-    // gap, so a cell that is a glyph narrower does not slide its row's label sideways.
-    const prefix = padTo(padTo(selected ? mark : '', markW + cellW - getTextWidth(cell)) + cell, markW + cellW);
-    return prefix + ' ' + fitWords(it.label, Math.max(0, width - getTextWidth(prefix) - SPACE_PX));
+    const prefix = padTo(selected ? mark : '', markW);
+    if (aligns[i] === 'trail') {
+      const room = Math.max(0, width - trailW - getTextWidth(prefix) - SPACE_PX);
+      return trailLine(prefix + fitWords(it.label, room), cell, width);
+    }
+    // Leading: the marker, its cell, then the label, so the marks line up in one column.
+    const lead = prefix + cell + ' ';
+    return lead + fitWords(it.label, Math.max(0, width - getTextWidth(lead)));
   });
 }
 

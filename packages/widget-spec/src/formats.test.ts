@@ -1,8 +1,8 @@
 import { getTextWidth } from '@evenrealities/pretext';
 import { describe, expect, it } from 'vitest';
 import {
-  CELL_PLACEHOLDER, cellText, fit, FORMATS, formatNameFor, GLYPHS, glyph, glyphFor, INNER_W,
-  WidgetSchema, type Domain, type Item,
+  CELL_PLACEHOLDER, cellAlignFor, cellText, fit, FORMATS, formatNameFor, GLYPHS, glyph, glyphFor, INNER_W,
+  renderPage, WidgetSchema, withDefaults, type Domain, type Item,
 } from './index.js';
 
 /**
@@ -103,6 +103,39 @@ describe('the nine formats, by the names the lens is briefed on', () => {
 
   it('accepts the spec’s hyphenated spelling of enumLabel', () => {
     expect(cellText(item({ value: 'free', domain: presence, format: 'enum-label' }), INNER_W, presence)).toBe('available');
+  });
+});
+
+describe('the format decides where its cell sits', () => {
+  it('leads a marker a wearer scans down, trails a value compared across rows', () => {
+    // §4.3 (amended 2026-11-25): a checklist's mark and a rating's pips lead, because the
+    // eye scans that column to find the one that differs; everything else is a value and
+    // sits right-aligned at the row's end, where it lines up with the row above it.
+    expect(cellAlignFor('glyphPair', bool)).toBe('lead');
+    expect(cellAlignFor('pips', rating)).toBe('lead');
+    for (const name of ['integer', 'letter', 'percent', 'enumLabel'] as const) {
+      expect(cellAlignFor(name)).toBe('trail');
+    }
+    // An enum's pair is a status word, not a checkbox.
+    expect(cellAlignFor('glyphPair', presence)).toBe('trail');
+    expect(cellAlignFor('enum-label', presence)).toBe('trail');
+  });
+
+  it('places both on the line the host draws', () => {
+    const checklist = WidgetSchema.parse({
+      id: 'c', type: 'checklist', title: 'groceries', selected: 0,
+      bindings: {}, items: [{ id: 'a', label: 'milk' }],
+    });
+    const lead = renderPage(withDefaults(checklist)).textObject.find((t) => t.containerName === 'body')!.content;
+    expect(lead.startsWith(`${glyphFor('cursor')} ${glyphFor('open')} milk`)).toBe(true);
+
+    const graded = WidgetSchema.parse({
+      id: 'g', type: 'list', title: 'grades', selected: 0, bindings: {},
+      items: [{ id: 'a', label: 'algebra', value: 'a', format: 'letter', domain: grade }],
+    });
+    const trail = renderPage(withDefaults(graded)).textObject.find((t) => t.containerName === 'body')!.content;
+    expect(trail.trimEnd()).toMatch(/algebra +A$/);
+    expect(getTextWidth(trail)).toBeLessThanOrEqual(INNER_W);
   });
 });
 

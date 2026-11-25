@@ -155,6 +155,28 @@ export function defaultFormat(domain: Domain | undefined): FormatName | undefine
   }
 }
 
+/**
+ * Where a format's cell sits on its line (widget-types.md §4.3, amended 2026-11-25): the
+ * format's decision, not the host's.
+ *
+ * `lead` is for the two formats a wearer scans *down* the left edge to find the one that
+ * differs — a checklist's mark and a rating's pips — and `trail` is for values compared
+ * *across* rows, which only read if they line up: a score, a grade, a share, a status, a
+ * time. A status that led would read like a checkbox.
+ *
+ * `bar` and the value formats follow the comparison rule; a bar's cells are one width by
+ * construction, so leading it would draw the same line.
+ */
+export type CellAlign = 'lead' | 'trail';
+
+export function cellAlignFor(name: string | null, domain?: Domain): CellAlign {
+  const key = (name ?? '').replace(/[-_\s]+/g, '').toLowerCase();
+  // A bool's pair is a marker; an enum's pair is a status word or glyph, which is a value.
+  if (key === 'glyphpair') return domain?.kind === 'bool' || domain === undefined ? 'lead' : 'trail';
+  if (key === 'pips' || key === 'bar') return 'lead';
+  return 'trail';
+}
+
 /** The name of the format a row draws with, named or derived. Null when it draws no cell. */
 export function formatNameFor(item: Item, domain = itemDomain(item)): string | null {
   return item.format ?? defaultFormat(domain) ?? null;
