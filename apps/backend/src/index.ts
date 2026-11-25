@@ -79,6 +79,23 @@ app.use('/studio/api/*', async (c, next) => {
 });
 
 app.get('/studio/api/me', (c) => c.json({ userId: c.get('telegramUserId') }));
+
+/**
+ * The studio's live mirror polls this about once a second, so it is a pure read of
+ * the DO's current widget, in the same shape the lens gets from /api/lens/widget.
+ */
+app.get('/studio/api/current', async (c) => {
+  const headers = { 'Cache-Control': 'no-store' };
+  try {
+    return c.json(await device(c.env).getCurrent(), 200, headers);
+  } catch (e) {
+    // 503, not 500: the DO being slow or unreachable is transient, and the studio
+    // keeps its last frame and polls again instead of showing a server fault.
+    console.error('getCurrent failed', e);
+    return c.json({ error: 'device unavailable' }, 503, headers);
+  }
+});
+
 app.get('/studio/api/saved', async (c) => c.json(await device(c.env).listSaved()));
 
 const SaveBody = z.object({
