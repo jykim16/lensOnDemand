@@ -4,6 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
     <title>Lens on Demand</title>
+    <link rel="icon" href="/logo/favicon.svg" type="image/svg+xml">
+    <link rel="icon" href="/logo/favicon-32.png" sizes="32x32" type="image/png">
+    <link rel="apple-touch-icon" href="/logo/favicon-180.png">
     <!-- Telegram's Mini App script, loaded from Telegram as its docs say. -->
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
@@ -28,7 +31,13 @@
       body { margin: 0; font: 17px/22px system-ui; color: var(--text); }
 
       header { position: sticky; top: 0; z-index: 10; padding: 12px 16px 8px; background: var(--bg); }
-      #screen-title { margin: 0 0 12px; font-size: 22px; line-height: 28px; font-weight: 700; letter-spacing: .1px; }
+      /* The mark sits beside the screen title at 20 px, a fixed box that never grows, so
+         the title truncates and the header keeps its height down to a 320 px phone. It is
+         an image, not a themed colour: the brand green is the theme's guest, not its own. */
+      .screen-head { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
+      .brand-mark { flex: none; width: 20px; height: 20px; border-radius: 4px; }
+      #screen-title { flex: 1; min-width: 0; margin: 0; font-size: 22px; line-height: 28px; font-weight: 700;
+        letter-spacing: .1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
       .tabs { position: relative; display: grid; grid-template-columns: repeat(4, 1fr); padding: 2px; border-radius: 9px; background: var(--bg); }
       .tab-pill { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / 4);
@@ -174,7 +183,10 @@
   </head>
   <body>
     <header>
-      <h1 id="screen-title">On your glasses</h1>
+      <div class="screen-head">
+        <img class="brand-mark" id="brand-mark" src="/logo/favicon-light.svg" width="20" height="20" alt="">
+        <h1 id="screen-title">On your glasses</h1>
+      </div>
       <div class="tabs" id="tabs" role="tablist" aria-label="Studio">
         <span class="tab-pill" id="tab-pill" aria-hidden="true"></span>
         <button role="tab" data-tab="live" aria-selected="true">Live</button>

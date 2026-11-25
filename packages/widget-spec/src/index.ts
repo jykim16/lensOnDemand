@@ -4,6 +4,7 @@ export * from './defaults.js';
 export * from './render.js';
 export * from './home.js';
 export * from './digits.js';
+export * from './boot.js';
 export * from './preview.js';
 export * from './lens-style.js';
 export * from './saved.js';

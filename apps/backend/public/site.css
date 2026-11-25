@@ -30,8 +30,11 @@ a { color: var(--lens-4); }
 :focus-visible { outline: 2px solid var(--lens-4); outline-offset: 3px; }
 
 .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 16px 48px; }
-.mark { margin: 0 0 40px; font-size: 15px; font-weight: 600; letter-spacing: .02em; color: var(--lens-4); }
-.mark::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--lens-4); box-shadow: 0 0 8px var(--lens-glow); vertical-align: 1px; }
+.masthead { display: flex; align-items: center; gap: 10px; margin: 0 0 40px; }
+/* The mark carries its own greens (the lens's brightness ladder), so it is an image
+   and never a CSS shape or a themed colour: /logo/mark.svg is the artwork. */
+.masthead .mark-logo { flex: none; width: 40px; height: 20px; }
+.mark { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .02em; color: var(--lens-4); }
 
 h1 { margin: 0 0 16px; font-size: 34px; line-height: 1.15; font-weight: 700; color: var(--lens-4); letter-spacing: -.01em; }
 h2 { margin: 0 0 16px; font-size: 13px; line-height: 18px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--lens-2); }
@@ -98,6 +101,7 @@ footer { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--lens-l
 
 .result { min-height: 100vh; display: flex; flex-direction: column; }
 .result .wrap { flex: 1; display: flex; flex-direction: column; width: 100%; max-width: 480px; }
+.result .masthead { justify-content: center; }
 .result main { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding-bottom: 15vh; }
 .result-mark { font-size: 96px; line-height: 1; font-weight: 300; color: var(--lens-4); text-shadow: 0 0 24px rgba(0, 255, 0, .45); margin-bottom: 24px; }
 .result p { margin: 0 0 32px; font-size: 21px; line-height: 1.4; color: var(--lens-3); }
@@ -109,7 +113,8 @@ footer { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--lens-l
   .hero { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 56px; }
   .says { grid-template-columns: repeat(3, 1fr); }
   .steps { grid-template-columns: repeat(3, 1fr); }
-  .result main, .result .mark { align-items: center; text-align: center; }
+  .result .wrap { align-items: stretch; }
+  .result main, .result .masthead { align-items: center; justify-content: center; text-align: center; }
 }
 
 @media (prefers-reduced-motion: reduce) {
