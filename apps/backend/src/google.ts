@@ -11,8 +11,13 @@ export const GOOGLE_AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_TOKEN = 'https://oauth2.googleapis.com/token';
 export const GOOGLE_REVOKE = 'https://oauth2.googleapis.com/revoke';
 
-export async function startLink(opts: { clientId: string; redirectUri: string; scopes: string[] }) {
-  const state = randomToken(24);
+/**
+ * `state` is built by the caller, not here: it carries the owner that started the link
+ * so the Worker's callback can find that owner's object without a credential of its
+ * own. See `encodeOwnerState` in owner.ts.
+ */
+export async function startLink(opts: { clientId: string; redirectUri: string; scopes: string[]; state: string }) {
+  const { state } = opts;
   const verifier = randomToken(48);
   const url = new URL(GOOGLE_AUTH);
   url.search = new URLSearchParams({

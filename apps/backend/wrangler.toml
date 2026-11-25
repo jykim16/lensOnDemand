@@ -16,18 +16,31 @@ directory = "./public"
 binding = "ASSETS"
 run_worker_first = ["/api/*", "/oauth/*", "/studio/api/*"]
 
-# The only Cloudflare resource this Worker uses. `wrangler deploy` creates the
-# Durable Object namespace from this binding plus the migration below; there is no
+# The only Cloudflare resources this Worker uses, both Durable Objects. `wrangler deploy`
+# creates the namespaces from these bindings plus the migrations below; there is no
 # KV, D1 or R2 to create by hand, so there are no resource ids to fill in.
+#   DEVICE   one object per owner: that owner's widgets, connections, Google tokens.
+#   CONTROL  one object for the whole deployment: which device token belongs to which
+#            owner, and the one-time pairing codes. Nothing personal lives in it.
 [[durable_objects.bindings]]
 name = "DEVICE"
 class_name = "DeviceObject"
 
-# SQLite-backed class (the only kind the Workers Free plan allows). Never edit or
+[[durable_objects.bindings]]
+name = "CONTROL"
+class_name = "DeviceRegistry"
+
+# SQLite-backed classes (the only kind the Workers Free plan allows). Never edit or
 # remove an applied migration; add a new tag for later class changes.
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["DeviceObject"]
+
+# Multi-user isolation: the control object. Adding a class needs no data movement, and
+# the existing "owner" object keeps its data and its name.
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["DeviceRegistry"]
 
 [vars]
 # The Agents SDK 0.22.0 default model; change it to trade speed for quality.
@@ -37,6 +50,10 @@ DEEPGRAM_MODEL = "nova-3"
 # Local dev keeps working because .dev.vars sets PUBLIC_BASE_URL=http://localhost:8787,
 # and .dev.vars overrides [vars] under `wrangler dev`.
 PUBLIC_BASE_URL = "https://lens-on-demand.jykim16.workers.dev"
+# Not a secret. Who may open the studio: comma separated Telegram ids. Empty falls back
+# to TELEGRAM_OWNER_ID, which is the behaviour before multi-user; adding a person is
+# adding their id here. The legacy owner must stay in the list whenever this is set.
+TELEGRAM_ALLOWED_IDS = ""
 
 [observability]
 enabled = true
@@ -47,6 +64,6 @@ enabled = true
 #   GOOGLE_CLIENT_ID      Google OAuth web client
 #   GOOGLE_CLIENT_SECRET
 #   TELEGRAM_BOT_TOKEN    from BotFather, used to check the Mini App's initData
-#   TELEGRAM_OWNER_ID     your numeric Telegram user id (the only allowed studio user)
+#   TELEGRAM_OWNER_ID     your numeric Telegram user id; also owns the legacy "owner" object
 #   DEVICE_TOKEN          random token baked into the glasses dev URL (pnpm token)
 #   CONNECTIONS_KEY       32 random bytes, base64: AES-GCM key for stored plugin credentials

@@ -80,8 +80,10 @@ Key facts:
 - The Worker serves `/lens/` and `/studio/` from the same host as the API, so the
   front ends are same-origin. A packed `.ehpk` loads from elsewhere, so `/api/*` also
   sends CORS headers and the host goes in `apps/lens/app.json`'s network whitelist.
-- One owner for the hackathon: the lens device token and the Telegram owner id both map
-  to the same Durable Object (`OWNER = 'owner'` in `apps/backend/src/env.ts`).
+- One Durable Object per owner, named by that owner's id (`src/owner.ts`): `owner` for
+  the original account, `tg:<telegram id>` for every other studio account. A lens's
+  device token resolves to an owner, and only that owner's object answers. See
+  [Multi-user isolation](#multi-user-isolation-owners-device-tokens-pairing).
 - The backend is the source of truth. The lens applies built-in ops at once for feel,
   then replaces its copy with the backend's answer. Timers are stored as `endsAt` from
   the server clock, and the lens computes time left with a clock offset from `serverNow`.
@@ -90,8 +92,8 @@ Key facts:
 
 | Boundary | Mechanism | Code |
 | --- | --- | --- |
-| Lens to backend | Random `DEVICE_TOKEN` in the QR dev URL (`?t=`), saved to `localStorage`, sent as `Authorization: Bearer`; the WebSocket passes it as `?t=` | `apps/lens/src/net.ts`, `apps/backend/src/index.ts` (`lensAuthed`) |
-| Studio to backend | Telegram `initData` as `Authorization: tma <initData>`, HMAC-checked with the bot token, max age 24 h, user id must equal `TELEGRAM_OWNER_ID` | `apps/studio/src/main.ts` (`api`), `apps/backend/src/telegram.ts` |
+| Lens to backend | A device token minted by pairing, sent as `Authorization: Bearer` (the WebSocket passes `?t=`); the legacy `DEVICE_TOKEN` still works and maps to the legacy owner | `apps/lens/src/net.ts`, `apps/backend/src/index.ts` (`ownerForToken`), `src/owner.ts` |
+| Studio to backend | Telegram `initData` as `Authorization: tma <initData>`, HMAC-checked with the bot token, max age 24 h, then the user id must be on the studio allowlist (`TELEGRAM_ALLOWED_IDS`, default `TELEGRAM_OWNER_ID`) | `apps/studio/src/main.ts` (`api`), `apps/backend/src/telegram.ts`, `src/owner.ts` (`studioAllowed`) |
 | Backend to Google | OAuth web client, state + PKCE, refresh token sealed with AES-GCM (`CONNECTIONS_KEY`) in the DO | `apps/backend/src/google.ts`, `crypto.ts`, `device.ts` |
 | Backend to OpenAI, Deepgram | API keys as Worker secrets | `wrangler secret put`, `.dev.vars` locally |
 
@@ -100,6 +102,11 @@ App secrets (Worker secrets): `OPENAI_API_KEY`, `DEEPGRAM_API_KEY`, `GOOGLE_CLIE
 `CONNECTIONS_KEY`. Per-user plugin credentials (Google tokens, API keys) are entered in
 the studio and stored sealed in the DO. Nothing secret reaches the lens, and the studio
 never gets a stored key back (only its last four characters). Never commit `.dev.vars`.
+
+`TELEGRAM_ALLOWED_IDS` is the one exception to "everything is a secret": it is a plain
+var (comma separated Telegram ids), not a secret, and changing it needs no redeploy of
+code — it only decides who may open the studio. `OPENAI_API_KEY` and `DEEPGRAM_API_KEY`
+stay shared deployment secrets: they are never per user and never stored in an object.
 
 ### The shared contract: the widget
 
@@ -197,10 +204,86 @@ One Cloudflare Worker (Hono) plus one Durable Object class, `DeviceObject`. It i
 hub of the system above: the only place that holds keys, runs the agent, calls plugins
 and owns state. The glasses app and the Telegram studio only render and capture input.
 
-Scope for the hackathon: one owner. `OWNER = 'owner'` in `src/env.ts` names the single
-Durable Object; the lens device token and the Telegram owner id both map to it. The
-scope that must survive the deadline: the timer, one Google Tasks checklist and the
-Gmail list, all driven by voice.
+One object per owner. The owner id (`owner` for the original account, `tg:<telegram id>`
+for everyone else) is the object's name, and it comes only from a credential —
+a device token row for the lens, verified Telegram `initData` for the studio. The scope
+that must survive the deadline: the timer, one Google Tasks checklist and the Gmail
+list, all driven by voice.
+
+## Multi-user isolation (owners, device tokens, pairing)
+
+The rule everything else follows: **an owner id comes from a credential and nothing
+else.** The lens's device token, or the studio's verified Telegram `initData`. Never a
+path, a body or a query parameter. `c.get('ownerId')` is set by the two auth middlewares
+in `src/index.ts` and read by every route.
+
+### Owner ids and objects
+
+| Owner id | Object name | Who |
+| --- | --- | --- |
+| `owner` | `owner` | `TELEGRAM_OWNER_ID` — the account the single-owner build belonged to. Its saved widgets, connections and Google token stay where they are: the migration is the mapping, nothing is copied. |
+| `tg:<telegram id>` | `tg:<telegram id>` | every other id on the studio allowlist |
+
+That is the whole format (`src/owner.ts`). The owner id is the Durable Object's name, so
+a person's state is isolated by construction: there is no request one owner can make
+that resolves to another's object. The legacy `DEVICE_TOKEN` still authenticates the
+lens and maps to `owner`, so glasses already in use need no re-pairing.
+
+### Device tokens
+
+A lens presents a token; the Worker has to know whose it is before it can pick an
+object, so the token→owner mapping lives in the control object (`DeviceRegistry`,
+binding `CONTROL`, one instance named `registry`), not in a per-owner object. It holds
+`sha256(token) → owner` plus created/revoked timestamps and the pairing codes — no
+widget, connection, token or message. A revoked row stops resolving on the very next
+request, because every lens request reads it.
+
+### Pairing, step by step
+
+1. The studio asks for a code: `POST /studio/api/devices/pairing` (Telegram `initData`).
+   → `{ code, expiresAt }`. The code is 8 characters of Crockford base 32, bound to the
+   caller, single use, 5 minutes.
+2. The lens redeems it once: `POST /api/lens/pair` with `{ "code": "abcd-efgh" }`, no
+   auth. → `{ token, deviceId, serverNow }`. Case, spaces and dashes don't matter, and
+   `O`/`I`/`L` are read as `0`/`1`/`1`.
+3. The lens stores the token and sends it as `Authorization: Bearer` (or `?t=` on the
+   WebSocket) from then on.
+4. Failures: `404` unknown code, `409` already used, `410` expired — each with a
+   `reason` of `unknown`, `used` or `expired` and a line the lens can show.
+5. `GET /studio/api/devices` lists this owner's lenses, `DELETE /studio/api/devices/:id`
+   kills one.
+
+The code alone decides the owner: a lens can only ever be paired to the account whose
+studio issued the code, and the response carries no owner id to get wrong.
+
+### Google OAuth per owner
+
+`googleStart` mints the state as `<base64url(owner)>.<64 hex>` and stores the row in that
+owner's object with its `owner` column. The callback in the Worker has no credential —
+only the state Google hands back — so it routes by the state's owner and then the object
+checks that the row it stored names the same owner. A state minted for one person cannot
+be redeemed into another's object, and the refresh token is sealed with `CONNECTIONS_KEY`
+inside the owner's own object as before.
+
+### Adding a second user (operator steps)
+
+1. Put the ids in `TELEGRAM_ALLOWED_IDS` (comma separated, no spaces needed), as a var:
+   `TELEGRAM_ALLOWED_IDS=1,2`. Unset means `TELEGRAM_OWNER_ID` alone, which is exactly
+   the old behaviour. **The legacy owner must be in the list when the var is set.**
+   A var, so `wrangler deploy` or the dashboard can change it without code.
+2. Deploy once to create the `CONTROL` object (`v2` migration). No data migration runs:
+   the legacy object keeps its name and its contents.
+3. The new user opens the studio from the bot in Telegram — the allowlist admits them and
+   their object (`tg:<id>`) is created empty on first use.
+4. They press "Pair a lens" in the studio and enter the code on the glasses, or open the
+   lens with the code. They connect Google themselves; their token is sealed in their own
+   object and the deployment's `GOOGLE_CLIENT_ID`/`SECRET` stay shared and never per user.
+5. To revoke a person: delete their id from `TELEGRAM_ALLOWED_IDS` (studio access ends)
+   and revoke their lenses with `DELETE /studio/api/devices/:id` (lens access ends). Their
+   object is untouched, so re-adding the id brings their library back.
+
+`OPENAI_API_KEY` and `DEEPGRAM_API_KEY` are deployment secrets for every owner; they are
+never entered per user and never stored in an object.
 
 ## Integration points
 
@@ -209,7 +292,7 @@ it happens. Exact request and message shapes are under [Contracts](#contracts).
 
 | Other system | Direction | What crosses | Code here | Code there |
 | --- | --- | --- | --- | --- |
-| Lens app (`apps/lens`) | in: HTTPS + WebSocket | Requests, gestures, mic PCM up; widgets, transcripts, state down. Bearer device token. | `src/index.ts` (`/api/lens/*`, `lensAuthed`), `src/device.ts` (`request`, `action`, `fetch`, `onSocketMessage`, `broadcast`) | `apps/lens/src/net.ts`, `main.ts` |
+| Lens app (`apps/lens`) | in: HTTPS + WebSocket | Requests, gestures, mic PCM up; widgets, transcripts, state down. Bearer device token, or a pairing code once. | `src/index.ts` (`/api/lens/*`, `ownerForToken`, `/api/lens/pair`), `src/device.ts` (`request`, `action`, `fetch`, `onSocketMessage`, `broadcast`) | `apps/lens/src/net.ts`, `main.ts` |
 | Studio (`apps/studio`) | in: HTTPS | Saved widget CRUD, drafts, send to lens, connections. Telegram initData. | `src/index.ts` (`/studio/api/*`), `src/device.ts` (`listSaved`, `saveWidget`, `deleteSaved`, `sendSaved`, `draft`, `listConnections`, `saveApiKey`, `disconnect`, `googleStart`) | `apps/studio/src/main.ts` (`api()`) |
 | Static hosting of both front ends | out: assets | Built `apps/lens/dist` and `apps/studio/dist` copied to `public/lens/`, `public/studio/` | `wrangler.toml` `[assets]`, `index.ts` fallback route | `scripts/copy-static.mjs`, each app's `vite.config.ts` (`base`) |
 | Widget spec (`packages/widget-spec`) | import | `WidgetSchema`, `ActionSchema`, `AgentOutputSchema`, `toWidget`, `applyOp`, `withDefaults`, `fillParams`, `matchSaved`, `paginate`, `fallbackWidget` | `device.ts`, `agent.ts`, `index.ts` | same files the lens and studio import |
@@ -218,15 +301,17 @@ it happens. Exact request and message shapes are under [Contracts](#contracts).
 | Deepgram | out: WebSocket | PCM frames up, `Results`/`Metadata` down, `CloseStream` | `src/deepgram.ts`, `device.ts` (`listen.start` / `listen.end`) | `DEEPGRAM_API_KEY`, `DEEPGRAM_MODEL` |
 | Google OAuth | out: HTTPS + browser redirect in | Consent URL, code exchange, refresh, revoke | `src/google.ts`, `device.ts` (`googleStart`, `googleCallback`, `credential`), `index.ts` (`/oauth/google/callback`) | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `PUBLIC_BASE_URL` |
 | Gmail and Tasks APIs | out: HTTPS | Tool calls with a bearer access token | inside `plugins/gmail`, `plugins/tasks` (called from `device.ts`) | Google |
-| Telegram | in: signed initData only | HMAC check against the bot token, owner id check | `src/telegram.ts`, `index.ts` middleware | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_ID`; no webhook |
-| Cloudflare | platform | Worker, DO namespace `DEVICE`, migration `v1`, secrets, logs | `wrangler.toml`, `src/env.ts` | `wrangler deploy`, `wrangler secret put`, `wrangler tail` |
+| Telegram | in: signed initData only | HMAC check against the bot token, studio allowlist check | `src/telegram.ts`, `index.ts` middleware, `src/owner.ts` (`studioAllowed`) | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_ID`, `TELEGRAM_ALLOWED_IDS`; no webhook |
+| Cloudflare | platform | Worker, DO namespaces `DEVICE` (one object per owner) and `CONTROL` (tokens and pairing codes), migrations `v1`+`v2`, secrets, logs | `wrangler.toml`, `src/env.ts` | `wrangler deploy`, `wrangler secret put`, `wrangler tail` |
 | Scripts | in: HTTP | `scripts/demo/run.mjs` posts `/api/lens/request` with the dev token; `scripts/lib.mjs` reads `DEVICE_TOKEN` from `.dev.vars` | none | `scripts/` |
 
 ## Files
 
 | File | What it does |
 | --- | --- |
-| `src/index.ts` | Hono app. Lens routes (`/api/lens/*`, bearer device token), studio routes (`/studio/api/*`, Telegram initData), OAuth callback, health, static assets fallback. Gets the DO stub via `env.DEVICE.idFromName(OWNER)` and calls it over RPC. |
+| `src/index.ts` | Hono app. Lens routes (`/api/lens/*`, bearer device token), studio routes (`/studio/api/*`, Telegram initData + allowlist), pairing, OAuth callback, health, static assets fallback. Resolves the owner per request and gets that owner's stub via `env.DEVICE.idFromName(ownerId)`. |
+| `src/owner.ts` | The two owner-id shapes, the studio allowlist, and the owner segment of an OAuth state. Everything that decides "whose data is this" starts here. |
+| `src/registry.ts` | `DeviceRegistry`, the control object: token hash → owner, revocation timestamps, one-time pairing codes. Holds nothing personal. |
 | `src/device.ts` | `DeviceObject`. SQLite tables, current widget + back stack, `request()` (fast path then agent), `action()` (gesture/menu ops), saved library, connections, Google OAuth, lens WebSocket, Deepgram session, plugin calls, write-backs. |
 | `src/agent.ts` | `buildAgent()` and `requestWidget()`. One `Agent` with the widget guide as instructions, read-only plugin tools as function tools, `AgentOutputSchema` as `outputType`. Always returns a valid widget (falls back on any error). |
 | `src/plugins.ts` | `PLUGINS` registry (`[gmail, tasks]`), `findTool()`, `bindSelected()` for `$selected.ref`. |
@@ -258,14 +343,16 @@ Run the whole workspace's typecheck and tests after any change there.
 
 ### Lens API (bearer device token)
 
-Auth: `Authorization: Bearer <DEVICE_TOKEN>`, or `?t=<DEVICE_TOKEN>` (needed for the
-WebSocket, since a browser WebSocket can't set headers). Compared with
-`timingSafeEqual`. CORS is open on `/api/*` for a packed `.ehpk`, whose WebView origin
-isn't this host.
+Auth: `Authorization: Bearer <device token>`, or `?t=<device token>` (needed for the
+WebSocket, since a browser WebSocket can't set headers). The token resolves to its owner
+through the control object; the legacy `DEVICE_TOKEN` still works and resolves to the
+legacy owner. CORS is open on `/api/*` for a packed `.ehpk`, whose WebView origin isn't
+this host.
 
 | Method and path | Body | Response |
 | --- | --- | --- |
 | `GET /api/health` | none, no auth | `{ ok, missingSecrets: string[], model, serverNow }` |
+| `POST /api/lens/pair` | `{ code }`, no auth | `{ token, deviceId, serverNow }`; 404 unknown code, 409 already used, 410 expired |
 | `GET /api/lens/widget` | none | `{ widget: Widget \| null, serverNow }` |
 | `POST /api/lens/request` | `{ text: string (1..500) }` | `{ widget: Widget, serverNow }` |
 | `POST /api/lens/widgets/:id/action` | `{ gesture?: Gesture, menuItemId?: int, selected?: int>=0, confirmed?: bool }` | `{ widget: Widget \| null, needsConfirm: bool, serverNow }` |
@@ -320,14 +407,19 @@ Down (backend to lens), the `Down` type in `src/device.ts` (duplicated in `apps/
 Every `setCurrent()` broadcasts `widget` to all sockets, so studio "Send to lens" and
 HTTP requests both reach an open lens.
 
-### Studio API (Telegram initData, owner only)
+### Studio API (Telegram initData, studio allowlist)
 
-Auth: `Authorization: tma <initData>`. `verifyInitData` must pass and the user id must
-equal `TELEGRAM_OWNER_ID`, else 401/403.
+Auth: `Authorization: tma <initData>`. `verifyInitData` must pass (401 otherwise) and the
+user id must be on `TELEGRAM_ALLOWED_IDS`, or `TELEGRAM_OWNER_ID` when that is unset,
+else 403 and no object is touched. The user id decides which object every route below
+reads.
 
 | Method and path | Body | Response |
 | --- | --- | --- |
 | `GET /studio/api/me` | none | `{ userId }` |
+| `POST /studio/api/devices/pairing` | none | `{ code, expiresAt }`: a one-time code for a lens, 5 minutes, bound to the caller |
+| `GET /studio/api/devices` | none | `Device[]`: `{ id, createdAt, revokedAt }`, this owner's only, never a token |
+| `DELETE /studio/api/devices/:id` | none | `{ ok: true }`, or 404 if this owner has no such live device; takes effect on the next lens request |
 | `GET /studio/api/saved` | none | `SavedWidget[]`, newest first |
 | `POST /studio/api/saved` | `{ id?, name (1..40), triggers: string[] (<=10), description (<=200), params: Param[] (<=8), spec: object }` | `SavedWidget`, or 400 `{ error }` if the spec can't become a valid widget with defaults filled |
 | `DELETE /studio/api/saved/:id` | none | `{ ok: true }` |
@@ -353,7 +445,14 @@ raised inside the DO crosses RPC as a plain `Error`, so `onError` also matches t
 - `saved_widgets(id, owner, name, triggers, description, params, spec, version, created, updated)`.
 - `connections(key, kind, scopes, secret, status, last_ok, updated)`: key is `google` for
   OAuth plugins (shared by Gmail and Tasks) or the plugin name for API keys. `secret` is sealed.
-- `oauth_states(state, verifier, expires)`.
+- `oauth_states(state, owner, verifier, expires)`: `owner` is who started the link, and
+  the callback refuses a state whose row names a different owner.
+
+The control object (`src/registry.ts`) has its own two tables and nothing else:
+
+- `devices(id, token_hash, owner, created, revoked)`: SHA-256 of the token, never the
+  token. A null `revoked` is live.
+- `pairing_codes(code_hash, owner, created, expires, used)`: SHA-256 of the code.
 
 Tables use `CREATE TABLE IF NOT EXISTS`, so a schema change to an existing table needs
 an `ALTER TABLE` guarded by a check, not an edit of the `CREATE`. That is separate
@@ -502,8 +601,13 @@ Deploy and secrets: see the repo README, "Deploy to Cloudflare". Use `pnpm run d
   keeps the DO resident. Durable state (current widget, stack, library, connections)
   is all in SQLite.
 - **Never edit or remove the applied `v1` migration.** Add a new tag for class changes.
-- **One owner.** Don't build multi-user pairing; a 6-digit pairing code is a stretch item
-  in the doc.
+- **An owner is never a parameter.** `c.get('ownerId')` is set by the two auth middlewares
+  and nowhere else. A route that reads an owner from a path, body or query reopens the
+  hole this design exists to close; the isolation tests in `test/isolation.test.ts` are
+  the ones that catch it.
+- **Two migrations now.** `v1` declares `DeviceObject`, `v2` declares `DeviceRegistry`.
+  A deploy that adds either class needs its migration, and a deploy that adds DO methods
+  leaves the running object answering "does not implement X" until it restarts.
 - **Destructive tools always confirm**, whatever the model said (`found.tool.destructive`
   check in `action()`). Keep it that way. `draft_reply` only saves a draft; nothing on
   the lens sends email.
