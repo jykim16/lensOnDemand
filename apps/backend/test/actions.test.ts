@@ -48,7 +48,10 @@ describe('resolveAction: menu items', () => {
     for (const menuItemId of [4, 99, 0, -1]) {
       const r = resolveAction(widget(), { menuItemId });
       expect(r.kind).toBe('bad');
-      expect(r.kind === 'bad' && r.message).toMatch(/its menu has 3 rows/);
+      // The sentence names only what exists: no reserved close id, no extra clause.
+      expect(r.kind === 'bad' && r.message).toBe(
+        `menuItemId ${menuItemId} is not on this widget: its menu has 3 rows, addressed 1 to 3`,
+      );
     }
   });
 

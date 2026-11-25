@@ -14,7 +14,7 @@ export const LIMITS = {
   items: 20,
   countersMin: 2,
   countersMax: 4,
-  menuItems: 9, // the lens adds Close as the 10th
+  menuItems: 9, // the widget's own rows; the lens appends Save, Reset and Close
   menuLabelBytes: 32,
   sidebarRows: 4, // rendered rows, the last of which is `more…` when the widget has more than four actions
 } as const;
