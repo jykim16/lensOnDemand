@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { createWidget, SAVE_REFUSAL, WidgetSchema, type Widget } from '@lod/widget-spec';
+import { createWidget, SAVE_REFUSAL, WidgetSchema, withDefaults, type Widget } from '@lod/widget-spec';
 import { signInitData } from '../src/telegram.js';
 import { DeviceObject } from '../src/device.js';
 import { sqlStorage } from './sql.js';
