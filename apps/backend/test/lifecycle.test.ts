@@ -8,8 +8,9 @@ import { sqlStorage } from './sql.js';
  * Save and Reset end to end: the real Hono app over a real DeviceObject and a real
  * SQLite library, with only the lens's bearer token standing in for the glasses.
  * glasses-interaction.md section 3 is the spec: Save is idempotent under the widget's
- * title, a live view refuses with the line the lens shows, and Reset restores the
- * state the widget opened with.
+ * title, a plugin-built widget saves with its provenance and comes back by name, a
+ * widget with nothing in it refuses with the line the lens shows, and Reset restores
+ * the state the widget opened with.
  */
 
 const TOKEN = 'device-token';
@@ -71,15 +72,19 @@ const scoreboard = (): Widget =>
     }),
   );
 
-/** A plugin list: its rows are the plugin's data, so there is nothing durable to keep. */
-const liveView = (): Widget =>
+/** A Google Tasks checklist as the agent builds it: plugin provenance, and its rows. */
+const tasks = (): Widget =>
   withDefaults(
     WidgetSchema.parse({
-      id: 'w-mail', type: 'list', title: 'Inbox', bindings: {},
-      items: [{ id: 'i0', label: 'priya · invoice', ref: 'm1' }],
-      source: { plugin: 'gmail', tool: 'search', args: { query: 'in:inbox' } },
+      id: 'w-tasks', type: 'checklist', title: 'Groceries', bindings: {},
+      items: [{ id: 'i0', label: 'eggs', done: true, ref: 't1' }, { id: 'i1', label: 'milk', done: false, ref: 't2' }],
+      source: { plugin: 'tasks', tool: 'list', args: { list: 'groceries' } },
     }),
   );
+
+/** A card with nothing in it to render again: the one widget Save refuses. */
+const hollow = (): Widget =>
+  WidgetSchema.parse({ id: 'w-hollow', type: 'text', title: 'Empty', body: '', bindings: {} });
 
 describe('POST /api/lens/widget/save', () => {
   it('needs the device token', async () => {
@@ -140,15 +145,42 @@ describe('POST /api/lens/widget/save', () => {
     expect(body.saved.spec.title).toBe('game night');
   });
 
-  it('refuses a live view with the line the lens shows', async () => {
+  it('saves a plugin-built widget with its source, and brings it back by name', async () => {
     const h = harness();
-    h.device.setCurrent(liveView());
+    h.device.setCurrent(tasks());
+
+    const saved = (await (await post(h, '/api/lens/widget/save')).json()) as {
+      saved: { id: string; name: string }; again: boolean;
+    };
+
+    expect(saved.again).toBe(false);
+    expect(saved.saved.name).toBe('Groceries');
+    expect(h.saved()).toHaveLength(1);
+
+    // Asked for by name on the lens, the library answers on the fast path, no model:
+    // the same rows, the same checks, the same provenance.
+    const asked = (await (await h.call('/api/lens/request', {
+      method: 'POST', body: JSON.stringify({ text: 'Groceries' }),
+    })).json()) as { widget: Widget };
+
+    expect(asked.widget.id).not.toBe('w-tasks');
+    expect(asked.widget.savedFrom).toBe(saved.saved.id);
+    expect(asked.widget.source).toEqual({ plugin: 'tasks', tool: 'list', args: { list: 'groceries' } });
+    expect(asked.widget.items?.map((it) => [it.label, it.done, it.ref])).toEqual([
+      ['eggs', true, 't1'],
+      ['milk', false, 't2'],
+    ]);
+  });
+
+  it('refuses a widget with nothing in it, with the line the lens shows', async () => {
+    const h = harness();
+    h.device.setCurrent(hollow());
 
     const res = await post(h, '/api/lens/widget/save');
     const body = (await res.json()) as { error: string; reason: string };
 
     expect(res.status).toBe(409);
-    expect(body.reason).toBe('live_view');
+    expect(body.reason).toBe('nothing_to_save');
     expect(body.error).toBe(LIFECYCLE_RESULT.liveView);
     expect(h.saved()).toEqual([]);
   });
