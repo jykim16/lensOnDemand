@@ -134,10 +134,11 @@ describe('confirmation phrases answer a pending confirm', () => {
 
 describe('the sidebar, while it is open, is the first vocabulary', () => {
   const snooze = { op: 'plugin.call', plugin: 'gmail', tool: 'archive', args: {}, confirm: false } as const;
+  // The menu's own row carries a different action: a sidebar may not repeat the menu (§4.7).
   const panel = () => widget({
     id: 'w2', type: 'list', title: 'inbox',
     items: [{ id: 'a', label: 'one' }],
-    menu: [{ label: 'Archive', action: snooze }],
+    menu: [{ label: 'Archive', action: { op: 'item.open' } }],
     sidebar: { rows: [{ label: 'snooze', action: snooze }, { label: 'next', action: { op: 'page.next' } }] },
   });
   const rows = (w: Widget) => sidebarRows(w);
@@ -149,10 +150,10 @@ describe('the sidebar, while it is open, is the first vocabulary', () => {
   });
 
   it('takes the panel before the widget behind it', () => {
-    // The menu also carries "Archive"; the panel's own rows answer first.
+    // A label both surfaces could answer: the panel's own rows answer first.
     const w = widget({
       id: 'w3', type: 'list', title: 'inbox', items: [{ id: 'a', label: 'one' }],
-      menu: [{ label: 'snooze', action: snooze }],
+      menu: [{ label: 'snooze', action: { op: 'item.open' } }],
       sidebar: { rows: [{ label: 'snooze', action: snooze }] },
     });
     expect(matchVoice('snooze', w, { sidebar: rows(w) })).toMatchObject({ kind: 'sidebar', at: 0 });

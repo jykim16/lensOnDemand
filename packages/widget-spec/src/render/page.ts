@@ -69,7 +69,12 @@ export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts:
     // opening a panel is not a state change (widget-types.md §3).
     for (const box of page.textObject) if (box.containerID === REGIONS.body.containerID) box.isEventCapture = 0;
     if (page.listObject?.[0]) page.listObject[0].isEventCapture = 0;
-    page.listObject = [...(page.listObject ?? []), sidebarComponent(REGIONS.sidebar, state).list!];
+    // A rows host appends a list; a prose host appends a text box, both in the same
+    // rectangle and both above the body, so a peek reads like reading and the body behind
+    // it is exactly where the wearer left it.
+    const panel = sidebarComponent(REGIONS.sidebar, state, opts.sidebarPeek ?? null);
+    if (panel.list) page.listObject = [...(page.listObject ?? []), panel.list];
+    if (panel.text) page.textObject.push(panel.text);
   }
   page.containerTotalNum = page.textObject.length + (page.listObject?.length ?? 0) + (page.imageObject?.length ?? 0);
 

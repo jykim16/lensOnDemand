@@ -1,4 +1,5 @@
-import type { Action, Sidebar, SidebarHook, SidebarSelectField, Widget } from '../schema.js';
+import type { Action, Sidebar, SidebarHook, SidebarSelectField, ViewRef, Widget } from '../schema.js';
+import { componentFor, view } from './components.js';
 import type { ComponentDrawing, Region, ViewState } from './regions.js';
 import { REGIONS, SIDEBAR, innerWidth } from './regions.js';
 import { listBoxIn } from './list.js';
@@ -13,6 +14,14 @@ import { fitRowLabel, rowTextWidth } from './text.js';
 
 /** One row of a widget's sidebar: a label and the action a click on it runs. */
 export type SidebarRow = Sidebar['rows'][number];
+
+/**
+ * How many action rows the panel holds: four, the geometry's answer and the one number a
+ * change to the capability moves (widget-types.md §4.7). Rows are 40 px like the body's
+ * list rows, so six would make the sidebar the only surface with a different metric; the
+ * prose it hosts wraps to its narrower region but keeps the shared prose line budget.
+ */
+export const SIDEBAR_ROW_CAP = SIDEBAR.rows;
 
 /** The gesture that toggles the sidebar, in both directions. Fixed behaviour, not a field. */
 export const SIDEBAR_GESTURE = 'doublePress' as const;
@@ -65,15 +74,48 @@ export function sidebarHost(w: Widget): SidebarHost | null {
 }
 
 /**
- * The open sidebar's drawing: one firmware list in the fixed rectangle, its labels
- * fitted by the same row rule the body's list uses, so a list looks like a list
- * wherever it is hosted. It takes the border while it is open.
+ * A row that points rather than acts (widget-types.md §4.7): `open` is the same viewRef a
+ * body row carries, and it opens in the sidebar unless the row says `region: 'body'`,
+ * which is the rare case and has to be visible in the data rather than inferred.
+ *
+ * The schema for these two fields lands with the presenter-side change; until it does the
+ * row is read through this one shape, so the field's home is a single line here.
  */
-export function sidebarComponent(region: Region, state: ViewState): ComponentDrawing {
+export type SidebarRowPoint = { open: ViewRef; region: 'sidebar' | 'body' };
+export function rowPoint(row: SidebarRow): SidebarRowPoint | null {
+  const point = row as SidebarRow & { open?: ViewRef; region?: 'sidebar' | 'body' };
+  return point.open ? { open: point.open, region: point.region ?? 'sidebar' } : null;
+}
+
+/**
+ * The prose a row's viewRef opens, as the widget the prose presenter draws: a peek at an
+ * item's own text is `reader` with nothing to page past, and a summary is the same shape.
+ */
+export function peekWidget(w: Widget, ref: ViewRef, type: 'reader' | 'text' = 'reader'): Widget {
+  return {
+    id: `${w.id}:peek`,
+    type,
+    title: ref.title ?? w.title,
+    ...(ref.body ? { body: ref.body } : {}),
+    ...(ref.pages?.length ? { pages: ref.pages } : {}),
+    bindings: {},
+  };
+}
+
+/**
+ * The open sidebar's drawing: one component in the fixed rectangle. A rows host draws one
+ * firmware list whose labels are fitted by the same row rule the body's list uses, so a
+ * list looks like a list wherever it is hosted; a prose host draws the prose presenter in
+ * the same rectangle, so a peek at an item reads like reading and not like a list. Either
+ * way it takes the border while it is open, and the body underneath is untouched.
+ */
+export function sidebarComponent(region: Region, state: ViewState, peek: Widget | null = null): ComponentDrawing {
+  if (peek) return componentFor(peek).draw(region, view(peek, state.now, state.clockOffsetMs, { ...state.opts, sidebar: false, menu: false, sidebarPeek: null }));
   const rowWidth = rowTextWidth(innerWidth(region));
   const labels = sidebarRows(state.widget).map((r) => fitRowLabel(r.label, rowWidth));
   return { list: listBoxIn(region, labels, labels.length * SIDEBAR.rowPx) };
 }
+
 
 /**
  * What a sidebar row means for the main widget, as plain data so the lens and the

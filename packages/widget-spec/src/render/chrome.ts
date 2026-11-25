@@ -1,6 +1,6 @@
 import { getTextWidth } from '@evenrealities/pretext';
 import { bindingsFor } from '../defaults.js';
-import { BRIGHTNESS, HINT_ORDER, HINT_SEPARATOR, MAX_HINT_PAIRS, hintVerb, type GlyphName } from '../lens-style.js';
+import { BRIGHTNESS, HINT_ORDER, HINT_SEPARATOR, MAX_HINT_PAIRS, SIDEBAR_VERBS, hintVerb, type GlyphName } from '../lens-style.js';
 import type { Action, Gesture, Widget } from '../schema.js';
 import { componentFor, view } from './components.js';
 import type { Component, PageOptions, Region, TextBox, ViewState } from './regions.js';
@@ -144,12 +144,14 @@ export function hintText(w: Widget, opts: PageOptions = {}, now = Date.now(), cl
   if (w.child) return childHint(w, width);
   // Open, the band describes the sidebar rather than the widget: its rows move, go and
   // close, and a row that needs a confirm says so through the same grammar a menu row does.
+  const nav = `${glyphFor('swipeUp')} ${glyphFor('swipeDown')}`;
+  const back = [nav, `${glyphFor('doublePress')} ${SIDEBAR_VERBS.back}`];
+  // A peek is prose at either size: the same band in the panel and when a row replaced the
+  // page, because it is the same kind of surface to read.
+  if (opts.sidebarPeek || opts.bodyPeek) return fitWords(back.join(HINT_SEPARATOR), width);
   if (opts.sidebar) {
-    return fitWords([
-      `${glyphFor('swipeUp')} ${glyphFor('swipeDown')}`,
-      `${glyphFor('press')} go`,
-      `${glyphFor('doublePress')} close`,
-    ].join(HINT_SEPARATOR), width);
+    return fitWords([nav, `${glyphFor('press')} ${SIDEBAR_VERBS.go}`, `${glyphFor('doublePress')} ${SIDEBAR_VERBS.close}`]
+      .join(HINT_SEPARATOR), width);
   }
   const bound = bindingsFor(w);
   const sidebar = sidebarOf(w);

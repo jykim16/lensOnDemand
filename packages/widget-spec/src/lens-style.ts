@@ -214,6 +214,14 @@ export const LIFECYCLE_REPORT_MS = { done: 3000, refused: 4000 } as const;
  */
 export const SIDEBAR_RESULT = { more: `menu${HINT_SEPARATOR}for more actions` } as const;
 
+/**
+ * The verbs the open panel's band uses (glasses-interaction.md §2). At the list level the
+ * press goes and the double click closes; inside a peek the press pages the prose, which
+ * the directional pairs already name, so it is a working alias rather than a second verb
+ * on the band, and the double click goes back to the panel's list.
+ */
+export const SIDEBAR_VERBS = { go: 'go', close: 'close', back: 'back' } as const;
+
 /** A widget-open utterance that names no action: the widget is left alone and says so. */
 export const NO_MATCH_RESULT = `${GLYPHS.error.glyph} nothing here for that${HINT_SEPARATOR}menu`;
 
