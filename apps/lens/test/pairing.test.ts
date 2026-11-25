@@ -3,7 +3,9 @@ import { HOME_TITLE, withDefaults, WidgetSchema, fitWords, INNER_W, centre, type
 import {
   api, ApiError, deviceToken, ignoredUrlToken, LensSocket, onUnauthorized, pair, storeToken, storedToken,
 } from '../src/net.js';
-import { PAIRING, PAIRING_FAILURE, PAIRING_PHONE, pairingPage } from '../src/pairing.js';
+import {
+  enteredCode, PAIRING, PAIRING_FAILURE, PAIRING_PHONE, PAIRING_PHONE_RESULT, pairingPage,
+} from '../src/pairing.js';
 import { freshSession, resetForToken, type Session } from '../src/session.js';
 
 /**
@@ -120,9 +122,37 @@ describe('redeeming a pairing code', () => {
     expect(await pair('abcd-efgh')).toEqual({ ok: false, reason: 'failed', line: '' });
   });
 
-  it('holds the phone surface at the contract\'s own example rather than new copy', () => {
-    expect(PAIRING_PHONE.placeholder).toBe('abcd-efgh');
-    expect(PAIRING.ask).toBe('pair this device');
+  it('carries the phone surface exactly as Eyes wrote it', () => {
+    expect(PAIRING_PHONE).toEqual({
+      heading: 'pair this lens',
+      sub: 'Get a code in the Telegram studio, then enter it here.',
+      label: 'pair code',
+      placeholder: 'k7qm-2x9d',
+      submit: 'pair',
+      busy: 'pairing…',
+      success: 'Paired. Look at your glasses.',
+    });
+    expect(PAIRING_PHONE_RESULT).toEqual({
+      unknown: "That code doesn't exist. Check all eight characters.",
+      used: 'That code has already been used. Get a new one from the studio.',
+      expired: 'That code expired. Get a new one from the studio.',
+      unpaired: 'This lens was unpaired. Enter a new code to pair it again.',
+      failed: "Couldn't reach the studio. Try again.",
+    });
+  });
+
+  it('takes the field\'s separators off and leaves case and O/I/L to the route', () => {
+    // A code read off a phone screen arrives with dashes and spaces in it.
+    expect(enteredCode('k7qm-2x9d')).toBe('k7qm2x9d');
+    expect(enteredCode(' K7QM 2X9D ')).toBe('K7QM2X9D');
+    expect(enteredCode('K7QM-2X9D\n')).toBe('K7QM2X9D');
+    // A sixteen-character invite code is kept whole: the route refuses it as unknown
+    // rather than the field quietly handing it the first eight characters.
+    const invite = 'K7QM-2X9D-4BVT-8HC3';
+    expect(enteredCode(invite)).toHaveLength(16);
+    // O and I are the route's to read as 0 and 1 (`registry.ts` normalizeCode): one home
+    // for that rule, so the lens does not keep a copy to drift from.
+    expect(enteredCode('K7QM-2X9D')).toBe(enteredCode('k7qm2x9d').toUpperCase());
   });
 });
 

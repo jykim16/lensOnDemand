@@ -43,15 +43,51 @@ export const PAIRING_FAILURE = {
 } as const;
 
 /**
- * The phone's side of the same screen. The Even app's WebView is a phone, so it has a
- * keyboard the glasses do not; the field, not the glass, is where the code is typed.
- * Eyes has not written this surface's copy yet, so it stays at the contract's own
- * example and the one verb the state already uses; `pairing.test.ts` pins both.
+ * The phone's side of the same screen (Eyes' copy, 2026-11-25). The Even app's WebView is
+ * a phone, so it has a keyboard the glasses do not; the field, not the glass, is where
+ * the code is typed. Its result lines match the glass by meaning and not word for word,
+ * because the phone has room for the next step and the glass does not.
+ *
+ * These belong in packages/widget-spec/src/lens-style.ts with the glass strings, under
+ * one author, so the phone and the glass cannot drift into saying different things about
+ * the same failure. They are here with exactly her values until that lands; swapping to
+ * the import is one line (`pairing.test.ts` pins the words so a drift is a red test).
  */
 export const PAIRING_PHONE = {
-  placeholder: 'abcd-efgh',
+  heading: 'pair this lens',
+  sub: 'Get a code in the Telegram studio, then enter it here.',
+  label: 'pair code',
+  /** A real Crockford code, so the field teaches the alphabet's shape without a paragraph. */
+  placeholder: 'k7qm-2x9d',
   submit: 'pair',
+  /** The busy label, with the field disabled: the label is the progress, not a spinner. */
+  busy: 'pairing…',
+  success: 'Paired. Look at your glasses.',
 } as const;
+
+/** What the phone says when a redemption is refused, one line per reason. */
+export const PAIRING_PHONE_RESULT = {
+  unknown: 'That code doesn\'t exist. Check all eight characters.',
+  used: 'That code has already been used. Get a new one from the studio.',
+  expired: 'That code expired. Get a new one from the studio.',
+  /** A lens that was paired and is not any more: said to the wearer the moment it happens. */
+  unpaired: 'This lens was unpaired. Enter a new code to pair it again.',
+  /** The route or the network gave nothing to name; the phone says that rather than nothing. */
+  failed: 'Couldn\'t reach the studio. Try again.',
+} as const;
+
+/**
+ * What the field keeps of what was typed: the separators go, because a code read off a
+ * phone screen arrives with dashes and spaces in it and the route ignores them anyway.
+ * Case and the O/I/L confusion are the route's business (`registry.ts` normalizeCode),
+ * so the lens does not keep a second copy of those rules to drift from.
+ *
+ * The real pair codes are eight characters; a sixteen-character invite code pasted here
+ * is kept whole and refused by the route as unknown, rather than silently truncated.
+ */
+export function enteredCode(value: string): string {
+  return value.replace(/[^0-9a-z]/gi, '');
+}
 
 /** Two 36 px lines in the body band, centred as a block. */
 const ROW = 36;

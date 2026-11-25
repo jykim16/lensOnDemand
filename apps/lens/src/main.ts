@@ -14,7 +14,7 @@ import {
   api, ApiError, deviceToken, ignoredUrlToken, LensSocket, onUnauthorized, pair, storeToken,
   type Down, type WidgetResponse,
 } from './net.js';
-import { PAIRING, PAIRING_FAILURE, PAIRING_PHONE, pairingPage } from './pairing.js';
+import { enteredCode, PAIRING, PAIRING_FAILURE, PAIRING_PHONE, PAIRING_PHONE_RESULT, pairingPage } from './pairing.js';
 import { pageFor } from './selection.js';
 import { freshSession, resetForToken as resetSession } from './session.js';
 import { gestureAction, liveConfirm, menuId, menuPick, takesFrame } from './ui.js';
@@ -483,6 +483,7 @@ async function probeToken(): Promise<boolean> {
 async function revoke() {
   if (pairing) return;
   await resetForToken('');
+  pairNote(PAIRING_PHONE_RESULT.unpaired);
   hints.flash(HINTS.error(PAIRING_FAILURE.unpaired), ERROR_MS);
 }
 
@@ -495,62 +496,119 @@ async function drawPairing() {
   status('no token: waiting for a pairing code');
 }
 
-/** The phone's side of the same screen: the only place a code can be typed. */
-function showPairForm(shown: boolean) {
-  const form = document.getElementById('pair');
-  if (form) form.hidden = !shown;
-  if (shown) (document.getElementById('code') as HTMLInputElement | null)?.focus();
+// ---------- the phone's side of the same screen ----------
+
+const pairField = () => document.getElementById('code') as HTMLInputElement | null;
+const pairRow = () => document.querySelector('#pair .row') as HTMLElement | null;
+const pairPart = (id: 'pair-sub' | 'pair-label') => document.getElementById(id);
+
+function pairNote(line: string) {
+  const el = document.getElementById('pair-note');
+  if (el) el.textContent = line;
 }
 
-function pairError(line: string) {
-  const el = document.getElementById('pair-error');
-  if (el) el.textContent = line;
+/** While a redemption runs, the label is the progress and the field takes no typing. */
+function pairBusy(busy: boolean) {
+  const field = pairField();
+  const submit = document.querySelector('#pair button') as HTMLButtonElement | null;
+  if (field) field.disabled = busy;
+  if (submit) {
+    submit.textContent = busy ? PAIRING_PHONE.busy : PAIRING_PHONE.submit;
+    submit.disabled = busy;
+  }
+}
+
+/** Show the field, or take the whole surface away when the lens has nothing to ask for. */
+function showPairForm(shown: boolean) {
+  const form = document.getElementById('pair');
+  if (!form) return;
+  form.hidden = !shown;
+  if (!shown) return;
+  const row = pairRow();
+  if (row) row.hidden = false;
+  for (const part of ['pair-sub', 'pair-label'] as const) {
+    const el = pairPart(part);
+    if (el) el.hidden = false;
+  }
+  pairBusy(false);
+  pairNote('');
+  // Focus on arrival: the first keystroke a wearer types belongs in this field.
+  pairField()?.focus();
+}
+
+/** A redemption landed. The field has nothing left to do, so the phone says where to look. */
+function pairSettled() {
+  const form = document.getElementById('pair');
+  if (!form) return;
+  form.hidden = false;
+  const row = pairRow();
+  if (row) row.hidden = true;
+  for (const part of ['pair-sub', 'pair-label'] as const) {
+    const el = pairPart(part);
+    if (el) el.hidden = true;
+  }
+  pairNote(PAIRING_PHONE.success);
 }
 
 /**
  * Redeem a code from the studio. Success is the only path that writes a token, and it
- * goes through resetForToken; each refusal shows the line the route gave it and the
- * hint band's own line for that reason, so 404, 409 and 410 never read alike.
+ * goes through resetForToken; each refusal puts its own line under the field and the
+ * hint band's own line on glass, so 404, 409 and 410 never read alike.
  */
 async function redeem(code: string) {
-  const typed = code.trim();
+  const typed = enteredCode(code);
   if (!typed) return;
-  pairError('');
+  pairNote('');
+  pairBusy(true);
   status('pairing...');
   const r = await pair(typed);
+  pairBusy(false);
   if (r.ok) return pairedUp(r.token);
-  status(`pairing failed: ${r.reason}`);
-  pairError(r.line || PAIRING_FAILURE[r.reason]);
+  status(`pairing failed: ${r.line || r.reason}`);
+  pairNote(PAIRING_PHONE_RESULT[r.reason]);
   hints.flash(HINTS.error(PAIRING_FAILURE[r.reason]), ERROR_MS);
 }
 
 /** A redemption landed: the new identity boots, and its state slot says `paired` for a beat. */
 async function pairedUp(token: string) {
   await resetForToken(token);
+  pairSettled();
   lens.home = { ...lens.home, status: PAIRING.paired };
   await drawHome();
   window.clearTimeout(pairTimer);
   pairTimer = window.setTimeout(() => {
     lens.home = { ...lens.home, status: undefined };
     void drawHome();
+    showPairForm(false);
   }, TRANSIENT_MS);
 }
 
 function wirePairForm() {
   const form = document.getElementById('pair') as HTMLFormElement | null;
-  const field = document.getElementById('code') as HTMLInputElement | null;
+  const field = pairField();
   if (!form || !field) return;
+  const set = (id: string, text: string) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  };
+  set('pair-ask', PAIRING_PHONE.heading);
+  set('pair-sub', PAIRING_PHONE.sub);
+  set('pair-label', PAIRING_PHONE.label);
   const submit = form.querySelector('button');
   if (submit) submit.textContent = PAIRING_PHONE.submit;
   field.placeholder = PAIRING_PHONE.placeholder;
-  const ask = document.getElementById('pair-ask');
-  if (ask) ask.textContent = PAIRING.ask;
   form.addEventListener('submit', (e) => {
     e.preventDefault();
     void redeem(field.value);
   });
-  // Typing again makes the last refusal stale: the new attempt gets its own answer.
-  field.addEventListener('input', () => pairError(''));
+  // The separators go as they arrive, so a code read off a screen and pasted whole is
+  // the same string as one typed out; the route ignores them either way.
+  field.addEventListener('input', () => {
+    const clean = enteredCode(field.value);
+    if (clean !== field.value) field.value = clean;
+    // Typing again makes the last refusal stale: the new attempt gets its own answer.
+    pairNote('');
+  });
 }
 
 // ---------- the sidebar: the widget's own actions, over the body on the right ----------

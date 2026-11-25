@@ -301,10 +301,16 @@ becomes the pairing state instead of a blank screen and a console warning.
   `lens-style.ts`; until they land, `PAIRING` and `PAIRING_FAILURE` hold exactly those
   values so the swap to the import is one line.
 - **The field** is on the phone, not the glass: `index.html` carries a form (`#pair`)
-  with a text input that takes 8 characters, case, spaces and dashes ignored by the
-  route. It is shown only while the lens has no token. Each refusal shows the route's
-  own sentence under the field, and the hint band shows the lens's line for that reason
-  (`× that code doesn't exist`, `× that code was already used`, `× that code expired`).
+  with a text input that strips dashes and spaces as they arrive, so a code pasted whole
+  and one typed out are the same string. It is shown only while the lens has no token,
+  and focused on arrival, because the first keystroke a wearer types belongs in it. It
+  takes an eight-character pair code; a sixteen-character invite code pasted here is kept
+  whole and refused by the route as unknown rather than truncated. While a redemption
+  runs the button's label is the progress (`pairing…`) and the field is disabled. Each
+  refusal puts Eyes' phone line under the field (`That code doesn't exist. Check all
+  eight characters.`) and the lens's line in the hint band (`× that code doesn't exist`,
+  `× that code was already used`, `× that code expired`): the phone has room for the next
+  step and the glass does not.
 - **Success** writes the token through `resetForToken` and holds `paired` in the state
   slot for 3 s before the ordinary home with the library.
 - **A 401 is not offline** (the two need opposite things from the wearer: a new code,
