@@ -450,10 +450,17 @@ export const WidgetSchema = z
         ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => x.localeCompare(y)))
         : v));
     const menu = new Set((w.menu ?? []).map((m) => shape(m.action)));
+    const gestures = new Map(Object.entries(w.bindings).flatMap(([g, a]) => (a ? [[shape(a), g] as const] : [])));
     for (const row of sidebar.rows) {
       need(
         !menu.has(shape(row.action)),
         `sidebar row "${row.label}" repeats a menu row, and the menu is already the complete list`,
+      );
+      // A row that repeats a gesture teaches the wearer the gesture is optional (§4.7).
+      const repeated = gestures.get(shape(row.action));
+      need(
+        !repeated,
+        `sidebar row "${row.label}" repeats the ${repeated} gesture: a sidebar that repeats a gesture teaches the wearer the gesture is optional`,
       );
     }
   });
