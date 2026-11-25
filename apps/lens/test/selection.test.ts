@@ -22,7 +22,7 @@ describe('the wearer keeps their row', () => {
     expect(page.selected).toBe(2);
     expect(row).toBe(BORDER_ROW);
     const rows = renderPage(page).textObject.find((t) => t.containerName === 'body')!.content.split('\n');
-    expect(rows[2]!.replace(/\s+/g, ' ').trim()).toBe('› 1 Player 3');
+    expect(rows[2]!.replace(/\s+/g, ' ').trim()).toBe('› Player 3 1');
     // And the order is the order it was given: nothing reorders around the border.
     expect(renderPage(page).itemOrder).toEqual([0, 1, 2, 3]);
   });
