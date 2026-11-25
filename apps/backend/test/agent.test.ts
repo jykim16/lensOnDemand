@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Usage, type Model, type ModelRequest, type ModelResponse } from '@openai/agents';
-import { applyOp } from '@lod/widget-spec';
+import { WidgetSchema, applyOp, withDefaults } from '@lod/widget-spec';
 import tasks from '@lod/plugin-tasks';
-import { buildAgent, requestWidget } from '../src/agent.js';
+import { buildAgent, cleanTriggers, refineWidget, requestWidget } from '../src/agent.js';
 
 /**
  * Runs the real Agents SDK loop with a scripted model (no network): turn 1 calls
@@ -36,7 +36,7 @@ describe('agent loop', () => {
         content: [{
           type: 'output_text',
           text: JSON.stringify({
-            kind: 'widget', saved: null,
+            kind: 'widget', saved: null, triggers: ['show my groceries', 'what do I need'], description: 'A shopping list.',
             widget: {
               type: 'checklist', title: 'Groceries', body: null, countdownSeconds: null, counters: null, menu: null,
               items: [{ label: 'eggs', done: false, ref: 't1', value: null }, { label: 'milk', done: true, ref: 't2', value: null }],
@@ -47,7 +47,7 @@ describe('agent loop', () => {
       }],
     ]);
     let n = 0;
-    const { widget, error } = await requestWidget(
+    const { widget, triggers, description, error } = await requestWidget(
       'show my grocery list',
       {
         apiKey: 'unused', model: 'unused', mode: 'lens', library: [], current: null, modelOverride: model,
@@ -60,6 +60,8 @@ describe('agent loop', () => {
     expect(widget.items?.map((i) => i.done)).toEqual([false, true]);
     expect(widget.bindings.press).toEqual({ op: 'item.toggle' }); // default filled in
     expect(widget.source?.args).toEqual({ list: 'L1' });
+    expect(triggers).toEqual(['show my groceries', 'what do I need']);
+    expect(description).toBe('A shopping list.');
 
     // Only read-only tools are offered to the model; writes go on the widget as plugin.call.
     const toolNames = model.requests[0]!.tools.map((t) => ('name' in t ? t.name : ''));
@@ -72,7 +74,7 @@ describe('agent loop', () => {
     content: [{
       type: 'output_text',
       text: JSON.stringify({
-        kind: 'widget', saved: null,
+        kind: 'widget', saved: null, triggers: ['quiz me', 'maths flashcards'], description: null,
         widget: {
           type: 'reader', title: 'Math flashcards', body, countdownSeconds: null, items: null, counters: null,
           menu: null, source: null,
@@ -144,5 +146,144 @@ describe('agent loop', () => {
     expect(first.widget.body).toBe('12-minute pasta timer');
     expect(second.widget.body).toBe(failed);
     expect(second.widget.id).toBe('w2');
+  });
+});
+
+describe('suggested triggers', () => {
+  it('keeps 2 to 4 phrases, dropping blanks, repeats and the widget title', () => {
+    expect(cleanTriggers(['keep score', 'Keep Score', '  ', 'four player scorer', 'new game', 'undo the last point', 'fifth']))
+      .toEqual(['keep score', 'four player scorer', 'new game', 'undo the last point']);
+    expect(cleanTriggers(['Game Night'], 'game night')).toEqual([]);
+    expect(cleanTriggers(null)).toEqual([]);
+    expect(cleanTriggers([' quiz me '])).toEqual(['quiz me']);
+  });
+
+  it('comes back empty, not missing, when the model offers none', async () => {
+    const model = new ScriptedModel([[
+      { type: 'message', role: 'assistant', status: 'completed', content: [{
+        type: 'output_text',
+        text: JSON.stringify({
+          kind: 'widget', saved: null, triggers: null, description: null,
+          widget: {
+            type: 'text', title: 'Kitchen', body: 'Closes at nine.', countdownSeconds: null, items: null,
+            counters: null, menu: null, bindings: [], source: null,
+          },
+        }),
+      }] },
+    ]]);
+    const { widget, triggers, description } = await requestWidget(
+      'when does the kitchen close',
+      { apiKey: 'x', model: 'x', mode: 'studio', library: [], current: null, modelOverride: model, connected: [] },
+      () => 'w1',
+    );
+    expect(widget.type).toBe('text');
+    expect(triggers).toEqual([]);
+    expect(description).toBeNull();
+  });
+
+  it('asks the model for phrases about this widget, and to keep a refinement narrow', () => {
+    const deps = { apiKey: 'x', model: 'x', mode: 'studio' as const, library: [], current: null, connected: [] };
+    expect(buildAgent(deps).instructions).toMatch(/Fill triggers with 2 to 4 short things the wearer could say/);
+    expect(buildAgent({ ...deps, refine: true }).instructions).toMatch(/This is a refinement of that draft, not a new widget/);
+  });
+});
+
+describe('refining a draft', () => {
+  const revised = (widget: Record<string, unknown>, extra: Record<string, unknown> = {}): ModelResponse['output'] => [{
+    type: 'message', role: 'assistant', status: 'completed',
+    content: [{
+      type: 'output_text',
+      text: JSON.stringify({
+        kind: 'widget', saved: null,
+        triggers: ['ten minute timer'], description: 'The timer now runs for ten minutes.',
+        widget: {
+          type: 'countdown', title: 'pasta', body: null, countdownSeconds: 600, items: null, counters: null,
+          menu: null, source: null, bindings: [{ gesture: 'press', action: { op: 'timer.pause' } }],
+          ...widget,
+        },
+        ...extra,
+      }),
+    }],
+  }];
+
+  const deps = (model: Model) => ({
+    apiKey: 'x', model: 'x', mode: 'studio' as const, library: [], current: null, connected: [], modelOverride: model,
+  });
+
+  const pasta = withDefaults(WidgetSchema.parse({
+    id: 'draft1',
+    type: 'countdown',
+    title: 'pasta',
+    countdown: { durationSec: 300, endsAt: new Date(Date.now() + 300_000).toISOString() },
+    bindings: {},
+  }));
+
+  it('keeps the draft id, type and bindings when only one thing changes', async () => {
+    const model = new ScriptedModel([revised({})]);
+    const r = await refineWidget(pasta, 'make the timer ten minutes', deps(model));
+
+    expect(r.error).toBeUndefined();
+    expect(r.widget.id).toBe('draft1');
+    expect(r.widget.type).toBe('countdown');
+    expect(r.widget.countdown?.durationSec).toBe(600);
+    expect(r.widget.bindings).toEqual({ press: { op: 'timer.pause' }, swipeUp: { op: 'timer.add', seconds: 60 }, doublePress: { op: 'timer.cancel' } });
+    expect(r.triggers).toEqual(['ten minute timer']);
+    expect(r.description).toBe('The timer now runs for ten minutes.');
+    // The draft travels as the thing being revised, and the instruction as the request.
+    expect(model.requests[0]!.systemInstructions).toMatch(/draft1/);
+    expect(JSON.stringify(model.requests[0]!.input)).toContain('make the timer ten minutes');
+  });
+
+  it('keeps a sourced list linked when the rows come back with their refs', async () => {
+    const sourced = withDefaults(WidgetSchema.parse({
+      id: 'draft2', type: 'list', title: 'Inbox', bindings: {},
+      items: [
+        { id: 'i0', label: 'priya · invoice', ref: 'm1' },
+        { id: 'i1', label: 'sam · lunch', ref: 'm2' },
+        { id: 'i2', label: 'ada · standup', ref: 'm3' },
+      ],
+      source: { plugin: 'gmail', tool: 'search', args: { query: 'in:inbox', max: 5 } },
+    }));
+    const model = new ScriptedModel([[
+      { type: 'message', role: 'assistant', status: 'completed', content: [{
+        type: 'output_text',
+        text: JSON.stringify({
+          kind: 'widget', saved: null, triggers: null, description: 'Shows the three newest messages.',
+          widget: {
+            type: 'list', title: 'Newest mail', body: null, countdownSeconds: null, counters: null, menu: null,
+            source: null, bindings: [],
+            items: [{ label: 'priya · invoice', done: null, ref: 'm1', value: null }, { label: 'sam · lunch', done: null, ref: 'm2', value: null }],
+          },
+        }),
+      }] },
+    ]]);
+
+    const r = await refineWidget(sourced, 'show the two newest', deps(model));
+
+    expect(r.error).toBeUndefined();
+    expect(r.widget.items?.map((i) => i.ref)).toEqual(['m1', 'm2']);
+    expect(r.widget.source).toEqual(sourced.source);
+  });
+
+  it('hands back the caller\'s own draft when the pass fails', async () => {
+    const model = new ScriptedModel([[
+      { type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'not json' }] },
+    ]]);
+    const r = await refineWidget(pasta, 'add a fifth player', deps(model));
+    expect(r.widget).toEqual(pasta);
+    expect(r.error).toBeTruthy();
+    expect(r.triggers).toEqual([]);
+  });
+
+  it('refuses a library widget as a refinement', async () => {
+    const model = new ScriptedModel([[
+      { type: 'message', role: 'assistant', status: 'completed', content: [{
+        type: 'output_text',
+        text: JSON.stringify({ kind: 'saved', widget: null, saved: { id: 's1', paramsJson: '{}' }, triggers: null, description: null }),
+      }] },
+    ]]);
+    const r = await refineWidget(pasta, 'make it the pasta one', deps(model));
+    expect(r.widget).toEqual(pasta);
+    expect(r.error).toMatch(/a refinement has to return the widget itself/);
   });
 });

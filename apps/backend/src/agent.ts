@@ -21,6 +21,8 @@ export type AgentDeps = {
   library: SavedWidget[];
   current: Widget | null;
   mode: 'lens' | 'studio';
+  /** `current` is an unsaved studio draft to revise, not what the glasses show. */
+  refine?: boolean;
   /** Test hook: a fake Model instead of the OpenAI API. */
   modelOverride?: Model;
 };
@@ -53,6 +55,15 @@ function guide(deps: AgentDeps): string {
     'For a list or checklist built from a tool, set source to that tool and its args so the lens can refresh, open and tick items.',
     writeTools.length ? `Write tools you may attach as plugin.call actions (argsJson may use "$selected.ref"):\n${writeTools.join('\n')}` : '',
     deps.current ? `The widget on screen now (for follow-ups like "add a minute"): ${JSON.stringify(deps.current)}` : '',
+    deps.refine
+      ? 'This is a refinement of that draft, not a new widget. Change only what the instruction names and return the whole ' +
+        'widget again. Keep its type, its bindings, its menu actions, its source and its item refs exactly as they are unless ' +
+        'the instruction changes what the widget does, and keep every label and value nobody asked about. If the instruction ' +
+        'cannot apply to this widget, return it unchanged and say why in description.'
+      : '',
+    'Fill triggers with 2 to 4 short things the wearer could say to ask for this widget ("keep score", "quiz me",',
+    '"ten minute timer"): they must fit this widget and its content, never its type in general, and never repeat its',
+    'title. Fill description with one sentence about the widget. Use null when nothing honest fits.',
     lib.length ? `Saved widgets. Prefer one that fits; answer kind=saved with its id and params:\n${lib.join('\n')}` : '',
     deps.mode === 'studio'
       ? 'Studio mode: the user is designing a widget to save. You may use longer lists, custom bindings and menus, within the limits.'
@@ -95,29 +106,113 @@ function readerPages(w: Widget): Widget {
   return { ...w, pages: blocks.map((b) => b.slice(0, LIMITS.bodyChars)), page: 0 };
 }
 
+/** A spoken trigger is a phrase, not a paragraph: the chips are read and tapped on a phone. */
+const TRIGGER_CHARS = 40;
+const TRIGGERS_MAX = 4;
+const DESCRIPTION_CHARS = 200;
+
+const plain = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+/**
+ * The model's suggested triggers, made safe to save: trimmed, deduplicated
+ * case-insensitively, with the widget's own title dropped (saying the title is
+ * how you reach it anyway) and the list capped at four. An older worker has no
+ * triggers at all, so the caller gets [] rather than nothing it can tell apart.
+ */
+export function cleanTriggers(raw: string[] | null | undefined, ...exclude: (string | null | undefined)[]): string[] {
+  const taken = new Set(exclude.filter((s): s is string => !!s).map((s) => plain(s).toLowerCase()));
+  const out: string[] = [];
+  for (const phrase of raw ?? []) {
+    const text = plain(String(phrase).replace(/^["'“”]+|["'“”]+$/g, '')).slice(0, TRIGGER_CHARS).trim();
+    const key = text.toLowerCase();
+    if (!key || taken.has(key)) continue;
+    taken.add(key);
+    out.push(text);
+    if (out.length === TRIGGERS_MAX) break;
+  }
+  return out;
+}
+
+/** One readable line about the widget, or nothing: the studio shows it as the change it just made. */
+export function cleanDescription(raw: string | null | undefined): string | null {
+  const text = plain(String(raw ?? '').replace(/^["'“”]+|["'“”]+$/g, ''));
+  return text ? text.slice(0, DESCRIPTION_CHARS) : null;
+}
+
+/**
+ * A narrow edit must not unlink a tool-backed widget: when the type is unchanged
+ * and every row still carries a ref the original had, a dropped source is the
+ * model forgetting to copy it, not the widget changing what it reads. A ref no
+ * tool returned is a different promise, so that case is left alone.
+ */
+function keepSource(original: Widget, revised: Widget): Widget {
+  if (revised.source || !original.source || revised.type !== original.type) return revised;
+  const before = new Set((original.items ?? []).map((it) => it.ref).filter((r): r is string => !!r));
+  const after = (revised.items ?? []).map((it) => it.ref).filter((r): r is string => !!r);
+  return after.length && after.every((r) => before.has(r)) ? { ...revised, source: original.source } : revised;
+}
+
+function runAgent(deps: AgentDeps, request: string) {
+  const runner = new Runner({
+    modelProvider: new OpenAIProvider({ apiKey: deps.apiKey }),
+    model: deps.modelOverride ?? deps.model,
+    tracingDisabled: true,
+  });
+  return runner.run(buildAgent(deps), request, { maxTurns: 6 });
+}
+
 /** Run the agent and always come back with a valid widget (the fallback on any failure). */
 export async function requestWidget(
   request: string,
   deps: AgentDeps,
   newId: () => string,
-): Promise<{ widget: Widget; output: AgentOutput | null; error?: string }> {
+): Promise<{ widget: Widget; triggers: string[]; description: string | null; output: AgentOutput | null; error?: string }> {
   const id = newId();
   try {
-    const runner = new Runner({
-      modelProvider: new OpenAIProvider({ apiKey: deps.apiKey }),
-      model: deps.modelOverride ?? deps.model,
-      tracingDisabled: true,
-    });
-    const result = await runner.run(buildAgent(deps), request, { maxTurns: 6 });
-    const out = AgentOutputSchema.parse(result.finalOutput);
+    const out = AgentOutputSchema.parse((await runAgent(deps, request)).finalOutput);
+    const description = cleanDescription(out.description);
     if (out.kind === 'saved' && out.saved) {
       const saved = deps.library.find((s) => s.id === out.saved!.id);
       if (!saved) throw new Error(`unknown saved widget ${out.saved.id}`);
-      return { widget: withDefaults(fillParams(saved, id, JSON.parse(out.saved.paramsJson || '{}'))), output: out };
+      return {
+        widget: withDefaults(fillParams(saved, id, JSON.parse(out.saved.paramsJson || '{}'))),
+        triggers: cleanTriggers(out.triggers),
+        description,
+        output: out,
+      };
     }
     if (!out.widget) throw new Error('agent returned no widget');
-    return { widget: withDefaults(readerPages(toWidget(out.widget, { id }))), output: out };
+    const widget = withDefaults(readerPages(toWidget(out.widget, { id })));
+    return { widget, triggers: cleanTriggers(out.triggers, widget.title), description, output: out };
   } catch (e) {
-    return { widget: fallbackWidget(id, request), output: null, error: e instanceof Error ? e.message : String(e) };
+    return {
+      widget: fallbackWidget(id, request),
+      triggers: [],
+      description: null,
+      output: null,
+      error: e instanceof Error ? e.message : String(e),
+    };
   }
 }
+
+/**
+ * One agent pass over an unsaved studio draft. Anything that goes wrong — a model
+ * error, a widget that fails the schema — hands the caller its own draft back with
+ * the reason, so the studio never replaces a working preview with a broken one.
+ */
+export async function refineWidget(
+  original: Widget,
+  instruction: string,
+  deps: AgentDeps,
+): Promise<{ widget: Widget; triggers: string[]; description: string | null; error?: string }> {
+  try {
+    const out = AgentOutputSchema.parse((await runAgent({ ...deps, current: original, refine: true }, instruction)).finalOutput);
+    if (!out.widget) throw new Error(out.kind === 'saved' ? 'a refinement has to return the widget itself' : 'agent returned no widget');
+    // The id stays the draft's own: the studio keys its preview, its test requests and its save on it.
+    const widget = keepSource(original, withDefaults(readerPages(toWidget(out.widget, { id: original.id }))));
+    return { widget, triggers: cleanTriggers(out.triggers, widget.title), description: cleanDescription(out.description) };
+  } catch (e) {
+    return { widget: original, triggers: [], description: null, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
