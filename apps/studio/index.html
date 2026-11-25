@@ -19,14 +19,9 @@
         --action: var(--tg-theme-button-color, #2481cc);
         --on-action: var(--tg-theme-button-text-color, #ffffff);
         --danger: var(--tg-theme-destructive-text-color, #ff3b30);
-        /* The lens's own pixels, read off the simulator framebuffer: these are
-           LENS_GREEN[0…4] in packages/widget-spec, which the shared lens preview
-           imports. Keep them equal to it until the sketch is replaced by that. */
-        --lens-bg: #000000;
-        --lens-ink-1: #00b300;
-        --lens-ink-2: #00c500;
-        --lens-ink-3: #00e600;
-        --lens-ink-4: #00ff00;
+        /* --lens-ink-1…4 are the greens measured off the glass. main.ts sets them
+           from LENS_GREEN in packages/widget-spec, so the sketch and the lens
+           frame can't drift apart. */
       }
       * { -webkit-tap-highlight-color: transparent; }
       html, body { background: var(--bg); }
@@ -42,10 +37,8 @@
         font: 500 13px/18px system-ui; color: var(--text); }
       .tabs button[aria-selected="true"] { font-weight: 600; }
 
-      main { display: grid; gap: 12px; padding: 8px 16px calc(24px + env(safe-area-inset-bottom)); }
-      /* Create still renders its own buttons; keep them Telegram-shaped until it's rebuilt. */
-      main button:not(.btn):not(.more) { border: 0; border-radius: 8px; padding: 10px 14px;
-        background: var(--action); color: var(--on-action); font: 600 15px/20px system-ui; }
+      main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px;
+        padding: 8px 16px calc(24px + env(safe-area-inset-bottom)); }
 
       .card { background: var(--surface); border-radius: 10px; padding: 14px 16px; }
       .card-head { display: flex; align-items: flex-start; gap: 8px; }
@@ -105,12 +98,48 @@
       .muted { color: var(--text-2); }
       label { font-size: 15px; line-height: 20px; color: var(--section-label); }
       pre { white-space: pre-wrap; font: 12px/16px ui-monospace, monospace; background: var(--bg); padding: 8px; border-radius: 8px; }
-      .lens { width: 288px; height: 144px; background: var(--lens-bg); color: var(--lens-ink-3); font: 10px/13.5px ui-monospace, monospace;
-        white-space: pre; overflow: hidden; position: relative; border-radius: 12px; }
-      .lens div { position: absolute; left: 2px; right: 2px; overflow: hidden; }
+      /* The lens frame: the same black field the glass is, drawn by the shared
+         preview at the width of the card. */
+      .card.preview { padding: 12px; }
+      .lens-frame { position: relative; overflow: hidden; border-radius: 10px; background: #000; }
+      .lens-frame canvas { display: block; }
+      .skeleton-lens { aspect-ratio: 2 / 1; }
+      .skeleton-lens i { position: absolute; left: 6%; height: 8px; border-radius: 4px;
+        background: var(--lens-ink-2, #00c500); opacity: .45; animation: breathe 1.4s ease-in-out infinite; }
+      .skeleton-lens i:nth-child(2) { animation-delay: .2s; }
+      .skeleton-lens i:nth-child(3) { animation-delay: .35s; }
+      .skeleton-lens i:nth-child(4) { animation-delay: .1s; }
+      .skeleton-lens i:nth-child(5) { animation-delay: .25s; }
+      @keyframes breathe { 50% { opacity: .12; } }
+
+      .gestures { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+      .key { border: 0; border-radius: 8px; padding: 8px 12px; background: var(--bg); color: var(--text);
+        font: 600 15px/20px system-ui; }
+      .key:active { opacity: .65; }
+
+      .lead { margin: 0; font-size: 15px; line-height: 20px; color: var(--text-2); }
+      .field { display: block; }
+      .field + .field { margin-top: 14px; }
+      .field-label { display: block; margin-bottom: 6px; font: 600 13px/18px system-ui; letter-spacing: .3px;
+        text-transform: uppercase; color: var(--section-label); }
+      .field input { margin: 0; }
+      .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+      .chips .chip { border: 1px solid transparent; background: var(--bg); color: var(--text); font: 15px/20px system-ui; }
+      .chips .chip[aria-pressed="false"] { background: transparent; border-color: var(--separator); color: var(--text-2); }
+      .hint { margin: 8px 0 0; font-size: 13px; line-height: 18px; color: var(--text-2); }
+      .saved { margin: 12px 0 0; font-size: 15px; line-height: 20px; font-weight: 600; color: var(--accent); }
+      .spec summary { font-size: 13px; line-height: 18px; color: var(--text-2); }
+
+      /* Library card: the widget itself leads, at a fifth of the lens. */
+      .head { display: flex; gap: 12px; align-items: flex-start; }
+      .head-main { flex: 1; min-width: 0; }
+      .thumb { flex: none; overflow: hidden; border-radius: 8px; background: #000; }
+      .thumb canvas { display: block; }
+      .card[data-new] { animation: land 1.2s ease-out; }
+      @keyframes land { from { box-shadow: 0 0 0 2px var(--accent); } to { box-shadow: 0 0 0 2px transparent; } }
 
       @media (prefers-reduced-motion: reduce) {
-        .tab-pill, .skeleton span { transition: none; animation: none; }
+        .tab-pill, .skeleton span, .skeleton-lens i, .card[data-new] { transition: none; animation: none; }
       }
     </style>
   </head>

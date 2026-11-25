@@ -1,14 +1,17 @@
-import { renderPage, type SavedWidget, type Widget } from '@lod/widget-spec';
+import {
+  applyOp, CANVAS, drawLensPage, fillParams, glyph, hintVerb, HINT_ORDER, LENS_GREEN, LENS_TYPE, renderPage, withDefaults,
+  type Action, type Gesture, type GlyphName, type SavedWidget, type Widget,
+} from '@lod/widget-spec';
 
 /**
  * Telegram Mini App studio: Library, Create and Connections. Every request
  * carries Telegram's signed initData; the Worker checks it and only lets the
- * owner in. The Edit form and the lens-size preview are stretch goals; the
- * preview here is a rough sketch drawn from the same renderer as the lens.
+ * owner in.
  *
  * Shell: a segmented control switches screens, one screen title above it, the
  * single primary action per screen goes in Telegram's MainButton, and light
- * haptics mark tab changes (LENS-6 section 3).
+ * haptics mark tab changes (LENS-6 section 3). Create previews the drafted
+ * widget with the shared lens renderer and lets the user play it before saving.
  */
 
 const tg = window.Telegram?.WebApp;
@@ -18,6 +21,12 @@ tg?.expand();
 // The header and the page sit on secondary_bg, the same token the CSS uses.
 tg?.setHeaderColor?.('secondary_bg_color');
 tg?.setBackgroundColor?.('secondary_bg_color');
+
+// The lens greens have one source, packages/widget-spec/lens-style.ts, measured
+// off the glass. CSS reads them here so the skeleton frame draws the real ones.
+for (const level of [1, 2, 3, 4] as const) {
+  document.documentElement.style.setProperty(`--lens-ink-${level}`, LENS_GREEN[level]);
+}
 
 const app = document.getElementById('app')!;
 const titleEl = document.getElementById('screen-title')!;
@@ -64,7 +73,8 @@ function showMain(text: string, onClick: () => void) {
   if (!mb) return;
   if (mainHandler) mb.offClick(mainHandler);
   mainHandler = onClick;
-  mb.setParams({ text, is_visible: true });
+  mb.setParams({ text, is_visible: true, is_active: true });
+  mb.hideProgress();
   mb.onClick(onClick);
   mb.show();
 }
@@ -84,15 +94,6 @@ function errorCard(message: string, retry: () => void) {
   app.querySelector('[data-retry]')!.addEventListener('click', retry);
 }
 
-function lensSketch(w: Widget): string {
-  const p = renderPage(w);
-  const boxes = [
-    ...p.textObject.map((t) => `<div style="top:${t.yPosition / 2}px;height:${t.height / 2}px">${esc(t.content)}</div>`),
-    ...(p.listObject ?? []).map((l) => `<div style="top:${l.yPosition / 2}px;height:${l.height / 2}px">${l.itemContainer.itemName.map(esc).join('\n')}</div>`),
-  ];
-  return `<div class="lens">${boxes.join('')}</div>`;
-}
-
 // ---------- Library ----------
 /** The phrases worth showing: the widget's name is how you reach it anyway. */
 function sayPhrases(s: SavedWidget): string[] {
@@ -100,25 +101,35 @@ function sayPhrases(s: SavedWidget): string[] {
   return [...new Set(s.triggers.map((t) => t.trim()).filter(Boolean))].filter((t) => t.toLowerCase() !== name);
 }
 
-function widgetCard(s: SavedWidget): string {
+function widgetCard(s: SavedWidget, index: number, isNew: boolean): string {
   const say = sayPhrases(s);
   return `
-    <div class="card">
-      <div class="card-head">
-        <h2>${esc(s.name)}</h2>
-        <span class="menu-wrap">
-          <button class="more" data-more aria-label="More actions for ${esc(s.name)}" aria-haspopup="true">⋯</button>
-          <span class="menu" role="menu" hidden><button role="menuitem" data-delete="${esc(s.id)}">Delete</button></span>
-        </span>
+    <div class="card"${isNew ? ' data-new' : ''}>
+      <div class="head">
+        <div class="thumb" data-thumb="${index}"></div>
+        <div class="head-main">
+          <div class="card-head">
+            <h2>${esc(s.name)}</h2>
+            <span class="menu-wrap">
+              <button class="more" data-more aria-label="More actions for ${esc(s.name)}" aria-haspopup="true">⋯</button>
+              <span class="menu" role="menu" hidden><button role="menuitem" data-delete="${esc(s.id)}">Delete</button></span>
+            </span>
+          </div>
+          <p class="meta">${esc(s.description)}</p>
+        </div>
       </div>
       ${say.length ? `<div class="say"><span class="say-label">Say</span>${say.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}
-      <p class="meta">${esc(s.description)}</p>
       <div class="actions"><button class="btn primary" data-send="${esc(s.id)}">Send to glasses</button></div>
       <p class="err" hidden></p>
     </div>`;
 }
 
+/** Each card leads with the lens itself, drawn by the shared preview at thumbnail size. */
+const THUMB_SCALE = 0.2;
+
 async function library() {
+  const isNew = justSaved;
+  justSaved = null;
   app.innerHTML = skeleton(2);
   try {
     const saved = await api<SavedWidget[]>('/saved');
@@ -132,7 +143,16 @@ async function library() {
       showMain('Try this example', () => openCreate('12-minute pasta timer'));
       return;
     }
-    app.innerHTML = saved.map(widgetCard).join('');
+    app.innerHTML = saved.map((s, i) => widgetCard(s, i, s.id === isNew)).join('');
+    app.querySelectorAll<HTMLElement>('[data-thumb]').forEach((el) => {
+      const s = saved[Number(el.dataset.thumb)];
+      if (!s) return;
+      try {
+        drawLensPage(renderPage(fillParams(s, s.id)), el, THUMB_SCALE);
+      } catch {
+        el.remove();
+      }
+    });
     app.querySelectorAll<HTMLButtonElement>('[data-send]').forEach((b) => b.addEventListener('click', async () => {
       const err = b.closest('.card')!.querySelector<HTMLElement>('.err')!;
       b.disabled = true;
@@ -178,42 +198,332 @@ async function library() {
 }
 
 // ---------- Create ----------
+type DraftResponse = { widget: Widget; error?: string };
+
+/** Ops applyOp can run on the phone; item.open and plugin.call only run on the backend. */
+const LOCAL_OPS = new Set<Action['op']>([
+  'timer.pause', 'timer.resume', 'timer.cancel', 'timer.add',
+  'item.toggle', 'counter.add', 'counter.undo', 'page.next', 'page.prev',
+]);
+
+const GESTURE_GLYPH: Record<Gesture, GlyphName> = {
+  press: 'press', swipeUp: 'swipeUp', swipeDown: 'swipeDown', doublePress: 'doublePress',
+};
+
+/** The saved widget the library should call attention to after a save. */
+let justSaved: string | null = null;
+/** Runs when Create is left: clears its clock and its resize listener. */
+let createCleanup: (() => void) | null = null;
+
+/** A name in the words the person used, not the widget's title lowercased. */
+function spokenName(description: string): string {
+  const first = description.split(/[,.;\n]/)[0]!.trim();
+  let cut = first.length > 40 ? first.slice(0, 40).replace(/\s+\S*$/, '') : first;
+  // Don't leave a dangling "the" or "for" where the name was cut.
+  cut = cut.replace(/\s+(the|a|an|of|for|to|and|in|on|with|my|that|at)$/i, '');
+  return cut.charAt(0).toUpperCase() + cut.slice(1);
+}
+
+/**
+ * Other ways to ask for this widget. The name already routes to it, and the
+ * library shows this list under "Say", so the name and its duplicates stay out.
+ */
+function suggestTriggers(w: Widget, name: string): string[] {
+  const taken = new Set([name.toLowerCase(), w.title.trim().toLowerCase()]);
+  const out: string[] = [];
+  const add = (phrase: string) => {
+    const key = phrase.trim().toLowerCase();
+    if (!key || taken.has(key) || out.some((p) => p.toLowerCase() === key)) return;
+    out.push(phrase.trim());
+  };
+  const byType: Record<Widget['type'], string[]> = {
+    countdown: ['start the timer'],
+    checklist: ['show my checklist', 'what’s left to do'],
+    list: ['show my list', 'what’s on my list'],
+    counter: ['keep score', 'new game'],
+    reader: ['show it again'],
+    text: ['show it again'],
+  };
+  const sec = w.countdown?.durationSec ?? 0;
+  if (w.type === 'countdown' && sec > 0) add(sec % 60 === 0 ? `${sec / 60} minute timer` : `${sec} second timer`);
+  byType[w.type].forEach(add);
+  return out.slice(0, 4);
+}
+
+/** What went wrong, in plain words a person can act on. */
+function draftReason(error: string): string {
+  if (/rate|quota|429|too many/i.test(error)) return 'Too many drafts at once. Wait a minute, then try again.';
+  if (/timeout|timed out|abort/i.test(error)) return 'The draft took too long and gave up.';
+  if (/fetch|network|HTTP 5/i.test(error)) return "The studio couldn't reach the drafter.";
+  return "It didn't come back as something your glasses can show.";
+}
+
+/** A lens frame with nothing in it yet, in the glass's own greens. */
+const lensSkeleton = () => `
+  <div class="card preview">
+    <div class="lens-frame skeleton-lens" role="img" aria-label="Drafting">
+      <i style="top:9%;width:46%"></i><i style="top:36%;width:60%"></i>
+      <i style="top:52%;width:48%"></i><i style="top:68%;width:54%"></i>
+      <i style="bottom:11%;width:32%"></i>
+    </div>
+  </div>`;
+
 function create() {
   app.innerHTML = `
-    <p>Describe the widget. The same agent drafts it, with room for longer lists and custom gestures.</p>
-    <textarea id="desc" rows="4" placeholder="game night scorer, 4 players, first to 10 wins"></textarea>
-    <button id="draft">Draft it</button>
+    <p class="lead">Say what you want on your glasses. You'll see it working before you save it.</p>
+    <textarea id="desc" rows="3" placeholder="Game night scorer, 4 players, first to 10 wins"></textarea>
     <div id="result"></div>`;
-  document.getElementById('draft')!.addEventListener('click', async () => {
-    const description = (document.getElementById('desc') as HTMLTextAreaElement).value.trim();
-    if (!description) return;
-    const out = document.getElementById('result')!;
-    out.innerHTML = '<p class="muted">Drafting...</p>';
-    try {
-      const { widget, error } = await api<{ widget: Widget; error?: string }>('/draft', { method: 'POST', body: JSON.stringify({ description }) });
-      out.innerHTML = `
-        ${error ? `<p class="muted">The agent couldn't build that (${esc(error)}).</p>` : ''}
-        <p>${lensSketch(widget)}</p>
-        <label>Name <input id="name" value="${esc(widget.title.toLowerCase())}" /></label>
-        <label>Trigger phrases, comma separated <input id="triggers" placeholder="start game night" /></label>
-        <button id="save">Save</button>
-        <details><summary class="muted">Spec</summary><pre>${esc(JSON.stringify(widget, null, 2))}</pre></details>`;
-      document.getElementById('save')!.addEventListener('click', async () => {
-        const { id: _id, ...spec } = widget;
-        const name = (document.getElementById('name') as HTMLInputElement).value.trim();
-        const triggers = (document.getElementById('triggers') as HTMLInputElement).value.split(',').map((t) => t.trim()).filter(Boolean);
-        try {
-          await api('/saved', { method: 'POST', body: JSON.stringify({ name, triggers, description, params: [], spec }) });
-          haptic.success();
-          void library();
-        } catch (e) {
-          errorCard(why(e, 'save it'), () => void create());
-        }
-      });
-    } catch (e) {
-      out.innerHTML = `<p class="err">${esc(why(e, 'draft the widget'))}</p>`;
+  const desc = document.getElementById('desc') as HTMLTextAreaElement;
+  const out = document.getElementById('result')!;
+  let widget: Widget | null = null;
+  let draftWidget: Widget | null = null;
+  let description = '';
+  let selected = 0;
+  let tick: number | undefined;
+  let saving = false;
+
+  const stopTick = () => {
+    if (tick !== undefined) window.clearInterval(tick);
+    tick = undefined;
+  };
+
+  function draw() {
+    const host = app.querySelector<HTMLElement>('#lens-host');
+    if (!host || !widget) return;
+    drawLensPage(renderPage(widget), host, host.clientWidth / CANVAS.width, selected);
+  }
+
+  /** A key in the lens's own gesture vocabulary, naming what it does to this widget. */
+  function keyLabel(g: Gesture, action: Action, w: Widget): string {
+    const mark = esc(glyph(GESTURE_GLYPH[g]));
+    if (action.op === 'counter.add') {
+      const counter = w.counters?.find((c) => c.id === action.counterId);
+      if (counter) {
+        const label = counter.label.length > 18 ? `${counter.label.slice(0, 18)}…` : counter.label;
+        return `${mark} ${esc(label)} ${action.delta > 0 ? '+' : ''}${action.delta}`;
+      }
     }
-  });
+    const verb = action.op === 'timer.pause' && w.countdown?.paused ? 'resume' : hintVerb(action);
+    return `${mark} ${esc(verb)}`;
+  }
+
+  /** The gesture row and what to say about gestures this preview can't run. */
+  function metaHtml(w: Widget): string {
+    const bound = withDefaults(w).bindings;
+    const buttons = HINT_ORDER.map((g) => {
+      const action = bound[g];
+      if (!action || !LOCAL_OPS.has(action.op)) return '';
+      return `<button class="key" data-gesture="${g}">${keyLabel(g, action, w)}</button>`;
+    }).join('');
+    const rows = w.type === 'checklist' || w.type === 'list' ? '<p class="hint">Tap a row to move the highlight.</p>' : '';
+    const none = buttons ? '' : '<p class="hint">This one just shows what you asked for.</p>';
+    return `${buttons ? `<div class="gestures">${buttons}</div>` : ''}${none}${rows}`;
+  }
+
+  function refreshMeta() {
+    const meta = document.getElementById('lens-meta');
+    if (meta && widget) meta.innerHTML = metaHtml(widget);
+  }
+
+  /** Put the new card under the sticky header, so the lens is what the person sees. */
+  function reveal(card: Element | null) {
+    if (!card) return;
+    const quiet = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: card.getBoundingClientRect().top + window.scrollY - 96, behavior: quiet ? 'auto' : 'smooth' });
+  }
+
+  function showResult(drafted: Widget, text: string) {
+    draftWidget = withDefaults(drafted);
+    widget = draftWidget;
+    selected = widget.selected ?? 0;
+    const name = spokenName(text);
+    const phrases = suggestTriggers(widget, name);
+    out.innerHTML = `
+      <div class="card preview">
+        <div class="lens-frame" role="img" aria-label="How ${esc(widget.title)} looks on your glasses"><div id="lens-host"></div></div>
+        <div id="lens-meta">${metaHtml(widget)}</div>
+      </div>
+      <div class="card form">
+        <label class="field" for="name">
+          <span class="field-label">Name</span>
+          <input id="name" maxlength="40" autocomplete="off" value="${esc(name)}" />
+        </label>
+        ${phrases.length ? `<div class="field">
+          <span class="field-label">Say</span>
+          <div class="chips">${phrases.map((p) => `<button class="chip" type="button" data-phrase="${esc(p)}" aria-pressed="true">${esc(p)}</button>`).join('')}</div>
+          <p class="hint">Tap a phrase to leave it out.</p>
+        </div>` : ''}
+        <div class="actions"><button class="btn" type="button" data-restart>Start over</button></div>
+        <p class="saved" id="saved" role="status" hidden></p>
+        <p class="err" id="save-err" hidden></p>
+      </div>
+      <details class="spec"><summary>JSON</summary><pre>${esc(JSON.stringify(widget, null, 2))}</pre></details>`;
+    draw();
+    stopTick();
+    if (widget.type === 'countdown') tick = window.setInterval(draw, 1000);
+
+    const nameInput = document.getElementById('name') as HTMLInputElement;
+    const label = () => {
+      const n = nameInput.value.trim();
+      const short = n.length > 26 ? `${n.slice(0, 26).trimEnd()}…` : n;
+      tg?.MainButton.setParams({ text: n ? `Save as ${short}` : 'Save', is_active: Boolean(n) });
+    };
+    nameInput.addEventListener('input', label);
+    showMain('Save', () => void save());
+    label();
+    reveal(out.querySelector('.card'));
+  }
+
+  function showFailure(reason: string) {
+    widget = null;
+    draftWidget = null;
+    stopTick();
+    haptic.error();
+    out.innerHTML = `
+      <div class="card">
+        <h2>Couldn't build that</h2>
+        <p class="meta">${esc(reason)}</p>
+        <p class="hint">Try rephrasing it: one job, said the way you'd say it out loud.</p>
+      </div>`;
+    showMain('Draft it', () => void run());
+    reveal(out.querySelector('.card'));
+  }
+
+  async function run() {
+    const text = desc.value.trim();
+    if (!text) {
+      haptic.error();
+      desc.focus();
+      return;
+    }
+    description = text;
+    widget = null;
+    stopTick();
+    out.innerHTML = lensSkeleton();
+    hideMain();
+    const stop = new AbortController();
+    const giveUp = window.setTimeout(() => stop.abort(), 45_000);
+    try {
+      const { widget: drafted, error } = await api<DraftResponse>('/draft', {
+        method: 'POST',
+        body: JSON.stringify({ description: text }),
+        signal: stop.signal,
+      });
+      // The backend hands back a placeholder titled "Couldn't build that" when it
+      // fails; that must never reach the screen as a widget someone can save.
+      if (error || !drafted || /^couldn't build that/i.test(drafted.title)) {
+        showFailure(draftReason(error ?? 'no widget'));
+        return;
+      }
+      showResult(drafted, text);
+    } catch (e) {
+      showFailure(stop.signal.aborted ? 'The draft took too long and gave up.' : why(e, 'draft the widget'));
+    } finally {
+      window.clearTimeout(giveUp);
+    }
+  }
+
+  async function save() {
+    if (!widget || saving) return;
+    const nameInput = document.getElementById('name') as HTMLInputElement;
+    const name = nameInput.value.trim();
+    if (!name) {
+      haptic.error();
+      nameInput.focus();
+      return;
+    }
+    const triggers = [...app.querySelectorAll<HTMLButtonElement>('[data-phrase][aria-pressed="true"]')].map((b) => b.dataset.phrase!);
+    const { id: _id, ...spec } = widget;
+    saving = true;
+    tg?.MainButton.showProgress();
+    try {
+      const saved = await api<SavedWidget>('/saved', { method: 'POST', body: JSON.stringify({ name, triggers, description, params: [], spec }) });
+      haptic.success();
+      justSaved = saved.id;
+      const note = document.getElementById('saved');
+      if (note) {
+        note.textContent = 'Saved. Opening your widgets…';
+        note.hidden = false;
+      }
+      tg?.MainButton.setParams({ text: 'Saved', is_active: false });
+      window.setTimeout(() => show('library'), 900);
+    } catch (e) {
+      saving = false;
+      tg?.MainButton.hideProgress();
+      haptic.error();
+      const err = document.getElementById('save-err');
+      if (err) {
+        err.textContent = why(e, 'save it');
+        err.hidden = false;
+      }
+    }
+  }
+
+  // One delegated handler: the gesture row is redrawn as the widget changes state.
+  function onGesture(e: Event) {
+    const canvas = (e.target as HTMLElement).closest<HTMLCanvasElement>('#lens-host canvas');
+    if (canvas && (widget?.type === 'checklist' || widget?.type === 'list')) {
+      const list = renderPage(widget).listObject?.[0];
+      const rows = list?.itemContainer.itemName.length ?? 0;
+      if (!list || !rows) return;
+      const rect = canvas.getBoundingClientRect();
+      const y = ((e as MouseEvent).clientY - rect.top) / (rect.height / CANVAS.height);
+      const top = list.yPosition + Math.max(0, (list.height - rows * LENS_TYPE.rowHeight) / 2);
+      const row = Math.floor((y - top) / LENS_TYPE.rowHeight);
+      if (row < 0 || row >= rows) return;
+      selected = row;
+      widget = { ...widget, selected: row };
+      draw();
+      return;
+    }
+    const chip = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-phrase]');
+    if (chip) {
+      chip.setAttribute('aria-pressed', chip.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+      return;
+    }
+    if ((e.target as HTMLElement).closest('[data-restart]')) {
+      widget = null;
+      draftWidget = null;
+      stopTick();
+      out.innerHTML = '';
+      showMain('Draft it', () => void run());
+      desc.focus();
+      return;
+    }
+    const button = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-gesture]');
+    if (!button || !widget) return;
+    const action = withDefaults(widget).bindings[button.dataset.gesture as Gesture];
+    if (!action) return;
+    const result = applyOp(widget, action);
+    if (result.closed || !result.widget) {
+      // Cancelling closes the widget on the glasses; start the preview over.
+      widget = draftWidget;
+      selected = 0;
+      draw();
+      refreshMeta();
+      document.getElementById('lens-meta')?.insertAdjacentHTML(
+        'beforeend',
+        '<p class="hint">That closes it on your glasses, so the preview started over.</p>',
+      );
+      return;
+    }
+    widget = result.widget;
+    selected = widget.selected ?? selected;
+    draw();
+    refreshMeta();
+  }
+  app.addEventListener('click', onGesture);
+
+  const redraw = () => draw();
+  window.addEventListener('resize', redraw);
+  createCleanup = () => {
+    stopTick();
+    app.removeEventListener('click', onGesture);
+    window.removeEventListener('resize', redraw);
+  };
+
+  showMain('Draft it', () => void run());
+  desc.focus();
 }
 
 // ---------- Connections ----------
@@ -357,6 +667,10 @@ function show(id: TabId) {
     b.tabIndex = on ? 0 : -1;
   }
   if (!first) haptic.tab();
+  if (createCleanup) {
+    createCleanup();
+    createCleanup = null;
+  }
   hideMain();
   window.scrollTo(0, 0);
   void TABS[id].render();
