@@ -43,6 +43,8 @@ export const HINTS = {
    * in the same turn, so the row cannot be pressed twice; the band names what went.
    */
   gone: (name: string): Hint => ({ text: fit(LIBRARY_RESULT.gone(name)), color: BRIGHTNESS.content }),
+  /** The library route answered something the lens cannot map: said out loud, not drawn as an empty list. */
+  unreadable: (): Hint => ({ text: fit(LIBRARY_RESULT.unreadable), color: BRIGHTNESS.content }),
   /**
    * A widget that is open heard something it has no action for. It stays as it is:
    * a widget never silently becomes a different widget.

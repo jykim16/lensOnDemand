@@ -189,6 +189,12 @@ export const HOME_HINT_ROWS = `${GLYPHS.swipeUp.glyph} ${GLYPHS.swipeDown.glyph}
  */
 export const LIBRARY_RESULT = {
   gone: (name: string) => `${GLYPHS.error.glyph} ${name} is gone`,
+  /**
+   * The library could not be read: the route answered something the lens cannot map.
+   * Home keeps the rows it has rather than drawing an empty list, because "nothing is
+   * saved" is something the wearer did and this is something that broke.
+   */
+  unreadable: `${GLYPHS.error.glyph} couldn't read your saved widgets`,
 } as const;
 
 /** Time's up: 1 Hz between focal and chrome for 10 s, then steady focal. Never 0, so the digits stay readable. */

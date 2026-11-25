@@ -109,6 +109,11 @@ describe('idle', () => {
     }
   });
 
+  it('says the library could not be read, so it cannot be mistaken for an empty one', () => {
+    expect(HINTS.unreadable().text).toBe(fitWords(LIBRARY_RESULT.unreadable, INNER_W));
+    expect(HINTS.unreadable().text).toContain("couldn't read your saved widgets");
+  });
+
   it('names a widget the library no longer has, in the refused grammar', () => {
     expect(HINTS.gone('agenda').text).toBe(fitWords(LIBRARY_RESULT.gone('agenda'), INNER_W));
     expect(HINTS.gone('agenda').text).toContain(`${glyphFor('error')} agenda is gone`);

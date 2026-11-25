@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { homeRows, withDefaults, WidgetSchema, type Widget } from '@lod/widget-spec';
-import { libraryFrom, loadHome, moveBorder, openBordered, withLibrary, type Home, type LibraryApi } from '../src/library.js';
+import {
+  libraryFrom, LibraryPayloadError, loadHome, moveBorder, openBordered, withLibrary, type Home, type LibraryApi,
+} from '../src/library.js';
 import { ApiError } from '../src/net.js';
 
 const widget = (id: string): Widget => withDefaults(WidgetSchema.parse({
@@ -30,11 +32,22 @@ describe('the home payload', () => {
     expect(rows).toEqual([{ id: 'w1', name: 'groceries' }]);
   });
 
-  it('takes a bare array, and gives an empty library for a payload it cannot read', () => {
+  it('takes a bare array, and an empty one is a wearer with nothing saved', () => {
     expect(libraryFrom([{ id: 'w1', name: 'groceries' }])).toEqual([{ id: 'w1', name: 'groceries' }]);
     expect(libraryFrom({ widgets: [{ id: 'w1', name: 'tag' }] })).toEqual([{ id: 'w1', name: 'tag' }]);
-    expect(libraryFrom({ nope: 1 })).toEqual([]);
-    expect(libraryFrom(null)).toEqual([]);
+    expect(libraryFrom({ rows: [] })).toEqual([]);
+  });
+
+  it('fails loudly on a payload it cannot map, so a broken route never looks like an empty library', () => {
+    // No list at all: the route answered something else.
+    expect(() => libraryFrom({ nope: 1 })).toThrow(LibraryPayloadError);
+    expect(() => libraryFrom(null)).toThrow(LibraryPayloadError);
+    expect(() => libraryFrom('rows')).toThrow(LibraryPayloadError);
+    // A list whose field names moved: rows arrived, none of them is a row.
+    expect(() => libraryFrom({ rows: [{ key: 'w1', title: 'groceries' }] })).toThrow(LibraryPayloadError);
+    // And it surfaces from the refresh rather than being swallowed into an empty home.
+    return expect(loadHome({ saved: async () => ({ rows: [{ key: 'w1', title: 'x' }] }) }, home([])))
+      .rejects.toThrow(LibraryPayloadError);
   });
 
   it('caps a long library at twenty rows when drawing it', () => {

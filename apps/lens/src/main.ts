@@ -7,7 +7,7 @@ import {
 } from '@lod/widget-spec';
 import { EvenDisplay, IMAGE_BUDGET_MS, PreviewDisplay, type Display, type LensInput } from './display.js';
 import { ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, IDLE_ROTATE_MS, type Hint } from './hints.js';
-import { loadHome, moveBorder, openBordered, type Home } from './library.js';
+import { LibraryPayloadError, loadHome, moveBorder, openBordered, type Home } from './library.js';
 import { GestureHold } from './hold.js';
 import { api, deviceToken, LensSocket, type Down, type WidgetResponse } from './net.js';
 import { pageFor } from './selection.js';
@@ -220,13 +220,18 @@ async function drawHome() {
   restartTicker();
 }
 
-/** Re-read the library. A failure is not the wearer's problem: the rows they have still work. */
+/**
+ * Re-read the library. A route that did not answer leaves the rows the wearer has
+ * working; a route that answered something unmappable says so, because an empty home
+ * would look like a wearer with nothing saved.
+ */
 async function reloadLibrary(remember?: string | null) {
   try {
     home = await loadHome(api, home, remember);
     await drawHome(); // no-op while a widget is on glass
   } catch (e) {
     status(`library: ${e instanceof Error ? e.message : e}`);
+    if (e instanceof LibraryPayloadError && !widget) hints.flash(HINTS.unreadable(), ERROR_MS);
   }
 }
 

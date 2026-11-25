@@ -13,20 +13,30 @@ import { ApiError } from './net.js';
 export type Home = HomeState;
 
 /**
+ * A home payload the lens cannot read at all. It is thrown rather than answered with
+ * an empty library, because an empty library and a broken route have to look different
+ * to a wearer who cannot see either one's cause.
+ */
+export class LibraryPayloadError extends Error {}
+
+/**
  * The library out of a home payload: `{ id, name }` rows, whichever way the route
- * wraps them. A row without both is not a row, so it is dropped rather than drawn
- * as an empty line the wearer cannot press.
+ * wraps them. A row without both is not a row, so it is dropped rather than drawn as
+ * a blank line the wearer cannot press; a payload that carries rows and none of them
+ * mappable is a route whose shape moved, not a wearer with nothing saved.
  */
 export function libraryFrom(payload: unknown): HomeRow[] {
   const wrapped = payload as { rows?: unknown; widgets?: unknown } | null;
   const list = Array.isArray(payload) ? payload : wrapped?.rows ?? wrapped?.widgets;
-  if (!Array.isArray(list)) return [];
-  return list.flatMap((raw) => {
+  if (!Array.isArray(list)) throw new LibraryPayloadError('the home route sent no list of saved widgets');
+  const rows = list.flatMap((raw) => {
     const row = raw as { id?: unknown; name?: unknown } | null;
     const id = typeof row?.id === 'string' ? row.id : '';
     const name = typeof row?.name === 'string' ? row.name.trim() : '';
     return id && name ? [{ id, name }] : [];
   });
+  if (list.length && !rows.length) throw new LibraryPayloadError('the home rows are not { id, name }');
+  return rows;
 }
 
 /**
