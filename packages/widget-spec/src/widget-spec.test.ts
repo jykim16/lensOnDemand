@@ -125,16 +125,14 @@ describe('scored lists', () => {
     const lines = body.content.split('\n');
     expect(body.content).toContain('Ana');
     const flat = (line: string) => line.replace(/\s+/g, ' ');
-    expect(flat(lines[0]!)).toBe('› 0 Ana');
-    expect(flat(lines[3]!).trim()).toBe('21 Dev');
+    // A score is a value compared across rows, so the label leads and the score sits
+    // right-aligned at the row's end (§4.3).
+    expect(flat(lines[0]!)).toBe('› Ana 0');
+    expect(flat(lines[3]!).trim()).toBe('Dev 21');
     for (const line of lines) expect(getTextWidth(line)).toBeLessThanOrEqual(INNER_W);
-    // Every label starts at the same x, so the scores read down the panel. Space-quantised,
-    // so the columns agree to within one space.
-    const labelX = lines.map((line) => {
-      const label = line.replace(/^[\s›]*[\d—]+\s+/, '');
-      return getTextWidth(line.slice(0, line.length - label.length));
-    });
-    for (const x of labelX) expect(Math.abs(x - labelX[0]!)).toBeLessThanOrEqual(getTextWidth(' '));
+    // Every score's right edge sits on the same column, within one space.
+    const ends = lines.map((line) => getTextWidth(line));
+    for (const end of ends) expect(Math.abs(end - ends[0]!)).toBeLessThanOrEqual(getTextWidth(' '));
     expect(renderPage(w).textObject.find((t) => t.containerName === 'hint')?.content).toBe('tap +1  ·  2× -1');
   });
 
@@ -146,7 +144,7 @@ describe('scored lists', () => {
     const page = renderPage(once);
     expect(page.itemOrder).toEqual([0, 1, 2, 3]);
     const cleo = page.textObject.find((t) => t.containerName === 'body')!.content.split('\n')[2]!;
-    expect(cleo.replace(/\s+/g, ' ')).toBe('› 1 Cleo');
+    expect(cleo.replace(/\s+/g, ' ')).toBe('› Cleo 1');
     expect(rowToItem(once, 0)).toBe(0);
   });
 
@@ -168,7 +166,7 @@ describe('scored lists', () => {
     expect(isScoredList(inbox)).toBe(false);
   });
 
-  it('truncates a long label beside its count, and leaves the number whole', () => {
+  it('keeps the number whole beside a long label, on one row', () => {
     const long = {
       ...four(),
       items: [
@@ -177,9 +175,10 @@ describe('scored lists', () => {
       ],
     };
     const rows = renderPage(long).textObject.find((t) => t.containerName === 'body')!.content.split('\n');
-    expect(rows[0]!.replace(/\s+/g, ' ')).toMatch(/^› 12 a label/);
-    expect(rows[0]!.endsWith('…')).toBe(true);
-    expect(rows[1]!.trim()).toBe('3 Ana');
+    // The label leads and the count sits whole at the row's end; nothing wraps to a second line.
+    expect(rows[0]!.replace(/\s+/g, ' ')).toMatch(/^› a label/);
+    expect(rows[0]!.replace(/\s+/g, ' ')).toMatch(/ 12$/);
+    expect(rows[1]!.replace(/\s+/g, ' ').trim()).toBe('Ana 3');
     for (const row of rows) expect(getTextWidth(row)).toBeLessThanOrEqual(INNER_W);
   });
 

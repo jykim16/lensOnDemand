@@ -83,8 +83,9 @@ describe('loading draws start-state data, never a skeleton', () => {
     // format's own hole rather than a zero it invented.
     const loading = rows(list({ state: 'loading' })).map(flat);
     expect(loading).toHaveLength(2);
-    expect(loading[0]).toBe(`› ${DATA_PLACEHOLDER} invoice`);
-    expect(loading[1]).toBe(`${DATA_PLACEHOLDER} receipt`);
+    // A score is a value compared across rows, so its cell sits at the row's end.
+    expect(loading[0]).toBe(`› invoice ${DATA_PLACEHOLDER}`);
+    expect(loading[1]).toBe(`receipt ${DATA_PLACEHOLDER}`);
   });
 
   it('draws a checklist’s marks from its definition, with nothing to load', () => {

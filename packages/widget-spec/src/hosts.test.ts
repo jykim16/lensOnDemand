@@ -49,7 +49,12 @@ const cafes = (): Widget => widget({
 
 const bodyOf = (w: Widget): string => renderPage(w, now).textObject.find((t) => t.containerName === 'body')!.content;
 const lines = (w: Widget): string[] => bodyOf(w).split('\n');
-const labels = (w: Widget): string[] => lines(w).map((line) => line.replace(/^[\s›]*[^\s]*\s+/, ''));
+/**
+ * Row labels, whichever side the cell sits on (§4.3: a marker leads, a value trails).
+ * The mark for the border and the cell are stripped; the label is what is left.
+ */
+const checklistLabels = (w: Widget): string[] => lines(w).map((line) => line.replace(/^[\s›]*[●○]\s+/, ''));
+const scoreLabels = (w: Widget): string[] => lines(w).map((line) => line.replace(/^[\s›]+/, '').replace(/\s+\d+$/, ''));
 const flat = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 describe('the host is chosen by what a click does', () => {
@@ -99,13 +104,13 @@ describe('density: seven lines where a firmware list holds five', () => {
     const ninth = applyOp(nine(), { op: 'selection.move', delta: 8 }).widget!;
     // Seven rows every time, whole ones, with the border on the row the wearer moved to.
     expect(lines(eight)).toHaveLength(7);
-    expect(labels(eight)[6]).toBe('lemons');
+    expect(checklistLabels(eight)[6]).toBe('lemons');
     expect(lines(eight)[6]!.startsWith('›')).toBe(true);
-    expect(labels(eight)[0]).toBe('milk'); // the window slid, nothing was cut off
+    expect(checklistLabels(eight)[0]).toBe('milk'); // the window slid, nothing was cut off
     const hintEight = renderPage(eight, now).textObject.find((t) => t.containerName === 'hint')!.content;
     expect(hintEight).toContain('▲');
     expect(hintEight).toContain('▼');
-    expect(labels(ninth)[6]).toBe('coffee');
+    expect(checklistLabels(ninth)[6]).toBe('coffee');
     expect(renderPage(ninth, now).textObject.find((t) => t.containerName === 'hint')!.content).not.toContain('▼');
   });
 
@@ -125,7 +130,7 @@ describe('a click changes one row in place, and nothing moves', () => {
     // into the done block, so the order changed under the wearer (itemOrder was [1,3,0,2]).
     expect(itemOrder(before)).toEqual([0, 1, 2, 3, 4, 5, 6]);
     expect(itemOrder(after)).toEqual(itemOrder(before));
-    expect(labels(after)).toEqual(['eggs', 'milk', 'basil', 'garlic', 'sourdough loaf', 'olive oil', 'tomatoes']);
+    expect(checklistLabels(after)).toEqual(['eggs', 'milk', 'basil', 'garlic', 'sourdough loaf', 'olive oil', 'tomatoes']);
   });
 
   it('keeps the border on the row the wearer was on, and changes only the row they clicked', () => {
@@ -144,9 +149,10 @@ describe('a click changes one row in place, and nothing moves', () => {
   it('does the same for a score, on a board that used to reorder itself', () => {
     const before = gameNight();
     const after = applyOp(before, { op: 'value.next' }).widget!;
-    expect(labels(after!)).toEqual(['priya', 'sam', 'alex', 'jonathan']);
-    expect(flat(lines(after!)[1]!)).toBe('› 10 sam');
-    expect(flat(lines(after!)[0]!)).toBe('12 priya');
+    expect(scoreLabels(after!)).toEqual(['priya', 'sam', 'alex', 'jonathan']);
+    // A score is a value compared across rows, so it sits right-aligned at the row's end.
+    expect(flat(lines(after!)[1]!).replace(/ +10$/, ' 10')).toBe('› sam 10');
+    expect(flat(lines(after!)[0]!).replace(/ +12$/, ' 12')).toBe('priya 12');
     expect(after!.selected).toBe(1);
   });
 });
