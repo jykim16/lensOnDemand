@@ -13,6 +13,25 @@ export type SttSession = {
   close(): void;
 };
 
+/**
+ * Forwards lens mic frames to the STT session in arrival order. Under
+ * compatibility_date 2026-11-01 a server WebSocket left at binaryType 'blob'
+ * delivers Blobs, and WebSocket.send(blob) sends the text "[object Blob]",
+ * so any Blob is read to bytes first.
+ */
+export function audioPipe() {
+  let chain: Promise<void> = Promise.resolve();
+  return {
+    push(stt: SttSession | null, data: ArrayBuffer | Blob) {
+      if (!stt) return;
+      chain = chain.then(async () => {
+        try { stt.send(data instanceof Blob ? await data.arrayBuffer() : data); } catch { /* session closed */ }
+      });
+    },
+    drained: () => chain,
+  };
+}
+
 export async function openDeepgram(apiKey: string, model: string): Promise<SttSession> {
   const params = new URLSearchParams({
     model, encoding: 'linear16', sample_rate: '16000', channels: '1', smart_format: 'true', punctuate: 'true',
