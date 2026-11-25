@@ -65,11 +65,13 @@ export function expired(w: Widget, now = Date.now()): Widget | null {
 /**
  * The row that asks the source again (§2: "menu, voice `refresh`, or reopening"). It is
  * appended last so every authored row keeps the id the wearer learned, and a widget
- * with nothing to ask gets none: it would be a row that runs nothing.
+ * with nothing to ask gets none: it would be a row that runs nothing. Lowercase, because
+ * the menu's capitalised words are the three lifecycle constants and a data action
+ * belongs to the widget, which speaks in its own voice.
  */
 export function withRefreshRow(w: Widget): Widget {
   if (!w.source) return w;
   const menu = w.menu ?? [];
   if (menu.some((m) => m.action.op === 'data.refresh') || menu.length >= LIMITS.menuItems) return w;
-  return { ...w, menu: [...menu, { label: 'Refresh', action: { op: 'data.refresh' } }] };
+  return { ...w, menu: [...menu, { label: 'refresh', action: { op: 'data.refresh' } }] };
 }
