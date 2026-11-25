@@ -75,8 +75,11 @@
       .more { border: 0; background: transparent; color: var(--text-2); font: 20px/22px system-ui; padding: 0 6px; }
       .menu { position: absolute; right: 0; top: 26px; z-index: 5; min-width: 168px; padding: 4px;
         background: var(--surface); border: 1px solid var(--separator); border-radius: 10px; }
-      .menu button { display: block; width: 100%; padding: 9px 10px; border: 0; border-radius: 6px; background: transparent;
+      .menu button { display: block; width: 100%; padding: 11px 12px; border: 0; border-radius: 6px; background: transparent;
         color: var(--danger); font: 17px/22px system-ui; text-align: left; }
+      /* Edit opens a screen; only Delete is destructive, so only Delete is red. */
+      .menu button[data-open] { color: var(--text); }
+      .menu button + button { border-top: 1px solid var(--separator); border-radius: 0; }
 
       .err { margin: 8px 0 0; font-size: 13px; line-height: 18px; color: var(--danger); }
       .card > h2 { margin: 0; font-size: 17px; line-height: 22px; font-weight: 600; }

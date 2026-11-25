@@ -209,17 +209,17 @@ function widgetCard(s: SavedWidget, index: number, isNew: boolean): string {
             <button class="card-name" type="button" data-open="${esc(s.id)}">${esc(s.name)}</button>
             <span class="menu-wrap">
               <button class="more" data-more aria-label="More actions for ${esc(s.name)}" aria-haspopup="true">⋯</button>
-              <span class="menu" role="menu" hidden><button role="menuitem" data-delete="${esc(s.id)}">Delete</button></span>
+              <span class="menu" role="menu" hidden>
+                <button role="menuitem" data-open="${esc(s.id)}">Edit</button>
+                <button role="menuitem" data-delete="${esc(s.id)}">Delete</button>
+              </span>
             </span>
           </div>
           <p class="meta">${esc(s.description)}</p>
         </div>
       </div>
       ${say.length ? `<div class="say"><span class="say-label">Say</span>${say.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}
-      <div class="actions">
-        <button class="btn" data-open="${esc(s.id)}">Edit</button>
-        <button class="btn primary" data-send="${esc(s.id)}">Send to glasses</button>
-      </div>
+      <div class="actions"><button class="btn primary" data-send="${esc(s.id)}">Send to glasses</button></div>
       <p class="err" hidden></p>
     </div>`;
 }
