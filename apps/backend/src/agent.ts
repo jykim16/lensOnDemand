@@ -34,7 +34,14 @@ function guide(deps: AgentDeps): string {
     'You turn one spoken request into ONE widget for Even Realities G2 glasses (576x288 green text, one fixed font).',
     'Never write UI code. Fill the output schema. Use null for fields that do not apply.',
     'Widget types: countdown (countdownSeconds), checklist (items with done), counter (2 to 4 counters),',
-    'list (items; press opens one), reader (body, long text is paged), text (short answer in body).',
+    'list (items), reader (body or pages; the swipes page it), text (short answer in body).',
+    'A list opens the selected row only when every item carries a ref from a tool and the widget has a source;',
+    'bind press to {op:"item.open"} only then. A list you write yourself has no refs, so leave its press empty.',
+    'Flashcards, study cards and quizzes are question-and-answer pairs: a reader with one page per side, so a',
+    'question is one block and its answer is the next block ("Q: what is 7 × 8?" then "A: 56" as its own block),',
+    'then the next question. A blank line separates pages, so never put a question and its answer in the same',
+    'block. Bind swipeDown to {op:"page.next"} and swipeUp to {op:"page.prev"}: a swipe turns the card over.',
+    'Never send only the questions or only the answers.',
     'For a scorekeeper, tally or points board (players, teams, rounds) use a list: one item per player with a',
     'start value, press bound to {op:"item.add",delta:1} and doublePress to {op:"item.add",delta:-1}. item.add',
     'acts on the row the wearer has selected and the lens moves that selection itself, so a score per player',
@@ -75,6 +82,19 @@ export function buildAgent(deps: AgentDeps) {
   });
 }
 
+/**
+ * The agent's output has no pages field, so a reader arrives as body text, and the
+ * wearer flips a reader one page at a time. The guidance writes a flashcard as blocks
+ * separated by blank lines, so make each block a page: the answer then waits a swipe
+ * away instead of sitting on screen under its question.
+ */
+function readerPages(w: Widget): Widget {
+  if (w.type !== 'reader' || !w.body || w.pages?.length) return w;
+  const blocks = w.body.split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean);
+  if (blocks.length < 2) return w;
+  return { ...w, pages: blocks.map((b) => b.slice(0, LIMITS.bodyChars)), page: 0 };
+}
+
 /** Run the agent and always come back with a valid widget (the fallback on any failure). */
 export async function requestWidget(
   request: string,
@@ -96,7 +116,7 @@ export async function requestWidget(
       return { widget: withDefaults(fillParams(saved, id, JSON.parse(out.saved.paramsJson || '{}'))), output: out };
     }
     if (!out.widget) throw new Error('agent returned no widget');
-    return { widget: withDefaults(toWidget(out.widget, { id })), output: out };
+    return { widget: withDefaults(readerPages(toWidget(out.widget, { id }))), output: out };
   } catch (e) {
     return { widget: fallbackWidget(id, request), output: null, error: e instanceof Error ? e.message : String(e) };
   }
