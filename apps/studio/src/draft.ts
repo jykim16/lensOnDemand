@@ -1,7 +1,12 @@
 import {
-  fitWords, hintVerb, INNER_W, LIMITS, normalize, withDefaults, type Gesture, type Widget,
+  fitWords, hintVerb, INDICATOR_MAX_PX, INNER_W, isScoredList, LIMITS, normalize, withDefaults,
+  type Gesture, type Widget,
 } from '@lod/widget-spec';
+import { getTextWidth } from '@evenrealities/pretext';
 import { HttpError } from './live.js';
+
+/** The gap the title band keeps between the name and its state indicator, in the renderer's font. */
+const SPACE_PX = getTextWidth(' ') || 5;
 
 /**
  * The create screen's draft logic, with no DOM: what the drafter suggested, what a
@@ -197,15 +202,167 @@ export function seedTriggers(answer: Pick<DraftAnswer, 'triggers'>, w: Widget, n
 // ---------- the name ----------
 
 /**
- * The name the title band can draw whole. The state indicator may claim up to 40%
- * of the band (glasses-interaction.md §1), so the name is measured against what is
- * left with the renderer's own word-boundary fit; a name that would be cut is
- * refused here rather than saved and truncated on glass.
+ * The widest state indicator this widget's type can put in the title band. A checklist
+ * can grow to the whole item cap and a countdown says "time's up" when it runs out, so
+ * those are the renderer's own words; a leader's name and score are bounded only by the
+ * indicator's share of the band, so they are measured against a sample wider than it.
  */
-export function fitsTitle(name: string): boolean {
+function widestIndicator(w: Widget): string {
+  switch (w.type) {
+    case 'countdown':
+      return "time's up";
+    case 'checklist':
+    case 'reader':
+      return `${LIMITS.items}/${LIMITS.items}`;
+    case 'list':
+      return isScoredList(w) ? INDICATOR_SAMPLE : `${LIMITS.items}/${LIMITS.items}`;
+    case 'counter':
+      return INDICATOR_SAMPLE;
+    default:
+      return '';
+  }
+}
+
+/** A label-and-score indicator longer than the band allows, so its measurement is the cap. */
+const INDICATOR_SAMPLE = 'playersregistry champion 123456';
+
+/**
+ * The room the title band leaves a name, in the lens's own pixels: the band, less the
+ * state indicator's widest appearance (never more than its 40% cap), less the gap the
+ * band keeps between the two. The space width is the renderer's, from the same font.
+ */
+export function titleRoom(w: Widget): number {
+  const widest = Math.min(getTextWidth(widestIndicator(w)), INDICATOR_MAX_PX);
+  return INNER_W - widest - SPACE_PX;
+}
+
+/**
+ * The name the title band can draw whole. Without a widget this measures against the
+ * indicator's full cap, which every type is bounded by; with one, against the widest
+ * indicator that widget can actually show. A name that would be cut is refused here
+ * rather than saved and truncated on glass.
+ */
+export function fitsTitle(name: string, w?: Widget): boolean {
   const n = name.trim();
   if (!n || n.length > LIMITS.titleChars) return false;
-  return fitWords(n, INNER_W - Math.round(INNER_W * 0.4)) === n;
+  return fitWords(n, w ? titleRoom(w) : INNER_W - INDICATOR_MAX_PX - SPACE_PX) === n;
+}
+
+/** The longest leading words of a name that the band would draw whole. */
+export function fitsAsMuchAs(name: string, w: Widget): string {
+  let out = '';
+  for (const word of name.trim().split(/\s+/)) {
+    const next = out ? `${out} ${word}` : word;
+    if (!fitsTitle(next, w)) break;
+    out = next;
+  }
+  return out;
+}
+
+/**
+ * The saved widget whose name this one would take. One name opens one widget, in the
+ * library, on the home page and by voice, so a rename onto a name another entry holds
+ * is refused rather than silently making two widgets answer to it.
+ */
+export function nameClash(name: string, library: LibraryItem[], selfId: string): string | null {
+  const n = normalize(name);
+  if (!n) return null;
+  return library.find((s) => s.id !== selfId && normalize(s.name) === n)?.name ?? null;
+}
+
+/**
+ * The old name, offered after a rename: the wearer has been asking for this widget by
+ * that name, so it is worth keeping as a phrase — but offered, never kept silently,
+ * and only while no other widget answers to it.
+ */
+export function oldNameOffer(
+  oldName: string,
+  name: string,
+  phrases: string[],
+  library: LibraryItem[],
+  selfId: string,
+): string | null {
+  const p = spokenPhrase(oldName);
+  if (!p || p === normalize(name) || phrases.includes(p)) return null;
+  return collisionFor(p, library, selfId) ? null : p;
+}
+
+// ---------- saving ----------
+
+/** What the studio posts to save an edit: always the entry it opened. */
+export type SaveBody = {
+  id: string;
+  name: string;
+  triggers: string[];
+  description: string;
+  params: [];
+  spec: Record<string, unknown>;
+};
+
+export type SavePlan = { ok: true; body: SaveBody } | { ok: false; field: 'name' | 'phrase'; reason: string };
+
+/**
+ * A widget as a library entry stores it: session state out (a saved widget opens at
+ * its own start), and the saved name written into the title. The glasses draw the
+ * spec's title beside the state indicator while voice matches the entry's name, so
+ * the two must be the same text or a renamed widget would answer to a name it does
+ * not show.
+ */
+export function definitionFor(w: Widget, name: string): Record<string, unknown> {
+  const { id: _id, start: _start, undo: _undo, selected: _selected, savedFrom: _savedFrom, ...spec } = w;
+  return { ...spec, title: name.trim() };
+}
+
+/**
+ * What an edit saves, or the one reason it cannot. The body carries the entry's own
+ * id, which is what makes this an update of that entry — a save without it would take
+ * over whichever entry shares the name, or make a second one — and both refusals are
+ * checked before anything is written, so nothing is ever half-saved.
+ */
+export function planSave(opts: {
+  id: string;
+  name: string;
+  triggers: string[];
+  description: string;
+  widget: Widget;
+  library: LibraryItem[];
+}): SavePlan {
+  const name = opts.name.trim();
+  if (!fitsTitle(name, opts.widget)) {
+    const fits = fitsAsMuchAs(name, opts.widget);
+    return {
+      ok: false,
+      field: 'name',
+      reason: fits
+        ? `The glasses would cut this name short. “${fits}” is as much as fits beside the widget's state.`
+        : "The glasses would cut this name short. Try a shorter one.",
+    };
+  }
+  const twin = nameClash(name, opts.library, opts.id);
+  if (twin) {
+    return {
+      ok: false,
+      field: 'name',
+      reason: `There's already a widget called “${twin}”. One name opens one widget, so give this one a different name.`,
+    };
+  }
+  for (const phrase of opts.triggers) {
+    const owner = collisionFor(phrase, opts.library, opts.id);
+    if (owner) {
+      return { ok: false, field: 'phrase', reason: `“${phrase}” already opens ${owner}. Remove it, or rename that widget.` };
+    }
+  }
+  return {
+    ok: true,
+    body: {
+      id: opts.id,
+      name,
+      triggers: opts.triggers,
+      description: opts.description,
+      params: [],
+      spec: definitionFor(opts.widget, name),
+    },
+  };
 }
 
 // ---------- the widget's own actions ----------

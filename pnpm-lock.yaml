@@ -67,6 +67,9 @@ importers:
 
   apps/studio:
     dependencies:
+      '@evenrealities/pretext':
+        specifier: 0.1.4
+        version: 0.1.4
       '@lod/widget-spec':
         specifier: workspace:*
         version: link:../../packages/widget-spec

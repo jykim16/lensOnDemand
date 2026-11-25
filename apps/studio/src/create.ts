@@ -1,13 +1,12 @@
+import { LIFECYCLE_RESULT, withDefaults, type Gesture, type Widget } from '@lod/widget-spec';
 import {
-  CANVAS, drawLensPage, fitWords, glyph, hintVerb, HINT_ORDER, INNER_W, LENS_TYPE, LIFECYCLE_REPORT_MS,
-  LIFECYCLE_RESULT, renderPage, withDefaults, type Gesture, type GlyphName, type Widget,
-} from '@lod/widget-spec';
-import {
-  addPhrase, collisionFor, fitsTitle, refine as refineDraft, replacePhrase,
-  seedTriggers, selectRow, walk, widgetActions,
-  type ActionAnswer, type DraftAnswer, type LibraryItem, type MenuRow, type RefineAnswer, type SendAction,
-  type WalkInput, type WalkState,
+  collisionFor, definitionFor, fitsTitle, refine as refineDraft, seedTriggers,
+  type ActionAnswer, type DraftAnswer, type LibraryItem, type RefineAnswer, type SendAction,
 } from './draft.js';
+import {
+  diffHtml, esc, menuRowOf, nameFieldHtml, PhraseBox, previewCardHtml, Rehearsal, refineCardHtml,
+  sayFieldHtml, specCardHtml,
+} from './parts.js';
 
 /**
  * Create: say what you want, watch the draft work, then name it and save it.
@@ -18,12 +17,6 @@ import {
  * the drafter suggested for this widget, editable one by one, and the box below
  * asks for a change in plain words.
  */
-
-const GESTURE_GLYPH: Record<Gesture, GlyphName> = {
-  press: 'press', swipeUp: 'swipeUp', swipeDown: 'swipeDown', doublePress: 'doublePress',
-};
-
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 export type CreateDeps = {
   api: <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -79,7 +72,6 @@ export function create(deps: CreateDeps): CreateScreen {
   const desc = document.getElementById('desc') as HTMLTextAreaElement;
   const out = document.getElementById('result')!;
 
-  let state: WalkState | null = null;
   /** The one sentence the draft answers to, revised by each change. */
   let sentence = '';
   let name = '';
@@ -90,20 +82,8 @@ export function create(deps: CreateDeps): CreateScreen {
   let triggersEdited = false;
   let library: LibraryItem[] = [];
   let libraryChecked = true;
-  let expanded = false;
-  let editing: number | null = null;
-  /** The band line a lifecycle action showed for a moment. */
-  let line = '';
-  let flashTimer: number | undefined;
-  let tick: number | undefined;
   let saving = false;
   let busy = false;
-  const history: { state: WalkState; notice: string }[] = [];
-
-  const stopTick = () => {
-    if (tick !== undefined) window.clearInterval(tick);
-    tick = undefined;
-  };
 
   const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T | null;
 
@@ -122,128 +102,42 @@ export function create(deps: CreateDeps): CreateScreen {
 
   // ---------- drawing ----------
 
-  function draw() {
-    const host = el<HTMLDivElement>('lens-host');
-    if (!host || !state) return;
-    const w = state.widget;
-    const page = renderPage(w, Date.now(), 0, state.pending ? { confirm: state.pending.label } : {});
-    const hint = page.textObject.find((t) => t.containerName === 'hint');
-    if (line && hint && !state.pending) {
-      // The band is where the lens shows a transient line, so the rehearsal puts it there.
-      hint.content = fitWords(line, INNER_W);
-    }
-    drawLensPage(page, host, host.clientWidth / CANVAS.width, w.selected ?? 0);
-    // The frame is a picture; its label is what the band and title actually say, for
-    // anyone reading the screen without seeing it.
-    host.closest('.lens-frame')?.setAttribute('aria-label', `${w.title} on the glasses. Band: ${hint?.content.trim() ?? ''}`);
-  }
+  /** One action against the draft, resolved by the backend. Nothing is stored or sent to the lens. */
+  const send: SendAction = (body) => deps.api<ActionAnswer>('/draft/action', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
 
-  function flash(text: string) {
-    line = text;
-    draw();
-    if (flashTimer !== undefined) window.clearTimeout(flashTimer);
-    flashTimer = window.setTimeout(() => {
-      line = '';
-      draw();
-    }, LIFECYCLE_REPORT_MS.done);
-  }
-
-  function gestureKeys(w: Widget): string {
-    const bound = withDefaults(w).bindings;
-    return HINT_ORDER
-      .filter((g) => bound[g])
-      .map((g) => `<button class="key" type="button" data-gesture="${g}">${esc(glyph(GESTURE_GLYPH[g]))} ${esc(hintVerb(bound[g]!, w))}</button>`)
-      .join('');
-  }
-
-  function menuRows(w: Widget): string {
-    return widgetActions(w)
-      .map((r) => `<button class="menu-row" type="button" data-menu="${r.menuItemId}">${esc(r.label)}</button>`)
-      .join('');
-  }
-
-  /** The rehearsal's controls: the gestures the widget binds and its own rows, nothing else. */
-  function renderWalk() {
-    const keys = el<HTMLElement>('gestures');
-    const menu = el<HTMLElement>('menu');
-    const back = el<HTMLButtonElement>('step-back');
-    if (!keys || !menu || !state) return;
-    const w = state.widget;
-    const actions = widgetActions(w);
-    keys.innerHTML = gestureKeys(w);
-    keys.hidden = !keys.innerHTML;
-    menu.innerHTML = menuRows(w);
-    menu.closest<HTMLElement>('.menu-block')!.hidden = actions.length === 0;
-    if (back) back.hidden = history.length === 0;
-    draw();
-  }
-
-  function setNotice(text: string | undefined) {
-    const note = el<HTMLElement>('notice');
-    if (!note) return;
-    note.textContent = text ?? '';
-    note.hidden = !text;
-  }
-
-  function setWalkError(text: string | undefined) {
-    const err = el<HTMLElement>('walk-err');
-    if (!err) return;
-    err.textContent = text ?? '';
-    err.hidden = !text;
-  }
+  /** The draft as the person has played with it: drawn by the renderer, walked by the backend. */
+  const rehearsal = new Rehearsal({
+    send,
+    haptic: deps.haptic,
+    onchange: () => renderSpec(),
+  });
 
   // ---------- phrases ----------
 
-  const clashOf = (phrase: string) => collisionFor(phrase, library, state?.widget?.id);
+  const clashOf = (phrase: string) => collisionFor(phrase, library, rehearsal.widget?.id);
 
-  function chipHtml(phrase: string, index: number): string {
-    const owner = clashOf(phrase);
-    return `<span class="chip-wrap">
-      <button class="chip" type="button" data-edit="${index}" aria-label="Edit “${esc(phrase)}”">${esc(phrase)}</button>
-      <button class="chip-x" type="button" data-drop="${index}" aria-label="Remove “${esc(phrase)}”">×</button>
-      ${owner ? `<span class="chip-clash">already opens ${esc(owner)}</span>` : ''}
-    </span>`;
-  }
-
-  function renderPhrases() {
-    const box = el<HTMLElement>('chips');
-    if (!box) return;
-    const shown = expanded ? triggers : triggers.slice(0, 3);
-    box.innerHTML = shown
-      .map((p, i) => (editing === i
-        ? `<input class="chip-input" id="chip-input" value="${esc(p)}" autocomplete="off" aria-label="Phrase" />`
-        : chipHtml(p, i)))
-      .join('');
-    const rest = triggers.length - shown.length;
-    box.insertAdjacentHTML('beforeend', rest > 0 ? `<button class="chip more-chip" type="button" data-expand>+${rest} more</button>` : '');
-    if (expanded && triggers.length > 3) {
-      box.insertAdjacentHTML('beforeend', '<button class="chip more-chip" type="button" data-collapse>Fewer</button>');
-    }
-    if (editing !== null) {
-      const input = el<HTMLInputElement>('chip-input');
-      input?.focus();
-      input?.select();
-    }
-    const note = el<HTMLElement>('phrase-note');
-    if (note) {
-      const unshared = libraryChecked ? '' : ' (Couldn’t check your other widgets for clashes just now.)';
+  const phrases = new PhraseBox({
+    get: () => triggers,
+    set: (next) => { triggers = next; },
+    name: () => name,
+    library: () => library,
+    selfId: () => rehearsal.widget?.id,
+    haptic: deps.haptic,
+    onedit: () => { triggersEdited = true; },
+    note: () => {
       // An empty list is an answer, not a gap: the drafter looked and had no phrase.
-      note.textContent = (triggers.length === 0
-        ? "No phrases yet. Add how you'd ask for it; its name works on its own."
-        : seededFromDrafter
-          ? 'These are the phrases the drafter picked for this widget. Say any of them, or its name.'
-          : "The drafter didn't suggest phrases, so these are this studio's fallback by widget type. Edit them to fit.") + unshared;
-      note.dataset.fallback = String(!seededFromDrafter);
-    }
-    renderSaveState();
-  }
-
-  function phraseError(text: string | undefined) {
-    const err = el<HTMLElement>('phrase-err');
-    if (!err) return;
-    err.textContent = text ?? '';
-    err.hidden = !text;
-  }
+      if (triggers.length === 0) {
+        return { text: "No phrases yet. Add how you'd ask for it; its name works on its own.", unshared: !libraryChecked };
+      }
+      return seededFromDrafter
+        ? { text: 'These are the phrases the drafter picked for this widget. Say any of them, or its name.', unshared: !libraryChecked }
+        : { text: "The drafter didn't suggest phrases, so these are this studio's fallback by widget type. Edit them to fit.", fallback: true, unshared: !libraryChecked };
+    },
+    onchange: () => renderSaveState(),
+  });
 
   /** The one rule for an edit: what you change, the glasses can still draw and say. */
   function renderSaveState() {
@@ -265,45 +159,10 @@ export function create(deps: CreateDeps): CreateScreen {
     deps.showMain(saving ? 'Saving…' : clash ? 'Fix a phrase' : `Save as ${short}`, () => void save(), ok && !saving);
   }
 
-  function addCurrentPhrase(input: HTMLInputElement) {
-    const raw = input.value;
-    if (!raw.trim()) return;
-    const added = addPhrase(triggers, raw, { name, library, selfId: state?.widget?.id });
-    triggersEdited = true;
-    if (!added.ok) {
-      phraseError(added.reason);
-      deps.haptic.error();
-      return;
-    }
-    triggers = added.phrases;
-    input.value = '';
-    phraseError(undefined);
-    renderPhrases();
-  }
-
-  function commitEdit(input: HTMLInputElement) {
-    const index = editing;
-    if (index === null) return;
-    editing = null;
-    const replaced = replacePhrase(triggers, index, input.value, { name, library, selfId: state?.widget?.id });
-    triggersEdited = true;
-    if (!replaced.ok) {
-      editing = index;
-      renderPhrases();
-      phraseError(replaced.reason);
-      el<HTMLInputElement>('chip-input')?.focus();
-      return;
-    }
-    triggers = replaced.phrases;
-    phraseError(undefined);
-    renderPhrases();
-  }
-
   // ---------- the draft ----------
 
   function showResult(drafted: Widget, answer: Pick<DraftAnswer, 'triggers' | 'description'>, text: string) {
     const widget = withDefaults(drafted);
-    state = { widget, pending: null };
     // The drafter's own sentence where it wrote one; the person's words otherwise.
     sentence = answer.description?.trim() || text;
     // The widget's title is already a name; the person's own words stand in when it
@@ -314,40 +173,14 @@ export function create(deps: CreateDeps): CreateScreen {
     triggers = seeded.phrases;
     seededFromDrafter = seeded.fromDrafter;
     triggersEdited = false;
-    history.length = 0;
-    line = '';
-    editing = null;
-    expanded = false;
+    phrases.editing = null;
+    phrases.expanded = false;
 
     out.innerHTML = `
-      <div class="card preview">
-        <div class="lens-frame" role="img" aria-label="How this looks on your glasses"><div id="lens-host"></div></div>
-        <div class="gestures" id="gestures"></div>
-        <div class="menu-block">
-          <span class="field-label">Its own actions</span>
-          <div class="menu-rows" id="menu"></div>
-          <p class="hint">The widget's menu rows, in the glasses' order. Pressing one is a rehearsal.</p>
-        </div>
-        <p class="notice" id="notice" hidden></p>
-        <p class="err" id="walk-err" hidden></p>
-        <div class="actions"><button class="btn" type="button" id="step-back" hidden>Step back</button></div>
-      </div>
+      ${previewCardHtml()}
       <div class="card form">
-        <label class="field" for="name">
-          <span class="field-label">Name</span>
-          <input id="name" maxlength="40" autocomplete="off" value="${esc(name)}" />
-        </label>
-        <p class="err" id="name-err" hidden></p>
-        <div class="field">
-          <span class="field-label">Say</span>
-          <div class="chips" id="chips"></div>
-          <p class="err" id="phrase-err" hidden></p>
-          <div class="add-row">
-            <input id="add-phrase" placeholder="Add a phrase" autocomplete="off" />
-            <button class="btn" type="button" id="add-btn">Add</button>
-          </div>
-          <p class="hint" id="phrase-note"></p>
-        </div>
+        ${nameFieldHtml(name)}
+        ${sayFieldHtml()}
         <div class="actions">
           <button class="btn" type="button" data-restart>Start over</button>
           ${deps.hasMainButton ? '' : '<button class="btn primary" type="button" id="page-save">Save</button>'}
@@ -355,43 +188,28 @@ export function create(deps: CreateDeps): CreateScreen {
         <p class="saved" id="saved" role="status" hidden></p>
         <p class="err" id="save-err" hidden></p>
       </div>
-      <div class="card form">
-        <label class="field" for="instruction">
-          <span class="field-label">Change it</span>
-          <input id="instruction" placeholder="Make it five items" autocomplete="off" />
-        </label>
-        <div class="actions"><button class="btn" type="button" data-refine>Revise it</button></div>
-        <p class="diff" id="diff" hidden></p>
-        <p class="err" id="refine-err" hidden></p>
-      </div>
-      <details class="spec"><summary>Developer view: the widget's JSON</summary><pre id="spec-json"></pre></details>`;
+      ${refineCardHtml('Make it five items')}
+      ${specCardHtml()}`;
 
     (el<HTMLInputElement>('name'))!.addEventListener('input', (e) => {
       name = (e.target as HTMLInputElement).value.trim();
       nameEdited = true;
       renderSaveState();
     });
-    (el<HTMLInputElement>('add-phrase'))!.addEventListener('keydown', (e) => {
-      if ((e as KeyboardEvent).key !== 'Enter') return;
-      e.preventDefault();
-      addCurrentPhrase(e.target as HTMLInputElement);
-    });
+    rehearsal.set(widget);
     renderSpec();
-    renderPhrases();
-    renderWalk();
-    stopTick();
-    if (widget.type === 'countdown') tick = window.setInterval(draw, 1000);
+    phrases.render();
     reveal(out.querySelector('.card'));
   }
 
   function renderSpec() {
     const pre = el<HTMLElement>('spec-json');
-    if (pre && state?.widget) pre.textContent = JSON.stringify(state.widget, null, 2);
+    const widget = rehearsal.widget;
+    if (pre && widget) pre.textContent = JSON.stringify(widget, null, 2);
   }
 
   function showFailure(reason: string) {
-    state = null;
-    stopTick();
+    rehearsal.destroy();
     deps.haptic.error();
     out.innerHTML = `
       <div class="card">
@@ -422,9 +240,7 @@ export function create(deps: CreateDeps): CreateScreen {
       desc.focus();
       return;
     }
-    state = null;
-    line = '';
-    stopTick();
+    rehearsal.destroy();
     out.innerHTML = lensSkeleton();
     deps.hideMain();
     pageDraft(false);
@@ -453,49 +269,11 @@ export function create(deps: CreateDeps): CreateScreen {
     }
   }
 
-  // ---------- rehearsal ----------
-
-  const send: SendAction = (body) => deps.api<ActionAnswer>('/draft/action', {
-    method: 'POST',
-    body: JSON.stringify(body),
-  });
-
-  async function onWalk(input: WalkInput) {
-    if (!state || busy) return;
-    busy = true;
-    setNotice(undefined);
-    setWalkError(undefined);
-    const before = state;
-    const step = await walk(state, input, send);
-    busy = false;
-    if (step.error) {
-      deps.haptic.error();
-      setWalkError(step.unsupported ? `${step.error} The preview still works; only the rehearsal needs it.` : step.error);
-      return;
-    }
-    history.push({ state: before, notice: step.notice ?? '' });
-    if (history.length > 8) history.shift();
-    state = step.state;
-    if (step.line) flash(step.line);
-    setNotice(step.notice);
-    renderWalk();
-    renderSpec();
-  }
-
-  function stepBack() {
-    const previous = history.pop();
-    if (!previous) return;
-    state = previous.state;
-    setNotice(previous.notice || undefined);
-    setWalkError(undefined);
-    renderWalk();
-    renderSpec();
-  }
-
   // ---------- refine ----------
 
   async function runRefine() {
-    if (!state?.widget || busy) return;
+    const widget = rehearsal.widget;
+    if (!widget || busy) return;
     const box = el<HTMLInputElement>('instruction');
     const button = out.querySelector<HTMLButtonElement>('[data-refine]');
     const err = el<HTMLElement>('refine-err');
@@ -512,7 +290,7 @@ export function create(deps: CreateDeps): CreateScreen {
       button.textContent = 'Revising…';
     }
     if (err) err.hidden = true;
-    const outcome = await refineDraft(state.widget, instruction, (body) => deps.api<RefineAnswer>('/draft/refine', {
+    const outcome = await refineDraft(widget, instruction, (body) => deps.api<RefineAnswer>('/draft/refine', {
       method: 'POST',
       body: JSON.stringify(body),
     }));
@@ -531,38 +309,34 @@ export function create(deps: CreateDeps): CreateScreen {
       return;
     }
     const before = sentence;
-    const widget = withDefaults(outcome.widget);
+    const revised = withDefaults(outcome.widget);
     sentence = outcome.sentence;
-    state = { widget, pending: null };
-    history.length = 0;
     if (!triggersEdited && Array.isArray(outcome.triggers)) {
-      const reseeded = seedTriggers(outcome, widget, name);
+      const reseeded = seedTriggers(outcome, revised, name);
       triggers = reseeded.phrases;
       seededFromDrafter = reseeded.fromDrafter;
     }
     if (!nameEdited) {
-      name = (widget.title || name).slice(0, 40);
+      name = (revised.title || name).slice(0, 40);
       const nameInput = el<HTMLInputElement>('name');
       if (nameInput) nameInput.value = name;
     }
     if (box) box.value = '';
     if (diff) {
-      diff.innerHTML = `<span class="diff-label">Before</span><span class="diff-old">${esc(before)}</span>
-        <span class="diff-label">Now</span><span class="diff-new">${esc(sentence)}</span>`;
+      diff.innerHTML = diffHtml(before, sentence);
       diff.hidden = false;
     }
     deps.haptic.success();
-    renderPhrases();
-    renderWalk();
+    rehearsal.set(revised);
+    phrases.render();
     renderSpec();
-    stopTick();
-    if (widget.type === 'countdown') tick = window.setInterval(draw, 1000);
   }
 
   // ---------- save ----------
 
   async function save() {
-    if (!state?.widget || saving) return;
+    const widget = rehearsal.widget;
+    if (!widget || saving) return;
     if (!fitsTitle(name)) {
       deps.haptic.error();
       el<HTMLInputElement>('name')?.focus();
@@ -571,12 +345,12 @@ export function create(deps: CreateDeps): CreateScreen {
     const clash = triggers.find((t) => clashOf(t));
     if (clash) {
       deps.haptic.error();
-      phraseError(`“${clash}” already opens ${clashOf(clash)}. Remove it, or rename that widget.`);
+      phrases.error(`“${clash}” already opens ${clashOf(clash)}. Remove it, or rename that widget.`);
       return;
     }
     // A definition is the widget's content, not a session: the creation snapshot and the
-    // undo ring stay out of it, and the opened widget records its own snapshot.
-    const { id: _id, start: _start, undo: _undo, ...spec } = state.widget;
+    // undo ring stay out of it, and the saved name is the title the glasses draw.
+    const spec = definitionFor(widget, name);
     saving = true;
     renderSaveState();
     try {
@@ -585,7 +359,7 @@ export function create(deps: CreateDeps): CreateScreen {
         body: JSON.stringify({ name, triggers, description: sentence, params: [], spec }),
       });
       deps.haptic.success();
-      flash(LIFECYCLE_RESULT.saved(name));
+      rehearsal.flash(LIFECYCLE_RESULT.saved(name));
       const note = el<HTMLElement>('saved');
       if (note) {
         note.textContent = 'Saved. Opening your widgets…';
@@ -608,10 +382,8 @@ export function create(deps: CreateDeps): CreateScreen {
 
   function onClick(e: Event) {
     const target = e.target as HTMLElement;
-    const startOver = target.closest('[data-restart]');
-    if (startOver) {
-      state = null;
-      stopTick();
+    if (target.closest('[data-restart]')) {
+      rehearsal.destroy();
       out.innerHTML = '';
       deps.showMain('Draft it', () => void run());
       pageDraft(true);
@@ -620,26 +392,20 @@ export function create(deps: CreateDeps): CreateScreen {
     }
     const gesture = target.closest<HTMLButtonElement>('[data-gesture]');
     if (gesture) {
-      void onWalk({ kind: 'gesture', gesture: gesture.dataset.gesture as Gesture });
+      void rehearsal.input({ kind: 'gesture', gesture: gesture.dataset.gesture as Gesture });
       return;
     }
-    const row = target.closest<HTMLButtonElement>('[data-menu]');
+    const row = target.closest<HTMLElement>('[data-menu]');
     if (row) {
-      const menuRow: MenuRow = { label: row.textContent ?? '', menuItemId: Number(row.dataset.menu) };
-      void onWalk({ kind: 'menu', row: menuRow });
+      void rehearsal.input({ kind: 'menu', row: menuRowOf(row) });
       return;
     }
     if (target.closest('#step-back')) {
-      stepBack();
+      rehearsal.back();
       return;
     }
     if (target.closest('[data-refine]')) {
       void runRefine();
-      return;
-    }
-    if (target.closest('#add-btn')) {
-      const input = el<HTMLInputElement>('add-phrase');
-      if (input) addCurrentPhrase(input);
       return;
     }
     if (target.closest('[data-draft]')) {
@@ -648,83 +414,19 @@ export function create(deps: CreateDeps): CreateScreen {
     }
     if (target.closest('#page-save')) {
       void save();
-      return;
-    }
-    const edit = target.closest<HTMLButtonElement>('[data-edit]');
-    if (edit) {
-      if (editing !== null) {
-        const open = el<HTMLInputElement>('chip-input');
-        if (open) commitEdit(open);
-      }
-      editing = Number(edit.dataset.edit);
-      phraseError(undefined);
-      renderPhrases();
-      return;
-    }
-    const drop = target.closest<HTMLButtonElement>('[data-drop]');
-    if (drop) {
-      triggers = triggers.filter((_, i) => i !== Number(drop.dataset.drop));
-      editing = null;
-      phraseError(undefined);
-      renderPhrases();
-      return;
-    }
-    if (target.closest('[data-expand]')) {
-      expanded = true;
-      renderPhrases();
-      return;
-    }
-    if (target.closest('[data-collapse]')) {
-      expanded = false;
-      renderPhrases();
-      return;
-    }
-    // A tap on the preview moves the border, exactly as the wearer's swipe does.
-    const canvas = target.closest<HTMLCanvasElement>('#lens-host canvas');
-    if (canvas && state?.widget && (state.widget.type === 'checklist' || state.widget.type === 'list')) {
-      const list = renderPage(state.widget).listObject?.[0];
-      const count = list?.itemContainer.itemName.length ?? 0;
-      if (!list || !count) return;
-      const rect = canvas.getBoundingClientRect();
-      const y = ((e as MouseEvent).clientY - rect.top) / (rect.height / CANVAS.height);
-      const top = list.yPosition + Math.max(0, (list.height - count * LENS_TYPE.rowHeight) / 2);
-      const rowIndex = Math.floor((y - top) / LENS_TYPE.rowHeight);
-      if (rowIndex < 0 || rowIndex >= count) return;
-      state = { ...state, widget: selectRow(state.widget, rowIndex) };
-      draw();
     }
   }
-
   function onKeydown(e: KeyboardEvent) {
     const input = e.target as HTMLInputElement;
-    if (input?.id === 'chip-input') {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        commitEdit(input);
-      } else if (e.key === 'Escape') {
-        editing = null;
-        phraseError(undefined);
-        renderPhrases();
-      }
-      return;
-    }
     if (input?.id === 'instruction' && e.key === 'Enter') {
       e.preventDefault();
       void runRefine();
     }
   }
 
-  function onFocusOut(e: FocusEvent) {
-    const input = e.target as HTMLInputElement;
-    if (input?.id !== 'chip-input' || editing === null) return;
-    // A blur commits too, so a tap elsewhere keeps what was typed rather than dropping it.
-    commitEdit(input);
-  }
-
   app.addEventListener('click', onClick);
   app.addEventListener('keydown', onKeydown);
-  app.addEventListener('focusout', onFocusOut);
-  const redraw = () => draw();
+  const redraw = () => rehearsal.draw();
   window.addEventListener('resize', redraw);
 
   deps.showMain('Draft it', () => void run());
@@ -732,11 +434,10 @@ export function create(deps: CreateDeps): CreateScreen {
 
   return {
     destroy() {
-      stopTick();
-      if (flashTimer !== undefined) window.clearTimeout(flashTimer);
+      phrases.unmount();
+      rehearsal.destroy();
       app.removeEventListener('click', onClick);
       app.removeEventListener('keydown', onKeydown);
-      app.removeEventListener('focusout', onFocusOut);
       window.removeEventListener('resize', redraw);
     },
   };

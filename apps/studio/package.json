@@ -9,6 +9,7 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@evenrealities/pretext": "0.1.4",
     "@lod/widget-spec": "workspace:*"
   },
   "devDependencies": {
