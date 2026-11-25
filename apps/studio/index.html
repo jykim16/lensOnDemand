@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-    <title>Lens on Demand studio</title>
+    <title>Lens on Demand</title>
     <!-- Telegram's Mini App script, loaded from Telegram as its docs say. -->
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
@@ -25,31 +25,103 @@
         --lens-ink-3: #3fbf3f;
         --lens-ink-4: #5fff5f;
       }
-      body { margin: 0; font: 16px system-ui; background: var(--bg); color: var(--text); }
-      nav { display: flex; gap: 4px; padding: 8px; position: sticky; top: 0; background: var(--bg); }
-      nav button { flex: 1; }
-      main { padding: 12px; }
-      button { font: inherit; padding: 8px 12px; border: 0; border-radius: 8px;
-        background: var(--action); color: var(--on-action); }
-      button.secondary { background: var(--bg); color: var(--accent); }
+      * { -webkit-tap-highlight-color: transparent; }
+      html, body { background: var(--bg); }
+      body { margin: 0; font: 17px/22px system-ui; color: var(--text); }
+
+      header { position: sticky; top: 0; z-index: 10; padding: 12px 16px 8px; background: var(--bg); }
+      #screen-title { margin: 0 0 12px; font-size: 22px; line-height: 28px; font-weight: 700; letter-spacing: .1px; }
+
+      .tabs { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); padding: 2px; border-radius: 9px; background: var(--bg); }
+      .tab-pill { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / 3);
+        border-radius: 7px; background: var(--surface); transition: transform 150ms ease-out; }
+      .tabs button { position: relative; border: 0; border-radius: 7px; padding: 7px 4px; background: transparent;
+        font: 500 13px/18px system-ui; color: var(--text); }
+      .tabs button[aria-selected="true"] { font-weight: 600; }
+
+      main { display: grid; gap: 12px; padding: 8px 16px calc(24px + env(safe-area-inset-bottom)); }
+      /* Create still renders its own buttons; keep them Telegram-shaped until it's rebuilt. */
+      main button:not(.btn):not(.more) { border: 0; border-radius: 8px; padding: 10px 14px;
+        background: var(--action); color: var(--on-action); font: 600 15px/20px system-ui; }
+
+      .card { background: var(--surface); border-radius: 10px; padding: 14px 16px; }
+      .card-head { display: flex; align-items: flex-start; gap: 8px; }
+      .card-head h2 { flex: 1; min-width: 0; margin: 0; font-size: 17px; line-height: 22px; font-weight: 600;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .meta { margin: 8px 0 0; font-size: 15px; line-height: 20px; color: var(--text-2);
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+      .say { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+      .say-label { font: 600 11px/18px system-ui; letter-spacing: .5px; text-transform: uppercase; color: var(--section-label); }
+      .chip { padding: 2px 8px; border-radius: 8px; background: var(--bg); color: var(--text); font-size: 15px; line-height: 20px; }
+
+      .actions { display: flex; align-items: center; gap: 4px; margin-top: 12px; }
+      .btn { border: 0; border-radius: 8px; padding: 8px 12px; background: transparent; color: var(--accent);
+        font: 600 15px/20px system-ui; }
+      .btn.primary { flex: 1; padding: 10px 14px; background: var(--action); color: var(--on-action); }
+      .btn.primary[data-state="sent"] { background: var(--bg); color: var(--accent); }
+      .btn.danger { color: var(--danger); }
+      .btn[disabled] { opacity: .7; }
+
+      .menu-wrap { position: relative; flex: none; display: inline-flex; }
+      .more { border: 0; background: transparent; color: var(--text-2); font: 20px/22px system-ui; padding: 0 6px; }
+      .menu { position: absolute; right: 0; top: 26px; z-index: 5; min-width: 168px; padding: 4px;
+        background: var(--surface); border: 1px solid var(--separator); border-radius: 10px; }
+      .menu button { display: block; width: 100%; padding: 9px 10px; border: 0; border-radius: 6px; background: transparent;
+        color: var(--danger); font: 17px/22px system-ui; text-align: left; }
+
+      .err { margin: 8px 0 0; font-size: 13px; line-height: 18px; color: var(--danger); }
+      .card > h2 { margin: 0; font-size: 17px; line-height: 22px; font-weight: 600; }
+      .empty h2 { margin: 0; font-size: 17px; line-height: 22px; font-weight: 600; }
+      .example { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px;
+        padding-top: 12px; border-top: 1px solid var(--separator); }
+      .example p { margin: 0; font-size: 15px; line-height: 20px; }
+
+      .service { display: flex; align-items: center; gap: 10px; padding: 10px 0; }
+      .service + .service { border-top: 1px solid var(--separator); }
+      .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-2); }
+      .dot[data-state="connected"] { background: var(--accent); }
+      .dot[data-state="needs_reconnect"] { background: var(--danger); }
+      .service-name { flex: 1; min-width: 0; }
+      .service-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+      .service-name { font-size: 17px; line-height: 22px; }
+      .service-status { font-size: 15px; line-height: 20px; color: var(--text-2); }
+      .service-status[data-state="needs_reconnect"] { color: var(--danger); }
+      .key-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+      .key-value { flex: 1; font-size: 15px; line-height: 20px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+      .skeleton { display: grid; gap: 8px; }
+      .skeleton span { display: block; height: 12px; border-radius: 6px; background: var(--bg);
+        animation: pulse 1.4s ease-in-out infinite; }
+      .skeleton span:nth-child(1) { width: 45%; } .skeleton span:nth-child(2) { width: 80%; height: 10px; }
+      @keyframes pulse { 50% { opacity: .55; } }
+
       textarea, input { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; margin: 4px 0 8px;
         background: var(--surface); color: var(--text); border: 1px solid var(--separator); border-radius: 10px; }
       textarea::placeholder, input::placeholder { color: var(--text-2); }
-      .card { background: var(--surface); border: 1px solid var(--separator); border-radius: 10px; padding: 10px; margin-bottom: 10px; }
-      .muted { color: var(--text-2); font-size: 14px; }
-      pre { white-space: pre-wrap; font-size: 12px; background: var(--surface); padding: 8px; border-radius: 8px; }
+      .muted { color: var(--text-2); }
+      label { font-size: 15px; line-height: 20px; color: var(--section-label); }
+      pre { white-space: pre-wrap; font: 12px/16px ui-monospace, monospace; background: var(--bg); padding: 8px; border-radius: 8px; }
       .lens { width: 288px; height: 144px; background: var(--lens-bg); color: var(--lens-ink-3); font: 10px/13.5px ui-monospace, monospace;
-        white-space: pre; overflow: hidden; position: relative; border-radius: 6px; }
+        white-space: pre; overflow: hidden; position: relative; border-radius: 12px; }
       .lens div { position: absolute; left: 2px; right: 2px; overflow: hidden; }
+
+      @media (prefers-reduced-motion: reduce) {
+        .tab-pill, .skeleton span { transition: none; animation: none; }
+      }
     </style>
   </head>
   <body>
-    <nav>
-      <button data-tab="library">Library</button>
-      <button data-tab="create">Create</button>
-      <button data-tab="connections">Connections</button>
-    </nav>
-    <main id="app"><p class="muted">Loading...</p></main>
+    <header>
+      <h1 id="screen-title">Your widgets</h1>
+      <div class="tabs" id="tabs" role="tablist" aria-label="Studio">
+        <span class="tab-pill" id="tab-pill" aria-hidden="true"></span>
+        <button role="tab" data-tab="library" aria-selected="true">Library</button>
+        <button role="tab" data-tab="create" aria-selected="false" tabindex="-1">Create</button>
+        <button role="tab" data-tab="connections" aria-selected="false" tabindex="-1">Connections</button>
+      </div>
+    </header>
+    <main id="app" role="tabpanel"><div class="card skeleton"><span></span><span></span></div></main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
