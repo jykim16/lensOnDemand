@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BANDS, BRIGHTNESS, CANVAS, bodyRows, bodyText, confirmHint, DIGITS_BOX, DIGITS_FRAME, fitRows, GLYPHS, glyphFor,
   hintText, hintVerb, homeHint, IDS, INNER_W, itemRow, listRows, MAX_BODY_ROWS, MAX_HINT_PAIRS, HINT_SEPARATOR, minuteFrame,
-  paginateText, progressRail, pulseBrightness, readerPages, renderPage, rowToItem, titleStatus, titleText,
+  paginateText, progressRail, pulseBrightness, readerPages, renderPage, rowToItem, stateIndicator, titleText,
   usesImageDigits, withDefaults, WidgetSchema, type Widget,
 } from './index.js';
 
@@ -90,7 +90,7 @@ describe('the hint verb follows the widget state', () => {
   it('says pause on a running timer and resume on a paused one, whatever op is bound', () => {
     expect(hintText(running())).toContain(`${glyphFor('press')} pause`);
     expect(hintText(paused())).toContain(`${glyphFor('press')} resume`);
-    expect(titleStatus(paused(), now)).toBe('paused');
+    expect(stateIndicator(paused(), now)).toBe('paused');
     // The binding is the same op either way: only the state makes the verb differ.
     expect(withDefaults(paused()).bindings.press).toEqual({ op: 'timer.pause' });
     expect(hintVerb({ op: 'timer.resume' }, running())).toBe('pause');
@@ -129,14 +129,14 @@ describe('title band', () => {
 
   it('carries timer, checklist and reader state', () => {
     const timer = widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T12:08:42Z', durationSec: 720 } });
-    expect(titleText('pasta', titleStatus(timer, now))).toBe('pasta');
+    expect(titleText('pasta', stateIndicator(timer, now))).toBe('pasta');
     expect(titleText('pasta', '+1m')).toMatch(/^pasta +\+1m$/);
     const paused = widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T12:00:00Z', durationSec: 720, paused: { remainingSec: 394 } } });
-    expect(titleStatus(paused, now)).toBe('paused');
+    expect(stateIndicator(paused, now)).toBe('paused');
     const up = widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T11:59:00Z', durationSec: 720 } });
-    expect(titleStatus(up, now)).toBe("time's up");
-    expect(titleStatus(checklist(), now)).toBe('2/4');
-    expect(titleStatus(widget({ id: 'r', type: 'reader', title: 'invoice', body: readerBody, page: 1 }), now)).toBe(`2/${readerPages(widget({ id: 'r', type: 'reader', title: 'invoice', body: readerBody })).length}`);
+    expect(stateIndicator(up, now)).toBe("time's up");
+    expect(stateIndicator(checklist(), now)).toBe('2/4');
+    expect(stateIndicator(widget({ id: 'r', type: 'reader', title: 'invoice', body: readerBody, page: 1 }), now)).toBe(`2/${readerPages(widget({ id: 'r', type: 'reader', title: 'invoice', body: readerBody })).length}`);
   });
 
   it('keeps a +1m echo in the status slot until the renderer is told otherwise', () => {
@@ -214,7 +214,7 @@ describe('timer', () => {
     expect(body).toHaveLength(2);
     expect(body[0]!.trim()).toBe(':00');
     expect(body[1]!.trim()).toBe(progressRail(0, 600));
-    expect(titleStatus(up, now)).toBe("time's up");
+    expect(stateIndicator(up, now)).toBe("time's up");
   });
 
   it("offers only what still works once time is up: adding a minute or cancelling", () => {
@@ -230,7 +230,7 @@ describe('timer', () => {
     const paused = widget({ id: 'p', type: 'countdown', title: 'tea', countdown: { endsAt: '2026-11-25T12:00:00Z', durationSec: 600, paused: { remainingSec: 394 } } });
     expect(usesImageDigits(paused)).toBe(true);
     expect(renderPage(paused, now).imageObject?.[0]?.data).toEqual(minuteFrame(6));
-    expect(titleStatus(paused, now)).toBe('paused');
+    expect(stateIndicator(paused, now)).toBe('paused');
     expect(renderPage(paused, now).textObject[0]!.content).toMatch(/tea +paused$/);
     expect(bodyText(paused, now).split('\n')[0]!.trim()).toBe(':34');
   });
@@ -309,7 +309,7 @@ describe('rows and pagination', () => {
     const pages = readerPages(w);
     expect(pages[0]).toBe('short page');
     for (const p of pages) expect(measureTextWrap(p, INNER_W).lineCount).toBeLessThanOrEqual(MAX_BODY_ROWS);
-    expect(titleStatus({ ...w, page: 1 }, now)).toBe(`2/${pages.length}`);
+    expect(stateIndicator({ ...w, page: 1 }, now)).toBe(`2/${pages.length}`);
   });
 
   it('shows the page the widget asks for and holds the last one', () => {
