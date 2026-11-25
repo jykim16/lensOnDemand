@@ -109,7 +109,8 @@ Defined once in `packages/widget-spec/src/schema.ts` (`WidgetSchema`):
 - `title` (40 chars), `body` (600), `pages` + `page` (reader), `countdown`
   (`endsAt`, `durationSec`, `paused`), `items` (≤20, label ≤63, `done`, `ref` = the
   plugin's id), `selected`, `counters` (2 to 4), `menu` (≤9 items, 32-byte labels; the
-  lens adds Close as id 99), `source` (plugin tool to refresh from), `savedFrom`, `undo`.
+  lens appends its own Save, Reset and Close rows), `source` (plugin tool to refresh
+  from), `savedFrom`, `undo`.
 - `bindings`: gesture (`press | doublePress | swipeUp | swipeDown`) to `Action`. Long
   press is reserved for voice. Gaps are filled from `DEFAULT_BINDINGS` (`defaults.ts`).
 - `Action` ops: `timer.pause|resume|cancel|add`, `item.toggle|open`, `counter.add|undo`,
@@ -276,8 +277,10 @@ Action semantics (`DeviceObject.action`):
 
 - If `:id` isn't the current widget, nothing happens and the current widget comes back.
 - `selected` is applied first (the lens tracks list selection; the firmware moves it).
-- `menuItemId` is 1-based into `widget.menu`; `99` is Close and pops the back stack.
-- A gesture with no binding: `doublePress` pops the back stack; anything else is a no-op.
+- `menuItemId` is 1-based into the rows `menuRows()` builds: the widget's own `menu` in
+  order, then Save, Reset and Close. An id that names no row answers
+  `400 { error }`, saying which ids the menu has.
+- A gesture with no binding is a no-op: there is no hidden way out of a widget.
 - `item.open`: runs the source tool's `lens.onOpen` hint, builds a `reader` widget from
   `lens.present`, pushes it on the stack. Carries over the parent's `plugin.call` menu items.
 - `item.toggle`: applies locally, then writes back through `lens.onToggle`; reverts on failure.
