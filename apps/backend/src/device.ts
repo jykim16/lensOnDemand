@@ -92,6 +92,17 @@ const authKey = (m: PluginManifest) => (m.auth.kind === 'oauth' ? m.auth.provide
 /** One line the wearer can read: a plugin's own message, not a stack or a JSON body dump. */
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').trim().slice(0, LIMITS.bodyChars);
 
+/**
+ * How long a second press of the same saved row counts as the same launch. The lens
+ * fires its POST when the row is pressed, so an impatient press or a retried request
+ * can arrive twice; inside this window the second one is answered with the widget the
+ * first one opened rather than a twin of it.
+ */
+export const LAUNCH_WINDOW_MS = 3_000;
+
+/** Saved rows the home page offers: as many as a lens item list can draw. */
+export const HOME_ROWS_MAX = LIMITS.items;
+
 export class DeviceObject extends DurableObject<AppEnv> {
   private sql: SqlStorage;
   private sockets = new Set<WebSocket>();
@@ -115,6 +126,13 @@ export class DeviceObject extends DurableObject<AppEnv> {
         status TEXT NOT NULL, last_ok INTEGER, updated INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS oauth_states (state TEXT PRIMARY KEY, verifier TEXT NOT NULL, expires INTEGER NOT NULL);
     `);
+    // Launching from the home page records when a saved widget was last used, which the
+    // library orders on. Rows written before this column existed have no use time, and
+    // ordering falls back to when they were saved.
+    const hasUsed = this.sql.exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM pragma_table_info('saved_widgets') WHERE name = 'last_used'",
+    ).toArray()[0]?.n;
+    if (!hasUsed) this.sql.exec('ALTER TABLE saved_widgets ADD COLUMN last_used INTEGER');
   }
 
   // ---------- small storage helpers ----------
@@ -278,8 +296,15 @@ export class DeviceObject extends DurableObject<AppEnv> {
   }
 
   // ---------- studio API ----------
+  /**
+   * The library, most recently saved or used first: the order both the studio's list
+   * and the lens's home page show. Two widgets with the same time fall back to their
+   * ids, so the order never wobbles between two reads.
+   */
   listSaved(): SavedWidget[] {
-    return this.sql.exec<Record<string, string | number>>('SELECT * FROM saved_widgets ORDER BY updated DESC').toArray().map((r) =>
+    return this.sql.exec<Record<string, string | number>>(
+      'SELECT * FROM saved_widgets ORDER BY max(updated, COALESCE(last_used, 0)) DESC, id ASC',
+    ).toArray().map((r) =>
       SavedWidgetSchema.parse({
         id: r.id, name: r.name, triggers: JSON.parse(String(r.triggers)), description: r.description,
         params: JSON.parse(String(r.params)), spec: JSON.parse(String(r.spec)), version: r.version,
@@ -299,6 +324,18 @@ export class DeviceObject extends DurableObject<AppEnv> {
     const library = this.listSaved();
     const from = savedFrom ? library.find((s) => s.id === savedFrom) : undefined;
     return from ?? library.find((s) => normalize(s.name) === normalize(name));
+  }
+
+  /**
+   * The home page's launchable rows, in the library's own order. A pure read of two
+   * columns: no model call, no writes, so the lens can fetch it every time it lands
+   * on home. An empty library is an empty list, not an error — home is then just home.
+   */
+  home(): { widgets: { id: string; name: string }[]; total: number } {
+    const rows = this.sql.exec<{ id: string; name: string }>(
+      'SELECT id, name FROM saved_widgets ORDER BY max(updated, COALESCE(last_used, 0)) DESC, id ASC',
+    ).toArray();
+    return { widgets: rows.slice(0, HOME_ROWS_MAX).map((r) => ({ id: r.id, name: r.name })), total: rows.length };
   }
 
   /** Save (or update) a widget in the library. It must render with its param defaults filled in. */
@@ -332,7 +369,42 @@ export class DeviceObject extends DurableObject<AppEnv> {
   /** Send to lens: make it the current widget and push it down the socket. */
   sendSaved(id: string): Widget | null {
     const saved = this.listSaved().find((s) => s.id === id);
-    return saved ? this.setCurrent(this.stamp(withDefaults(fillParams(saved, this.newId()))), { push: true }) : null;
+    return saved ? this.openSaved(saved) : null;
+  }
+
+  /**
+   * Make a saved widget the current one and push it down the socket — one path for the
+   * studio's send and the lens's home press. Opening one counts as using it, so the
+   * library's recency order follows what the wearer actually opens.
+   */
+  private openSaved(saved: SavedWidget): Widget {
+    const w = this.setCurrent(this.stamp(withDefaults(fillParams(saved, this.newId()))), { push: true })!;
+    this.sql.exec('UPDATE saved_widgets SET last_used = ? WHERE id = ?', Date.now(), saved.id);
+    return w;
+  }
+
+  /**
+   * A press on a saved row of the lens's home page. `missing` is a real answer, not a
+   * shape to guess at: the row can outlive the widget (the studio deleted it, or the
+   * lens is showing a payload fetched before a save), and the route answers 404 for it.
+   *
+   * Idempotent inside LAUNCH_WINDOW_MS: a second press of the same row, or the lens
+   * retrying a POST it never saw the answer to, lands on the widget the first press
+   * opened instead of sending a twin. Two launches cannot interleave here — opening one
+   * is synchronous and the object runs one call at a time — so the second press always
+   * sees the first one's widget in `current`.
+   */
+  launchSaved(id: string): { widget: Widget; already: boolean } | { missing: true } {
+    const saved = this.listSaved().find((s) => s.id === id);
+    if (!saved) return { missing: true };
+    const last = this.kvGet<{ id: string; at: number }>('lastLaunch');
+    const w = this.current();
+    if (last?.id === id && w?.savedFrom === id && Date.now() - last.at < LAUNCH_WINDOW_MS) {
+      return { widget: w, already: true };
+    }
+    const widget = this.openSaved(saved);
+    this.kvSet('lastLaunch', { id, at: Date.now() });
+    return { widget, already: false };
   }
 
   /**

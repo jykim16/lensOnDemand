@@ -18,6 +18,7 @@ export { DeviceObject } from './device.js';
 type DeviceApi = Pick<
   DeviceObject,
   | 'getCurrent' | 'request' | 'action' | 'listSaved' | 'saveWidget' | 'deleteSaved' | 'sendSaved' | 'draft'
+  | 'home' | 'launchSaved'
   | 'saveCurrent' | 'resetCurrent'
   | 'refine' | 'draftAction'
   | 'listConnections' | 'saveApiKey' | 'disconnect' | 'googleStart' | 'googleCallback' | 'fetch'
@@ -44,6 +45,32 @@ function lensAuthed(c: Context<{ Bindings: AppEnv; Variables: Vars }>): boolean 
 app.use('/api/lens/*', async (c, next) => (lensAuthed(c) ? next() : c.json({ error: 'bad device token' }, 401)));
 
 app.get('/api/lens/widget', async (c) => c.json(await device(c.env).getCurrent()));
+
+/**
+ * The home page's saved widgets. Its own route rather than a field on
+ * /api/lens/widget: the widget poll answers "what is on glass now" and this answers
+ * "what can I open", the lens asks for them at different moments, and a single read
+ * that mixes them would make every state poll pay for the library. A pure DO read,
+ * so the lens can fetch it on entering home and again after its own save.
+ */
+app.get('/api/lens/home', async (c) => {
+  const { widgets, total } = await device(c.env).home();
+  return c.json({ widgets, total, serverNow: Date.now() }, 200, { 'Cache-Control': 'no-store' });
+});
+
+/**
+ * Launch a saved widget from the home page: the same send the studio does, on the
+ * lens's own token, so a wearer can open one without speaking. Same payload as
+ * /api/lens/request. A row whose widget is gone answers 404 with a reason rather
+ * than a 200 carrying nothing.
+ */
+app.post('/api/lens/saved/:id/send', async (c) => {
+  const r = await device(c.env).launchSaved(c.req.param('id'));
+  if ('missing' in r) {
+    return c.json({ error: "that widget isn't in your library any more", reason: 'missing_saved' }, 404);
+  }
+  return c.json({ widget: r.widget, already: r.already, serverNow: Date.now() });
+});
 
 app.post('/api/lens/request', async (c) => {
   const { text } = z.object({ text: z.string().min(1).max(500) }).parse(await c.req.json());
