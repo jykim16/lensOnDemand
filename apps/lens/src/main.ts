@@ -1,16 +1,22 @@
 import {
   anchorHome, applyOp, bodyText, bootPage, BRIGHTNESS, digitMinutes, fitWords, hintBand, hintVerb, homeAskBody,
   homeBorderRow, homeHintBand, homeOrderIds, homePage, IDS, INNER_W, isLifecycle, LIFECYCLE_REPORT_MS, minuteFrame,
-  pulseBrightness, remainingSec, renderPage, rowToItem, SAVE_REFUSAL, SIDEBAR_RESULT, sidebarRows, TIMES_UP_PULSE,
+  pulseBrightness, remainingSec, renderPage, rowToItem, SAVE_REFUSAL, SIDEBAR_RESULT, sidebarRows,
+  TIMES_UP_PULSE,
   stateIndicator, titleText, usesListBody,
   type Action, type MenuRow, type PageOptions, type Widget,
 } from '@lod/widget-spec';
 import { EvenDisplay, IMAGE_BUDGET_MS, PreviewDisplay, type Display, type LensInput } from './display.js';
-import { ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, IDLE_ROTATE_MS, type Hint } from './hints.js';
-import { LibraryPayloadError, loadHome, moveBorder, openBordered, rowFor, type Home } from './library.js';
+import { ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, IDLE_ROTATE_MS, TRANSIENT_MS, type Hint } from './hints.js';
+import { LibraryPayloadError, loadHome, moveBorder, openBordered, rowFor, type Opened } from './library.js';
 import { GestureHold } from './hold.js';
-import { api, deviceToken, LensSocket, type Down, type WidgetResponse } from './net.js';
+import {
+  api, ApiError, deviceToken, ignoredUrlToken, LensSocket, onUnauthorized, pair, storeToken,
+  type Down, type WidgetResponse,
+} from './net.js';
+import { PAIRING, PAIRING_FAILURE, PAIRING_PHONE, pairingPage } from './pairing.js';
 import { pageFor } from './selection.js';
+import { freshSession, resetForToken as resetSession } from './session.js';
 import { gestureAction, liveConfirm, menuId, menuPick, takesFrame } from './ui.js';
 import { matchVoice } from './voice.js';
 
@@ -20,9 +26,10 @@ import { matchVoice } from './voice.js';
  * applies the built-in ops and the three lifecycle rows at once for feel, and resyncs
  * on foreground.
  *
- * Exactly one UI is loaded (glasses-interaction.md §1): `widget` is that UI, and
+ * Exactly one UI is loaded (glasses-interaction.md §1): `lens.widget` is that UI, and
  * `null` is the home page — a screen of its own with its own hint, not the absence of
- * a widget. There is no stack and no back: Close returns home, and the lens app never
+ * a widget. With no token at all, home is the pairing state and there is nothing to
+ * launch. There is no stack and no back: Close returns home, and the lens app never
  * exits itself.
  *
  * Nothing transient ever replaces the title: states are hint-band layers (see
@@ -32,71 +39,24 @@ import { matchVoice } from './voice.js';
  */
 
 const statusEl = document.getElementById('status')!;
-const status = (s: string) => { statusEl.textContent = s; };
+const status = (text: string) => { statusEl.textContent = text; };
 
 let display: Display;
 let hints: HintChannel;
 let socket: LensSocket;
-/** The one UI on glass; null is the home page. */
-let widget: Widget | null = null;
-/** The widget the wearer just closed, so a late frame for it cannot pull it back on screen. */
-let closedId: string | null = null;
-let shownKey = ''; // widget id + structure; a change means rebuild, else text upgrade
-let clockOffset = 0; // serverNow - Date.now() at the last fetch
-let selected = 0;
-/** The display row the firmware's selection border is on; the wearer acts there. */
-let row = 0;
-/** The widget as drawn, selection anchor included: its row order is what is on glass. */
-let page: Widget | null = null;
-/** Is the widget's sidebar drawn over the body? A double click opens it and the same closes it. */
-let sidebarOpen = false;
-/** The sidebar row the firmware's border is on; a click runs it. */
-let sidebarSel = 0;
-let listening = false;
-let online = true;
-/** Home's library and the row the border is on. Home is a page, not a widget. */
-let home: Home = { rows: [], border: null, ask: IDLE_EXAMPLES[0] };
 /**
- * The library row the widget on glass was launched from. A launched widget carries a
- * session id of its own (`openSaved` builds a fresh one), so this is the only thing
- * that says which row to put home's border back on when it closes.
+ * Everything the current identity put on glass, in one object so a token change can
+ * replace all of it at once (session.ts).
  */
-let launchedFrom: { widgetId: string; rowId: string } | null = null;
-/**
- * Home's page identity: the rows it draws. The border is deliberately absent,
- * because the firmware moves it without a rebuild.
- */
-let homeKey = '';
+const lens = freshSession();
+/** Is the glass showing the pairing state of home? There is then no token and nothing to fetch. */
+let pairing = false;
 /** Gestures made while a widget change is on its way, delivered to the widget that lands. */
 const held = new GestureHold();
-let idleIndex = 0;
-/**
- * A prompt waiting on the next gesture. It carries the widget that asked, so it is never
- * honoured against another one (ui.ts liveConfirm), and what it re-runs: a menu row, a
- * sidebar row's own op, or the gesture that triggered it.
- */
-type Confirm = { widgetId: string } & (
-  | { gesture: 'press' | 'doublePress' | 'swipeUp' | 'swipeDown'; menuItemId?: undefined; op?: undefined }
-  | { menuItemId: number; gesture?: undefined; op?: undefined }
-  | { op: Action; gesture?: undefined; menuItemId?: undefined }
-) & {
-  label?: string;
-  /** The prompt waits on Reset, which the lens applies itself once it is answered. */
-  reset?: boolean;
-};
-let pendingConfirm: Confirm | null = null;
-/** The prompt the wearer can still answer: the one the widget on glass asked for. */
-const currentConfirm = () => liveConfirm(pendingConfirm, widget);
+/** Whether the lens believed it was online, so a socket drop is worth asking the API about. */
+let online = true;
 /** The countdown's hero digits are an image the glass paints slowly; `?digits=text` opts out. */
 let imageDigits = new URLSearchParams(location.search).get('digits') !== 'text';
-/** What the page on the glasses is: image digits, or the 27 px text timer. */
-let pageHasDigits = false;
-/** The minute currently painted in the image, so it is only pushed when it changes. */
-let shownMinute: number | null = null;
-/** Whether the page on glass already carries the time's-up title, so the ticker repaints it once. */
-let expiredOnGlass = false;
-let tickGeneration = 0;
-let pulses = 0;
 /** How long a +1m echo holds the status slot, so the press is visible on glass. */
 const ECHO_MS = 1500;
 /** How long the boot mark holds the panel before the home page draws over it. */
@@ -106,8 +66,10 @@ const BOOT_MS = 700;
  * it, so the wearer reads what was heard and then what happened (§4).
  */
 const ECHO_BEAT_MS = 700;
-let echo: { status: string; until: number } | null = null;
 let echoTimer: number | undefined;
+/** The `paired` indicator's beat, so a swap settles into ordinary home on its own. */
+let pairTimer: number | undefined;
+let probing = false;
 
 /** One tick: the seconds line, the minute image, and the time's-up pulse. */
 const TICK_MS = 500;
@@ -118,8 +80,8 @@ const TICK_MS = 500;
  * a body) would flatten, so the line is painted here rather than rebuilt.
  */
 async function paintAsk() {
-  if (widget || home.rows.length) return;
-  await display.setText(IDS.body, homeAskBody(home.ask ?? ''));
+  if (pairing || lens.widget || lens.home.rows.length) return;
+  await display.setText(IDS.body, homeAskBody(lens.home.ask ?? ''));
 }
 
 function setOnline(up: boolean) {
@@ -130,13 +92,13 @@ function setOnline(up: boolean) {
   if (!up) held.clear();
   status(up ? 'ready' : 'offline: retrying');
   if (up) hints.release(); else hints.hold(HINTS.offline());
-  home = { ...home, status: up ? undefined : 'offline' };
-  if (!widget) void drawHome();
+  lens.home = { ...lens.home, status: up ? undefined : 'offline' };
+  if (!lens.widget) void drawHome();
 }
 
 /** The item under the firmware's selection border: the wearer acts on that row, not on our anchor. */
 function onGlass(): number {
-  return page ? rowToItem(page, row) : 0;
+  return lens.page ? rowToItem(lens.page, lens.row) : 0;
 }
 
 /** What the renderer is allowed to draw for what is on screen right now. */
@@ -147,20 +109,20 @@ function pageOptions(): PageOptions {
     ...(confirm?.label ? { confirm: confirm.label } : {}),
     ...(imageDigits ? {} : { digits: 'text' as const }),
     // Home is not a widget, so it gets no menu: a menu press there does nothing.
-    menu: !!widget,
-    sidebar: sidebarOpen,
+    menu: !!lens.widget,
+    sidebar: lens.sidebarOpen,
   };
 }
 
 async function draw(w: Widget | null) {
-  const previous = widget;
-  widget = w;
+  const previous = lens.widget;
+  lens.widget = w;
   if (!w) {
     // One UI: a widget page has just become home, so home is rebuilt in full, its
     // border anchored on the widget the wearer left, and its library re-read.
-    const at = previous ? rowFor(previous, launchedFrom) : null;
-    if (at) home = anchorHome(home, at);
-    homeKey = '';
+    const at = previous ? rowFor(previous, lens.launchedFrom) : null;
+    if (at) lens.home = anchorHome(lens.home, at);
+    lens.homeKey = '';
     await drawHome();
     if (previous) void reloadLibrary(at);
     return;
@@ -169,33 +131,33 @@ async function draw(w: Widget | null) {
   // The selection handoff: our item survives every rebuild of the same widget, and
   // goes into the page so the renderer can draw it on the row the border comes back
   // to. A new widget starts on a fresh page (selection.ts).
-  const drawn = pageFor(previous, shown, selected);
-  page = drawn.page;
-  selected = drawn.page.selected ?? 0;
-  row = drawn.row;
+  const drawn = pageFor(previous, shown, lens.selected);
+  lens.page = drawn.page;
+  lens.selected = drawn.page.selected ?? 0;
+  lens.row = drawn.row;
   const now = Date.now();
   const opts = pageOptions();
-  const rendered = renderPage(page, now, clockOffset, opts);
+  const rendered = renderPage(lens.page, now, lens.clockOffset, opts);
   const digits = !!rendered.imageObject?.length;
-  expiredOnGlass = shown.type === 'countdown' && !shown.countdown?.paused
-    && remainingSec(shown, now, clockOffset) <= 0.5;
+  lens.expiredOnGlass = shown.type === 'countdown' && !shown.countdown?.paused
+    && remainingSec(shown, now, lens.clockOffset) <= 0.5;
   // The status slot and the timer's digits are part of the page's identity: a pause,
   // a page turn or a +1m echo changes what the title says without changing the
   // widget's shape, and a timer that starts or stops drawing digits (time's up, a
   // fallback) needs a rebuild rather than a text upgrade.
   const key = `${w ? 'widget' : 'home'}:${shown.id}:${shown.type}:${shown.items?.length ?? 0}:${shown.page ?? 0}:`
-    + `${shown.menu?.length ?? 0}:${opts.status ?? stateIndicator(page, now, clockOffset)}:${digits ? 'img' : 'txt'}`;
-  if (key !== shownKey || usesListBody(shown)) {
-    shownKey = key;
+    + `${shown.menu?.length ?? 0}:${opts.status ?? stateIndicator(lens.page, now, lens.clockOffset)}:${digits ? 'img' : 'txt'}`;
+  if (key !== lens.shownKey || usesListBody(shown)) {
+    lens.shownKey = key;
     // The lens is a black box once it is on glass, so a dev build says what page it
     // pushed: the menu the wearer can pick from, exactly as the firmware got it.
     if (import.meta.env.DEV) console.debug(`page ${w ? 'widget' : 'home'}: menu [${rendered.menuObject?.menuItems.map((m) => m.itemName).join(', ') ?? ''}]`);
     const painted = await display.show(rendered);
     if (!painted && digits) return fallBackToText();
-    pageHasDigits = digits;
-    shownMinute = digits ? digitMinutes(remainingSec(shown, now, clockOffset)) : null;
+    lens.pageHasDigits = digits;
+    lens.shownMinute = digits ? digitMinutes(remainingSec(shown, now, lens.clockOffset)) : null;
   } else {
-    await display.setText(IDS.body, bodyText(page, now, clockOffset, opts));
+    await display.setText(IDS.body, bodyText(lens.page, now, lens.clockOffset, opts));
   }
   hints.refresh();
   restartTicker();
@@ -207,21 +169,23 @@ async function draw(w: Widget | null) {
  * a widget and must not acquire one's lifecycle.
  */
 async function drawHome() {
-  if (widget) return; // a widget on glass owns it; home is painted when it goes
-  const key = `home:${home.rows.map((r) => r.id).join(',')}`;
-  const rebuild = key !== homeKey;
+  // A widget on glass owns it; the pairing state is home with nothing to launch and
+  // draws itself from its own page.
+  if (lens.widget || pairing) return;
+  const key = `home:${lens.home.rows.map((r) => r.id).join(',')}`;
+  const rebuild = key !== lens.homeKey;
   if (rebuild) {
     // A rebuilt list comes back with its border on row 1, so the rows are re-anchored.
-    homeKey = key;
-    home = anchorHome(home, home.border);
+    lens.homeKey = key;
+    lens.home = anchorHome(lens.home, lens.home.border);
     // The lens is a black box once it is on glass, so a dev build says what home pushed.
-    if (import.meta.env.DEV) console.debug(`page home: ${home.rows.length} rows [${homeOrderIds(home).join(', ')}]`);
+    if (import.meta.env.DEV) console.debug(`page home: ${lens.home.rows.length} rows [${homeOrderIds(lens.home).join(', ')}]`);
   }
-  const page = homePage(home);
-  if (rebuild) await display.show(page);
+  const built = homePage(lens.home);
+  if (rebuild) await display.show(built);
   else {
     // The rows are already on glass; only the bands' text can have changed.
-    const title = page.textObject.find((t) => t.containerID === IDS.title);
+    const title = built.textObject.find((t) => t.containerID === IDS.title);
     if (title) await display.setText(IDS.title, title.content);
   }
   hints.refresh();
@@ -236,11 +200,12 @@ async function drawHome() {
  */
 async function reloadLibrary(remember?: string | null) {
   try {
-    home = await loadHome(api, home, remember);
+    lens.home = await loadHome(api, lens.home, remember);
     await drawHome(); // no-op while a widget is on glass
   } catch (e) {
+    if (revoked(e)) return; // revoke() owns a lost credential, and the band must not say offline
     status(`library: ${e instanceof Error ? e.message : e}`);
-    if (e instanceof LibraryPayloadError && !widget) hints.flash(HINTS.unreadable(), ERROR_MS);
+    if (e instanceof LibraryPayloadError && !lens.widget) hints.flash(HINTS.unreadable(), ERROR_MS);
   }
 }
 
@@ -250,20 +215,25 @@ async function reloadLibrary(remember?: string | null) {
  * goes, the list is refreshed, and the band names what vanished.
  */
 async function launchBordered() {
-  if (!home.rows.length) return;
+  if (!lens.home.rows.length) return;
   hints.hold(HINTS.thinking());
-  const opened = await openBordered(api, home);
+  let opened: Opened;
+  try {
+    opened = await openBordered(api, lens.home);
+  } catch {
+    return; // only a 401 gets here, and revoke() is already taking the glass to pairing
+  }
   switch (opened.kind) {
     case 'open':
       // The row is remembered before the page lands, because the widget does not
       // carry it: home's border comes back to this row when the widget closes.
-      launchedFrom = { widgetId: opened.widget.id, rowId: opened.from };
-      closedId = null; // the widget the wearer reopens is welcome back
+      lens.launchedFrom = { widgetId: opened.widget.id, rowId: opened.from };
+      lens.closedId = null; // the widget the wearer reopens is welcome back
       await accept({ widget: opened.widget, serverNow: opened.serverNow });
       return setOnline(true);
     case 'gone':
-      home = opened.home;
-      homeKey = '';
+      lens.home = opened.home;
+      lens.homeKey = '';
       await drawHome();
       return hints.flash(HINTS.gone(opened.name), LIFECYCLE_REPORT_MS.refused);
     case 'failed':
@@ -281,38 +251,38 @@ async function launchBordered() {
  */
 function homeInput(i: LensInput) {
   if (i.kind === 'select') {
-    home = moveBorder(home, i.selected);
+    lens.home = moveBorder(lens.home, i.selected);
     return hints.refresh();
   }
   if (i.kind === 'gesture' && (i.gesture === 'swipeUp' || i.gesture === 'swipeDown')) {
-    home = moveBorder(home, homeBorderRow(home) + (i.gesture === 'swipeUp' ? -1 : 1));
+    lens.home = moveBorder(lens.home, homeBorderRow(lens.home) + (i.gesture === 'swipeUp' ? -1 : 1));
     return hints.refresh();
   }
   if (i.kind === 'gesture' && i.gesture === 'press') {
-    if (i.selected != null) home = moveBorder(home, i.selected);
+    if (i.selected != null) lens.home = moveBorder(lens.home, i.selected);
     return void launchBordered();
   }
 }
 
 /** The status a live +1m echo puts in the title's right slot, or nothing. */
 function liveEcho(): string | undefined {
-  return echo && echo.until > Date.now() ? echo.status : undefined;
+  return lens.echo && lens.echo.until > Date.now() ? lens.echo.status : undefined;
 }
 
 /** Echo a value-changing action ("+1m") in the status slot, then let the widget's own state back in. */
 function echoStatus(action: Action) {
-  if (!widget) return;
-  echo = { status: hintVerb(action, page ?? widget), until: Date.now() + ECHO_MS };
+  if (!lens.widget) return;
+  lens.echo = { status: hintVerb(action, lens.page ?? lens.widget), until: Date.now() + ECHO_MS };
   clearTimeout(echoTimer);
   echoTimer = window.setTimeout(() => {
-    echo = null;
-    void draw(widget);
+    lens.echo = null;
+    void draw(lens.widget);
   }, ECHO_MS);
 }
 
 function clearEcho() {
   clearTimeout(echoTimer);
-  echo = null;
+  lens.echo = null;
 }
 
 /** The glasses would not take an image, or took too long: draw the text timer from here on. */
@@ -320,7 +290,7 @@ async function fallBackToText() {
   if (!imageDigits) return;
   imageDigits = false;
   status('text timer: the glasses did not take the image digits');
-  await draw(widget);
+  await draw(lens.widget);
 }
 
 /**
@@ -329,40 +299,40 @@ async function fallBackToText() {
  * the seconds back instead of racing them.
  */
 function restartTicker() {
-  tickGeneration++;
-  pulses = 0;
-  if (widget?.type !== 'countdown') return;
-  void tickLoop(tickGeneration);
+  lens.tickGeneration++;
+  lens.pulses = 0;
+  if (lens.widget?.type !== 'countdown') return;
+  void tickLoop(lens.tickGeneration);
 }
 
 async function tickLoop(generation: number) {
-  while (generation === tickGeneration) {
+  while (generation === lens.tickGeneration) {
     await tick();
-    if (generation !== tickGeneration) return;
+    if (generation !== lens.tickGeneration) return;
     await new Promise<void>((resolve) => setTimeout(resolve, TICK_MS));
   }
 }
 
 async function tick() {
-  const w = widget;
+  const w = lens.widget;
   if (!w || w.type !== 'countdown') return;
   const now = Date.now();
-  const left = remainingSec(w, now, clockOffset);
+  const left = remainingSec(w, now, lens.clockOffset);
   if (left <= 0 && !w.countdown?.paused) return expiry(w, now);
   // Paused: what is on the glasses is already the remaining time, digits and all.
   if (w.countdown?.paused) return;
-  if (!pageHasDigits) {
-    await display.setText(IDS.body, bodyText(w, now, clockOffset, pageOptions()));
+  if (!lens.pageHasDigits) {
+    await display.setText(IDS.body, bodyText(w, now, lens.clockOffset, pageOptions()));
     return;
   }
   const minute = digitMinutes(left);
-  if (minute !== shownMinute) {
+  if (minute !== lens.shownMinute) {
     // An image takes about 800 ms on the glass. Push it and hold the seconds until
     // it lands, so the big minutes and the seconds under them never disagree.
     if (!(await display.setImage(IDS.digits, minuteFrame(minute), IMAGE_BUDGET_MS))) return fallBackToText();
-    shownMinute = minute;
+    lens.shownMinute = minute;
   }
-  await display.setText(IDS.body, bodyText(w, now, clockOffset, pageOptions()));
+  await display.setText(IDS.body, bodyText(w, now, lens.clockOffset, pageOptions()));
 }
 
 /**
@@ -371,25 +341,25 @@ async function tick() {
  * moves the brightness of that text, because G2 has no speaker or haptics.
  */
 async function expiry(w: Widget, now: number) {
-  if (!expiredOnGlass) return void draw(w); // that rebuild restarts the ticker
-  pulses++;
-  const elapsed = pulses * TICK_MS;
+  if (!lens.expiredOnGlass) return void draw(w); // that rebuild restarts the ticker
+  lens.pulses++;
+  const elapsed = lens.pulses * TICK_MS;
   const pulsing = elapsed <= TIMES_UP_PULSE.durationMs;
   const level = pulsing ? pulseBrightness(Math.floor(elapsed / TIMES_UP_PULSE.periodMs)) : TIMES_UP_PULSE.settle;
-  await display.setText(IDS.body, bodyText(w, now, clockOffset, pageOptions()), level);
-  if (!pulsing) { pulses = 0; tickGeneration++; } // steady at full brightness; nothing left to tick
+  await display.setText(IDS.body, bodyText(w, now, lens.clockOffset, pageOptions()), level);
+  if (!pulsing) { lens.pulses = 0; lens.tickGeneration++; } // steady at full brightness; nothing left to tick
 }
 
 async function accept(r: WidgetResponse) {
-  clockOffset = r.serverNow - Date.now();
+  lens.clockOffset = r.serverNow - Date.now();
   // A frame for the widget the wearer just closed is not theirs any more: Close is
   // instant, and a backend that has not cleared its current widget yet must not pull
   // it back onto the lens.
-  if (!takesFrame(widget, r.widget, closedId)) return;
+  if (!takesFrame(lens.widget, r.widget, lens.closedId)) return;
   // A confirm prompt and an open panel belong to the widget that had them: a new one on
   // glass must not inherit "tap again to reset", and the overlay closes with it.
-  const changed = r.widget?.id !== widget?.id;
-  if (changed) { clearEcho(); closedId = null; pendingConfirm = null; closeSidebarState(); }
+  const changed = r.widget?.id !== lens.widget?.id;
+  if (changed) { clearEcho(); lens.closedId = null; lens.pendingConfirm = null; closeSidebarState(); }
   // The page is drawn before the band is touched, so the state channel never paints the
   // page being replaced: a held state ends with the work it described, and a flash about
   // this widget stays readable when the answer arrives a beat later (an error frame and
@@ -411,10 +381,176 @@ async function refetch(): Promise<boolean> {
     status('ready');
     return true;
   } catch (e) {
+    if (revoked(e)) return false;
     status(`offline: ${e instanceof Error ? e.message : e}`);
     setOnline(false);
     return false;
   }
+}
+
+// ---------- identity: pairing, and the one token lifecycle ----------
+
+/**
+ * A 401 is a lost credential, not a lost connection. `revoke()` owns that fact, and
+ * every catch that would otherwise call it offline checks here first: the wearer's
+ * next move is a new code, not patience.
+ */
+const revoked = (e: unknown) => e instanceof ApiError && e.revoked;
+
+/**
+ * The one path a token changes. It writes the token, retires the socket, replaces every
+ * piece of state the last identity put on glass (session.ts), and boots again from the
+ * library. A swap therefore cannot leave the previous wearer's widget, page, library
+ * names, border or prompt behind.
+ */
+async function resetForToken(token: string) {
+  pairing = false;
+  window.clearTimeout(pairTimer);
+  const previous = socket;
+  resetSession(lens, token, { store: storeToken, closeSocket: () => previous.dispose() });
+  held.clear();
+  clearEcho();
+  hints.clear();
+  socket = openSocket();
+  if (!token) {
+    await drawPairing();
+    return;
+  }
+  showPairForm(false);
+  await boot();
+}
+
+/**
+ * Draw the startup mark, home, and the socket's first fetch: what a lens does once it
+ * has a token. Recovery after a swap is this same sequence, not a different one.
+ *
+ * The startup page is the mark, alone on the panel while the socket and the library
+ * arrive. A page rebuild clears every image container, so the display re-pushes a page's
+ * images after both a create and a rebuild (display.ts); when the glasses will not take
+ * the image at all, the beat is skipped and the plain home page draws, rather than
+ * holding a blank frame. The startup page must exist before the mic can open, and this
+ * one does.
+ */
+async function boot() {
+  if (await display.show(bootPage())) await beat(BOOT_MS);
+  await draw(null);
+  socket.connect();
+  await refetch();
+  void reloadLibrary();
+}
+
+function openSocket(): LensSocket {
+  return new LensSocket(onDown, {
+    onOpen: () => setOnline(true),
+    // Asked before the glass says `offline`, so a drop caused by a revoked credential is
+    // only ever drawn as the pairing state: the two facts need opposite responses.
+    onClose: () => void socketDropped(),
+  });
+}
+
+async function socketDropped() {
+  if (await probeToken()) return; // a 401, and revoke() has already taken the glass
+  setOnline(false);
+}
+
+/**
+ * A dropped socket cannot say why it dropped: the browser hides the status of a failed
+ * handshake, so a 401 on the WebSocket arrives as an ordinary close. A drop while the
+ * lens believed it was online therefore asks the API, and only a 401 — a token the
+ * registry no longer resolves — is treated as a revocation. An offline phone fails the
+ * same fetch with a network error and stays offline.
+ */
+async function probeToken(): Promise<boolean> {
+  if (probing || pairing || !deviceToken()) return false;
+  probing = true;
+  try {
+    await api.current();
+    return false;
+  } catch (e) {
+    // A 401 has already routed to revoke(); anything else is the network, which offline covers.
+    return revoked(e);
+  } finally {
+    probing = false;
+  }
+}
+
+/**
+ * The token no longer resolves — revoked, or never paired with this identity. The glass
+ * is showing someone's state that is no longer theirs, so it goes at once and the lens
+ * returns to the pairing state of home with a plain line. This is never drawn as
+ * offline: the two need opposite things from the wearer.
+ */
+async function revoke() {
+  if (pairing) return;
+  await resetForToken('');
+  hints.flash(HINTS.error(PAIRING_FAILURE.unpaired), ERROR_MS);
+}
+
+/** The pairing state of home: nothing to launch, and the hint says what it waits on. */
+async function drawPairing() {
+  pairing = true;
+  await display.show(pairingPage());
+  showPairForm(true);
+  hints.refresh();
+  status('no token: waiting for a pairing code');
+}
+
+/** The phone's side of the same screen: the only place a code can be typed. */
+function showPairForm(shown: boolean) {
+  const form = document.getElementById('pair');
+  if (form) form.hidden = !shown;
+  if (shown) (document.getElementById('code') as HTMLInputElement | null)?.focus();
+}
+
+function pairError(line: string) {
+  const el = document.getElementById('pair-error');
+  if (el) el.textContent = line;
+}
+
+/**
+ * Redeem a code from the studio. Success is the only path that writes a token, and it
+ * goes through resetForToken; each refusal shows the line the route gave it and the
+ * hint band's own line for that reason, so 404, 409 and 410 never read alike.
+ */
+async function redeem(code: string) {
+  const typed = code.trim();
+  if (!typed) return;
+  pairError('');
+  status('pairing...');
+  const r = await pair(typed);
+  if (r.ok) return pairedUp(r.token);
+  status(`pairing failed: ${r.reason}`);
+  pairError(r.line || PAIRING_FAILURE[r.reason]);
+  hints.flash(HINTS.error(PAIRING_FAILURE[r.reason]), ERROR_MS);
+}
+
+/** A redemption landed: the new identity boots, and its state slot says `paired` for a beat. */
+async function pairedUp(token: string) {
+  await resetForToken(token);
+  lens.home = { ...lens.home, status: PAIRING.paired };
+  await drawHome();
+  window.clearTimeout(pairTimer);
+  pairTimer = window.setTimeout(() => {
+    lens.home = { ...lens.home, status: undefined };
+    void drawHome();
+  }, TRANSIENT_MS);
+}
+
+function wirePairForm() {
+  const form = document.getElementById('pair') as HTMLFormElement | null;
+  const field = document.getElementById('code') as HTMLInputElement | null;
+  if (!form || !field) return;
+  const submit = form.querySelector('button');
+  if (submit) submit.textContent = PAIRING_PHONE.submit;
+  field.placeholder = PAIRING_PHONE.placeholder;
+  const ask = document.getElementById('pair-ask');
+  if (ask) ask.textContent = PAIRING.ask;
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    void redeem(field.value);
+  });
+  // Typing again makes the last refusal stale: the new attempt gets its own answer.
+  field.addEventListener('input', () => pairError(''));
 }
 
 // ---------- the sidebar: the widget's own actions, over the body on the right ----------
@@ -427,22 +563,22 @@ async function refetch(): Promise<boolean> {
  * wearer back exactly where they were.
  */
 function closeSidebarState() {
-  sidebarOpen = false;
-  sidebarSel = 0;
+  lens.sidebarOpen = false;
+  lens.sidebarSel = 0;
 }
 
 /** Open or close the panel, repainting so the band describes what is on glass. */
 async function toggleSidebar() {
-  if (sidebarOpen) return closeSidebar();
-  if (!widget || !sidebarRows(widget).length) return;
-  sidebarOpen = true;
-  sidebarSel = 0;
-  await draw(widget);
+  if (lens.sidebarOpen) return closeSidebar();
+  if (!lens.widget || !sidebarRows(lens.widget).length) return;
+  lens.sidebarOpen = true;
+  lens.sidebarSel = 0;
+  await draw(lens.widget);
 }
 
 async function closeSidebar() {
   closeSidebarState();
-  await draw(widget);
+  await draw(lens.widget);
 }
 
 /**
@@ -452,17 +588,17 @@ async function closeSidebar() {
  * something it cannot.
  */
 async function runSidebarRow(at: number) {
-  const w = widget;
+  const w = lens.widget;
   if (!w) return;
-  const row = sidebarRows(w)[at];
-  if (!row) return;
-  if (row.action.op === 'sidebar.more') {
+  const picked = sidebarRows(w)[at];
+  if (!picked) return;
+  if (picked.action.op === 'sidebar.more') {
     await closeSidebar();
     return hints.flash(HINTS.result(SIDEBAR_RESULT.more), LIFECYCLE_REPORT_MS.done);
   }
   // A row speaks the same action language as the menu and the mic, so it goes out the
   // same way: the plugin runs it, and a confirm is asked through the same prompt.
-  return send({ op: row.action });
+  return send({ op: picked.action });
 }
 
 // ---------- the menu: plugin rows first, then Save, Reset, Close ----------
@@ -473,14 +609,14 @@ async function runSidebarRow(at: number) {
  * The menu is data (render.ts menuRows), so a pick needs no special cases here.
  */
 async function runRow(row: MenuRow, itemId: number) {
-  if (!widget) return;
+  if (!lens.widget) return;
   if (!isLifecycle(row.action)) return send({ menuItemId: itemId });
   switch (row.action.op) {
     case 'widget.save': return saveNow();
     case 'widget.reset':
       // Reset destroys what the wearer has done, so it confirms first, and the prompt
       // names its own action (render.ts confirmHint: "tap again to reset · 2× cancel").
-      pendingConfirm = { widgetId: widget.id, menuItemId: itemId, label: row.label, reset: true };
+      lens.pendingConfirm = { widgetId: lens.widget.id, menuItemId: itemId, label: row.label, reset: true };
       return hints.refresh();
     case 'widget.close': return closeNow(itemId);
   }
@@ -492,7 +628,7 @@ async function runRow(row: MenuRow, itemId: number) {
  * backend's answer — did it already have this widget — is the record.
  */
 async function saveNow() {
-  const w = widget;
+  const w = lens.widget;
   if (!w) return;
   hints.flash(w.savedFrom ? HINTS.savedAgain(w.title) : HINTS.saved(w.title), LIFECYCLE_REPORT_MS.done);
   try {
@@ -503,6 +639,7 @@ async function saveNow() {
     void reloadLibrary(r.widget.id);
     hints.flash(r.again ? HINTS.savedAgain(w.title) : HINTS.saved(w.title), LIFECYCLE_REPORT_MS.done);
   } catch (e) {
+    if (revoked(e)) return;
     status(`save failed: ${e instanceof Error ? e.message : e}`);
   }
 }
@@ -514,16 +651,17 @@ async function saveNow() {
  * constructed with that snapshot, so Reset never refuses (glasses-interaction.md §5).
  */
 async function resetNow() {
-  const w = widget;
+  const w = lens.widget;
   if (!w) return;
   // Reset always has something to put back, so it never refuses and never reports itself:
   // the widget returning to its creation state is the whole feedback (glasses-interaction.md §5).
-  const local = applyOp(w, { op: 'widget.reset' }, Date.now() + clockOffset);
+  const local = applyOp(w, { op: 'widget.reset' }, Date.now() + lens.clockOffset);
   if (local.widget) void draw(local.widget);
   try {
     const r = await api.reset();
     await accept({ widget: r.widget, serverNow: r.serverNow ?? Date.now() });
   } catch (e) {
+    if (revoked(e)) return;
     status(`reset failed: ${e instanceof Error ? e.message : e}`);
   }
 }
@@ -534,10 +672,10 @@ async function resetNow() {
  * frame still carrying that widget cannot reopen it (ui.ts takesFrame).
  */
 async function closeNow(itemId: number) {
-  const w = widget;
+  const w = lens.widget;
   if (!w) return;
-  closedId = w.id;
-  pendingConfirm = null;
+  lens.closedId = w.id;
+  lens.pendingConfirm = null;
   closeSidebarState();
   clearEcho();
   hints.clear();
@@ -560,20 +698,20 @@ const beat = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
  * where the wearer asks for one in so many words.
  */
 async function onVoice(text: string) {
-  const turn = matchVoice(text, widget, { confirming: !!currentConfirm() });
+  const turn = matchVoice(text, lens.widget, { confirming: !!currentConfirm() });
   hints.flash(HINTS.heard(text)); // what was heard, before what happened
   await beat(ECHO_BEAT_MS);
   switch (turn.kind) {
     case 'create': return create(text);
     case 'row': {
-      const w = widget;
+      const w = lens.widget;
       const at = w ? menuId(w, turn.row) : 0;
       return w && at ? runRow(turn.row, at) : create(text);
     }
     case 'sidebar':
       // Named a row: the border goes there first, so the wearer sees what the utterance
       // chose before it runs.
-      sidebarSel = turn.at;
+      lens.sidebarSel = turn.at;
       return runSidebarRow(turn.at);
     case 'op': return sayOp(turn.action);
     case 'confirm':
@@ -590,8 +728,8 @@ async function onVoice(text: string) {
  * create intent closes first, so the wearer sees home and then the new tool.
  */
 async function create(text: string) {
-  if (widget) {
-    closedId = widget.id;
+  if (lens.widget) {
+    lens.closedId = lens.widget.id;
     closeSidebarState();
     clearEcho();
     hints.clear();
@@ -604,16 +742,15 @@ async function create(text: string) {
     await accept(await api.request(text));
   } catch (e) {
     status(`request failed: ${e instanceof Error ? e.message : e}`);
-    if (!(await refetch())) return;
-    hints.flash(HINTS.error('couldn\'t reach the agent'), ERROR_MS);
+    if (await refetch()) hints.flash(HINTS.error('couldn\'t reach the agent'), ERROR_MS);
   }
 }
 
 /** A spoken number on a countdown: applied at once, then the backend's answer is the record. */
 async function sayOp(action: Action) {
-  const w = widget;
+  const w = lens.widget;
   if (!w) return;
-  const local = applyOp({ ...w, selected: onGlass() }, action, Date.now() + clockOffset);
+  const local = applyOp({ ...w, selected: onGlass() }, action, Date.now() + lens.clockOffset);
   echoStatus(action);
   if (local.widget) void draw(local.widget);
   return send({ op: action });
@@ -622,9 +759,9 @@ async function sayOp(action: Action) {
 /** Answer the confirm prompt on glass the way a click does. */
 async function answerConfirm(confirmed: boolean) {
   const p = currentConfirm();
-  pendingConfirm = null;
+  lens.pendingConfirm = null;
   if (!p) return;
-  if (!confirmed) return draw(widget);
+  if (!confirmed) return draw(lens.widget);
   if (p.reset) return resetNow();
   const body: SendBody = p.menuItemId != null
     ? { menuItemId: p.menuItemId }
@@ -633,6 +770,9 @@ async function answerConfirm(confirmed: boolean) {
 }
 
 async function onInput(i: LensInput) {
+  // The pairing state of home binds nothing (§3): no menu, no sidebar, no widget, and
+  // not reachable by voice. Only the phone can move it on.
+  if (pairing) return;
   if (i.kind === 'foreground') return void refetch();
   if (i.kind === 'listenStart') return startListening();
   if (i.kind === 'listenEnd') return stopListening();
@@ -642,23 +782,23 @@ async function onInput(i: LensInput) {
     // as the menu opens, so the wearer never sees both at once.
     closeSidebarState();
     // Home has no menu, so a menu press there does nothing and says nothing.
-    const picked = menuPick(widget, i.itemId);
+    const picked = menuPick(lens.widget, i.itemId);
     if (!picked) return;
     // A menu pick is about the bordered row, the same as a press.
-    selected = onGlass();
+    lens.selected = onGlass();
     return runRow(picked, i.itemId);
   }
 
-  if (!widget) return homeInput(i); // home: the library's own inputs, nothing bound
-  if (sidebarOpen) {
+  if (!lens.widget) return homeInput(i); // home: the library's own inputs, nothing bound
+  if (lens.sidebarOpen) {
     // The panel's own border moves with up and down, exactly as a list's does; the
     // firmware reports it as a selection, and the widget behind it is not touched.
-    if (i.kind === 'select') { sidebarSel = i.selected; return; }
+    if (i.kind === 'select') { lens.sidebarSel = i.selected; return; }
     if (i.gesture === 'doublePress') return toggleSidebar();
     if (i.gesture === 'press') {
       // The firmware names the row its border is on, which is the one the wearer sees.
-      if (i.selected != null) sidebarSel = i.selected;
-      return runSidebarRow(sidebarSel);
+      if (i.selected != null) lens.sidebarSel = i.selected;
+      return runSidebarRow(lens.sidebarSel);
     }
     return; // a swipe belongs to the list the border is in, not to the widget underneath
   }
@@ -667,17 +807,17 @@ async function onInput(i: LensInput) {
     // under the wearer, but both bands name whatever row the border is on now — the
     // hint its verbs, the title its state indicator — so they cannot disagree about
     // which row the wearer is on.
-    row = i.selected;
+    lens.row = i.selected;
     void refreshBands();
     return;
   }
 
   const gesture = i.gesture;
-  if (i.selected != null) row = i.selected;
+  if (i.selected != null) lens.row = i.selected;
 
   // Fixed behaviour, not a binding: a widget with a sidebar gives it the double click
   // (schema), so the wearer's way in cannot be spent on something else.
-  if (gesture === 'doublePress' && sidebarRows(widget).length) return toggleSidebar();
+  if (gesture === 'doublePress' && sidebarRows(lens.widget).length) return toggleSidebar();
 
   if (currentConfirm()) {
     if (gesture === 'press') return answerConfirm(true);
@@ -692,14 +832,15 @@ async function onInput(i: LensInput) {
   // answer lands. The target is read once, before the optimistic redraw can move the
   // rows underneath it. Built-in ops apply at once; the backend's answer replaces it.
   const at = onGlass();
-  selected = at;
+  lens.selected = at;
+  const w = lens.widget!;
   // A scoreboard goes out as the row its player is drawn on, which the shared layer
   // resolves back to that player; every other widget sends the item index.
-  const wire = widget.type === 'counter' ? row : at;
-  const action = gestureAction(widget, gesture);
+  const wire = w.type === 'counter' ? lens.row : at;
+  const action = gestureAction(w, gesture);
   if (action?.op === 'timer.add') echoStatus(action);
   if (action && action.op !== 'plugin.call' && action.op !== 'item.open' && action.op !== 'timer.cancel') {
-    const local = applyOp({ ...widget, selected: at }, action, Date.now() + clockOffset);
+    const local = applyOp({ ...w, selected: at }, action, Date.now() + lens.clockOffset);
     if (local.widget) void draw(local.widget);
   }
   return send({ gesture }, wire);
@@ -717,36 +858,37 @@ type SendBody = {
 function sentAction(body: SendBody): Action | undefined {
   if (body.op) return body.op;
   if (body.menuItemId != null) {
-    const row = menuPick(widget, body.menuItemId);
-    return row && !isLifecycle(row.action) ? row.action : undefined;
+    const picked = menuPick(lens.widget, body.menuItemId);
+    return picked && !isLifecycle(picked.action) ? picked.action : undefined;
   }
-  return body.gesture ? widget?.bindings[body.gesture] : undefined;
+  return body.gesture ? lens.widget?.bindings[body.gesture] : undefined;
 }
 
 /** The name a confirm prompt uses: the menu label, else the bound tool or op. */
 function confirmLabel(body: SendBody): string | undefined {
-  const menu = body.menuItemId != null ? menuPick(widget, body.menuItemId)?.label : undefined;
+  const menu = body.menuItemId != null ? menuPick(lens.widget, body.menuItemId)?.label : undefined;
   if (menu) return menu;
   const action = sentAction(body);
   if (!action) return undefined;
-  return action.op === 'plugin.call' ? action.tool.replace(/[_-]+/g, ' ') : hintVerb(action, page ?? widget ?? undefined);
+  return action.op === 'plugin.call' ? action.tool.replace(/[_-]+/g, ' ') : hintVerb(action, lens.page ?? lens.widget ?? undefined);
 }
 
-async function send(body: SendBody, at = selected) {
-  if (!widget) return;
+async function send(body: SendBody, at = lens.selected) {
+  const w = lens.widget;
+  if (!w) return;
   // A saved timer's menu pick changes its time the same way a swipe does.
   const action = sentAction(body);
   if (body.menuItemId != null && action?.op === 'timer.add') echoStatus(action);
   try {
-    const r = await api.action(widget.id, { ...body, selected: at });
+    const r = await api.action(w.id, { ...body, selected: at });
     setOnline(true);
     if (r.needsConfirm) {
       // A confirmation re-runs the action that asked for it, not whatever a bare
       // press is bound to.
-      pendingConfirm = body.menuItemId != null
-        ? { widgetId: widget.id, menuItemId: body.menuItemId, label: confirmLabel(body) }
-        : body.op ? { widgetId: widget.id, op: body.op, label: confirmLabel(body) }
-        : { widgetId: widget.id, gesture: body.gesture ?? 'press', label: confirmLabel(body) };
+      lens.pendingConfirm = body.menuItemId != null
+        ? { widgetId: w.id, menuItemId: body.menuItemId, label: confirmLabel(body) }
+        : body.op ? { widgetId: w.id, op: body.op, label: confirmLabel(body) }
+        : { widgetId: w.id, gesture: body.gesture ?? 'press', label: confirmLabel(body) };
       hints.refresh();
       return;
     }
@@ -764,15 +906,15 @@ async function send(body: SendBody, at = selected) {
  * hint its verbs and the title its one state indicator (glasses-interaction.md §1).
  */
 async function refreshBands() {
-  if (!widget) return;
-  const at = { ...widget, selected: onGlass() };
-  await display.setText(IDS.title, titleText(at.title, stateIndicator(at, Date.now(), clockOffset)));
+  if (!lens.widget) return;
+  const at = { ...lens.widget, selected: onGlass() };
+  await display.setText(IDS.title, titleText(at.title, stateIndicator(at, Date.now(), lens.clockOffset)));
   hints.refresh();
 }
 
 async function startListening() {
-  if (listening) return;
-  listening = true;
+  if (lens.listening) return;
+  lens.listening = true;
   hints.hold(HINTS.listening());
   if (display.typedAsk) return; // browser preview: ask on release
   socket.sendJson({ type: 'listen.start' });
@@ -780,8 +922,8 @@ async function startListening() {
 }
 
 async function stopListening() {
-  if (!listening) return;
-  listening = false;
+  if (!lens.listening) return;
+  lens.listening = false;
   if (display.typedAsk) {
     const text = display.typedAsk();
     if (!text) return hints.release();
@@ -795,7 +937,7 @@ async function stopListening() {
   // it back rather than building something, because a widget open never silently
   // becomes a different widget. Home has no vocabulary to match, so the backend
   // builds what it heard, and a gesture made in that gap waits for the new page.
-  const scoped = !!widget;
+  const scoped = !!lens.widget;
   if (!scoped) held.expect();
   socket.sendJson({ type: 'listen.end', ...(scoped ? { scoped: true } : {}) });
   hints.hold(HINTS.thinking());
@@ -825,7 +967,7 @@ function onDown(m: Down) {
     case 'transcript':
       // On home the backend is already building what it heard; with a widget open the
       // transcript is the lens's to match against that widget's vocabulary.
-      if (!widget) return hints.flash(HINTS.heard(m.text));
+      if (!lens.widget) return hints.flash(HINTS.heard(m.text));
       return void onVoice(m.text);
     case 'state': return onState(m.text);
     case 'error':
@@ -834,8 +976,12 @@ function onDown(m: Down) {
   }
 }
 
+/** The prompt the wearer can still answer: the one the widget on glass asked for. */
+function currentConfirm() {
+  return liveConfirm(lens.pendingConfirm, lens.widget);
+}
+
 async function main() {
-  if (!deviceToken()) status('no device token: open the URL from `pnpm qr` (it carries ?t=...)');
   const even = await EvenDisplay.connect();
   display = even ?? new PreviewDisplay();
   hints = new HintChannel(
@@ -845,35 +991,34 @@ async function main() {
     },
     // The verb follows the state on glass: the bordered row decides whether a press
     // checks or unchecks, and paused decides pause vs resume. Home has its own hint,
-    // the only one that names menu press.
-    () => (widget
-      // The band is drawn from the same options the page is: it has to know the panel is
-      // open and the prompt is waiting, or it describes a screen the wearer is not on.
-      ? hintBand({ ...widget, selected: onGlass() }, pageOptions(), Date.now(), clockOffset)
-      : homeHintBand(home)),
+    // the only one that names menu press; the pairing state says what it waits on.
+    () => (pairing
+      ? fitWords(PAIRING.hint, INNER_W)
+      : lens.widget
+        // The band is drawn from the same options the page is: it has to know the panel is
+        // open and the prompt is waiting, or it describes a screen the wearer is not on.
+        ? hintBand({ ...lens.widget, selected: onGlass() }, pageOptions(), Date.now(), lens.clockOffset)
+        : homeHintBand(lens.home)),
   );
-  socket = new LensSocket(onDown, { onOpen: () => setOnline(true), onClose: () => setOnline(false) });
+  socket = openSocket();
+  onUnauthorized(() => void revoke());
+  wirePairForm();
   status(even ? 'connected to glasses' : 'browser preview (not inside the Even app)');
   display.onInput((i) => void onInput(i));
-  display.onAudio((pcm) => { if (listening) socket.sendAudio(pcm); });
-  // The startup page is the mark, alone on the panel while the socket and the library
-  // arrive. A page rebuild clears every image container, so the display re-pushes a
-  // page's images after both a create and a rebuild (display.ts); when the glasses will
-  // not take the image at all, the beat is skipped and the plain home page draws, rather
-  // than holding a blank frame. The startup page must exist before the mic can open, and
-  // this one does.
-  if (await display.show(bootPage())) await new Promise<void>((resolve) => setTimeout(resolve, BOOT_MS));
-  await draw(null);
-  socket.connect();
-  await refetch();
-  void reloadLibrary();
+  display.onAudio((pcm) => { if (lens.listening) socket.sendAudio(pcm); });
   // Idle teaches by example: the sentences rotate while nothing else is on the lens.
+  // Registered before the token check, because pairing lands here without returning to main().
   window.setInterval(() => {
-    if (widget || listening || home.rows.length) return;
-    idleIndex = (idleIndex + 1) % IDLE_EXAMPLES.length;
-    home = { ...home, ask: IDLE_EXAMPLES[idleIndex] };
+    if (pairing || lens.widget || lens.listening || lens.home.rows.length) return;
+    lens.idleIndex = (lens.idleIndex + 1) % IDLE_EXAMPLES.length;
+    lens.home = { ...lens.home, ask: IDLE_EXAMPLES[lens.idleIndex] };
     void paintAsk();
   }, IDLE_ROTATE_MS);
+  // With no token there is nothing to fetch and nothing to draw but the way in: the
+  // pairing state of home, and the phone's field under it.
+  if (!deviceToken()) return drawPairing();
+  if (ignoredUrlToken()) status('paired token in use: the ?t= in this URL is ignored');
+  await boot();
 }
 
 void main();

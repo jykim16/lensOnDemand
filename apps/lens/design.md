@@ -90,7 +90,7 @@ Key facts:
 
 | Boundary | Mechanism | Code |
 | --- | --- | --- |
-| Lens to backend | Random `DEVICE_TOKEN` in the QR dev URL (`?t=`), saved to `localStorage`, sent as `Authorization: Bearer`; the WebSocket passes it as `?t=` | `apps/lens/src/net.ts`, `apps/backend/src/index.ts` (`lensAuthed`) |
+| Lens to backend | A device token minted by pairing (`POST /api/lens/pair`, no auth, one-time code), then sent as `Authorization: Bearer`; the WebSocket passes it as `?t=`. The legacy `DEVICE_TOKEN` from the QR dev URL still works and maps to the legacy owner | `apps/lens/src/net.ts`, `apps/lens/src/main.ts` (`resetForToken`), `apps/backend/src/index.ts` (`ownerForToken`, `/api/lens/pair`) |
 | Studio to backend | Telegram `initData` as `Authorization: tma <initData>`, HMAC-checked with the bot token, max age 24 h, user id must equal `TELEGRAM_OWNER_ID` | `apps/studio/src/main.ts` (`api`), `apps/backend/src/telegram.ts` |
 | Backend to Google | OAuth web client, state + PKCE, refresh token sealed with AES-GCM (`CONNECTIONS_KEY`) in the DO | `apps/backend/src/google.ts`, `crypto.ts`, `device.ts` |
 | Backend to OpenAI, Deepgram | API keys as Worker secrets | `wrangler secret put`, `.dev.vars` locally |
@@ -218,20 +218,24 @@ It runs three ways from the same code:
 | Studio (through the backend) | indirect | A widget sent from the studio arrives as a `widget` frame on the socket, or on the next foreground refetch | `onDown` | `apps/backend/src/device.ts` (`sendSaved`) |
 | Simulator + CLI (`@evenrealities/evenhub-simulator` 0.9.5, `evenhub-cli` 0.2.0) | dev | `pnpm sim` opens the lens URL with an automation API on :9898 (`/api/input`, `/api/screenshot/glasses`, `/api/console`, `/api/ping`); `pnpm qr` makes the sideload QR; `pack` makes the `.ehpk` | none (scripts drive it) | `scripts/sim.mjs`, `scripts/qr.mjs`, `scripts/demo/run.mjs` |
 
-Device token: read from `?t=` on first load and saved to `localStorage` (`lod.token`),
-then sent on every call. Backend origin: same origin by default; `?api=` or
-`VITE_API_BASE` overrides it for a packed `.ehpk`, whose origin isn't the Worker.
+Device token: one key, `lod.token`, with `lod.token.paired` beside it saying where it came
+from. A paired token is the answer outright; `?t=` is adopted only while nothing is paired,
+so a stale link cannot take a paired lens over (see "Pairing and the token lifecycle").
+Backend origin: same origin by default; `?api=` or `VITE_API_BASE` overrides it for a
+packed `.ehpk`, whose origin isn't the Worker.
 
 ## Files
 
 | File | What it does |
 | --- | --- |
-| `index.html` | Status line, browser preview box, key help, loads `src/main.ts`. |
+| `index.html` | Status line, the pairing form (a phone-side field, hidden once the lens has a token), browser preview box, key help, loads `src/main.ts`. |
 | `dev.html`, `src/dev.ts` | Typed request page (the speech-to-text fallback from the doc). |
 | `src/main.ts` | App loop: `draw()` (rebuild on structural change, text upgrade otherwise), countdown ticker (500 ms) and the time's-up pulse, `onInput()` (optimistic built-in ops, then the backend action), the selection handoff as an item index, confirm flow, listen start/stop, `onDown()`, `main()`. |
 | `src/hints.ts` | The hint band's state channel (`HintChannel`: flash, hold, release), the idle page (title with status, rotating examples), and the mapping from backend state frames to band states. Nothing transient touches the title band. |
 | `src/display.ts` | `Display` interface, `EvenDisplay` (SDK bridge, event routing), `PreviewDisplay` (DOM stand-in and keyboard). |
-| `src/net.ts` | Device token, API base, HTTP `api`, `LensSocket`, `Down` type (copy of the backend's). |
+| `src/net.ts` | The stored token and its source, `pair()` (the one route with no credential), the 401 hook, API base, HTTP `api`, `LensSocket` (with `dispose()` for a swap), `Down` type (copy of the backend's). |
+| `src/session.ts` | `Session`: everything on glass that belongs to the identity that put it there, `freshSession()`, and `resetForToken()` — the socket, the token and the whole state, in that order. |
+| `src/pairing.ts` | The pairing state of home: the constants (Eyes' copy) and the page its anatomy draws. |
 | `app.json` | Even Hub manifest: `com.lensondemand.app`, min app 2.2.10, min SDK 0.0.16, `network` whitelist (placeholder host `lens-on-demand.YOUR-SUBDOMAIN.workers.dev`), `g2-microphone`. |
 | `vite.config.ts` | `base: '/lens/'`, two inputs, dev proxy of `/api` (including WebSocket) to :8787. |
 | `.env.example` | `VITE_API_BASE`, empty in dev. |
@@ -282,6 +286,39 @@ then sent on every call. Backend origin: same origin by default; `?api=` or
   `… thinking`. The backend then pushes the transcript and the widget. In the preview,
   release prompts for typed text and posts it instead.
 - **Foreground:** `FOREGROUND_ENTER` refetches the current widget.
+
+## Pairing and the token lifecycle
+
+A lens earns its token once, from a code the studio shows (`apps/backend/design.md`,
+"Multi-user isolation"). With no token at all, the lens has nothing to launch, so home
+becomes the pairing state instead of a blank screen and a console warning.
+
+- **The state** (`src/pairing.ts`) is home's own three bands: the product's name, `not
+  paired` in the state slot, `pair this device` over `enter the code in the even app` in
+  the body (content over secondary), and `waiting for the phone` in the hint band. It
+  binds nothing — not a menu row, not the sidebar, not a widget, not voice — and it
+  never advertises hold, which creates nothing here. The words are Eyes' and belong in
+  `lens-style.ts`; until they land, `PAIRING` and `PAIRING_FAILURE` hold exactly those
+  values so the swap to the import is one line.
+- **The field** is on the phone, not the glass: `index.html` carries a form (`#pair`)
+  with a text input that takes 8 characters, case, spaces and dashes ignored by the
+  route. It is shown only while the lens has no token. Each refusal shows the route's
+  own sentence under the field, and the hint band shows the lens's line for that reason
+  (`× that code doesn't exist`, `× that code was already used`, `× that code expired`).
+- **Success** writes the token through `resetForToken` and holds `paired` in the state
+  slot for 3 s before the ordinary home with the library.
+- **A 401 is not offline** (the two need opposite things from the wearer: a new code,
+  not patience). Every route funnels a rejected credential through one handler
+  (`onUnauthorized`), and a dropped socket — whose handshake status the browser hides —
+  is probed with one authenticated read, so a revocation is noticed whether the fetch or
+  the socket saw it first. Either way the glass is cleared to the pairing state with
+  `× this device was unpaired`. `offline · retrying` still means only the network.
+- **`resetForToken(token)`** (`src/main.ts` → `src/session.ts`) is the one path a token
+  changes: it retires the socket, writes the token, replaces every piece of
+  identity-bound state wholesale (`Session`: widget, page, selected, row, home, homeKey,
+  shownKey, launchedFrom, closedId, pendingConfirm, sidebar, listening, clock, echo,
+  ticker), then boots again from the library. Making the state one object is what makes
+  the reset complete: a field added later cannot be forgotten by a swap.
 
 ## Status: what exists and what doesn't
 
