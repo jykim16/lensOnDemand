@@ -5,7 +5,7 @@ import { hintBandBox, pageIndicatorFor, titleBand } from './chrome.js';
 import type { LensPage, MenuRow, PageOptions } from './regions.js';
 import { REGIONS } from './regions.js';
 import { itemOrder } from './list.js';
-import { sidebarComponent, sidebarOf } from './sidebar.js';
+import { peekOf, sidebarComponent, sidebarOf } from './sidebar.js';
 
 /**
  * Page assembly (widget-types.md §1, §5): pick a component for the type, hand each
@@ -69,12 +69,14 @@ export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts:
     // opening a panel is not a state change (widget-types.md §3).
     for (const box of page.textObject) if (box.containerID === REGIONS.body.containerID) box.isEventCapture = 0;
     if (page.listObject?.[0]) page.listObject[0].isEventCapture = 0;
-    // A rows host appends a list; a prose host appends a text box, both in the same
-    // rectangle and both above the body, so a peek reads like reading and the body behind
-    // it is exactly where the wearer left it.
-    const panel = sidebarComponent(REGIONS.sidebar, state, opts.sidebarPeek ?? null);
+    // The panel hosts one component: its rows, or the prose a row opened into it (§4.7). The
+    // peek comes from the widget's own state, so the drawing follows the state; `sidebarPeek`
+    // is an override for a caller already holding the projected widget. A peek a row asked to
+    // put on the *page* is not drawn here — it replaces the body, which is the lens's render.
+    const peek = opts.sidebarPeek ?? (peekOf(w)?.region === 'sidebar' ? peekOf(w)!.widget : null);
+    const panel = sidebarComponent(REGIONS.sidebar, state, peek);
     if (panel.list) page.listObject = [...(page.listObject ?? []), panel.list];
-    if (panel.text) page.textObject.push(panel.text);
+    if (panel.text) page.textObject = [...page.textObject, panel.text];
   }
   page.containerTotalNum = page.textObject.length + (page.listObject?.length ?? 0) + (page.imageObject?.length ?? 0);
 

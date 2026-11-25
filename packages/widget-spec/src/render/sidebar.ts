@@ -1,8 +1,10 @@
-import type { Action, Sidebar, SidebarHook, SidebarSelectField, ViewRef, Widget } from '../schema.js';
-import { componentFor, view } from './components.js';
+import type { Action, Sidebar, SidebarHook, SidebarSelectField, Value, ViewRef, Widget } from '../schema.js';
 import type { ComponentDrawing, Region, ViewState } from './regions.js';
+import { componentFor, view } from './components.js';
 import { REGIONS, SIDEBAR, innerWidth } from './regions.js';
 import { listBoxIn } from './list.js';
+import { proseRowsIn } from './reader.js';
+import { viewPages } from './child.js';
 import { fitRowLabel, rowTextWidth } from './text.js';
 
 /**
@@ -10,18 +12,19 @@ import { fitRowLabel, rowTextWidth } from './text.js';
  * from the same vocabulary as the body, with rows from the same item schema, and one
  * declared hook that points an interaction at the body's state. Opening it draws an
  * overlay and changes nothing else; only an interaction moves the main widget.
+ *
+ * It always hosts rows (§4.7): the widget's own actions in a firmware list, drawn with the
+ * body list's row metrics. Prose inside the panel arrives one way only — a row carries an
+ * `open` and the panel shows that prose in its own region for the moment: the peek, one level
+ * deep, whose double click goes back to the panel's rows before the next one closes it.
+ *
+ * There is no second kind of panel on purpose. A panel that could be rows or prose would cost
+ * a widget the gesture its rows were carrying the moment a summary appeared, and the model
+ * would then need two sets of rules for one rectangle.
  */
 
-/** One row of a widget's sidebar: a label and the action a click on it runs. */
+/** One row of a widget's sidebar: a label, and what pressing it runs, opens or points. */
 export type SidebarRow = Sidebar['rows'][number];
-
-/**
- * How many action rows the panel holds: four, the geometry's answer and the one number a
- * change to the capability moves (widget-types.md §4.7). Rows are 40 px like the body's
- * list rows, so six would make the sidebar the only surface with a different metric; the
- * prose it hosts wraps to its narrower region but keeps the shared prose line budget.
- */
-export const SIDEBAR_ROW_CAP = SIDEBAR.rows;
 
 /** The gesture that toggles the sidebar, in both directions. Fixed behaviour, not a field. */
 export const SIDEBAR_GESTURE = 'doublePress' as const;
@@ -64,32 +67,22 @@ export function sidebarHook(sidebar: Sidebar | null): SidebarHook {
   return sidebar?.hook ?? { applyTo: 'main' };
 }
 
-/** Everything a host needs to draw and to route a sidebar: its rectangle, its rows, its hook. */
-export type SidebarHost = { region: Region; rows: SidebarRow[]; hook: SidebarHook };
-
-/** The sidebar a widget hosts, or null when it has none. */
-export function sidebarHost(w: Widget): SidebarHost | null {
-  const sidebar = sidebarOf(w);
-  return sidebar ? { region: REGIONS.sidebar, rows: sidebar.rows, hook: sidebarHook(sidebar) } : null;
-}
-
 /**
- * A row that points rather than acts (widget-types.md §4.7): `open` is the same viewRef a
- * body row carries, and it opens in the sidebar unless the row says `region: 'body'`,
- * which is the rare case and has to be visible in the data rather than inferred.
- *
- * The schema for these two fields lands with the presenter-side change; until it does the
- * row is read through this one shape, so the field's home is a single line here.
+ * A row that points rather than acts (widget-types.md §4.7): `open` is the same viewRef a body
+ * row carries, and it opens in the sidebar unless the row says `region: 'body'`. One shape,
+ * read by the lens and the renderer, so neither has to know the field's spelling twice.
  */
 export type SidebarRowPoint = { open: ViewRef; region: 'sidebar' | 'body' };
+
 export function rowPoint(row: SidebarRow): SidebarRowPoint | null {
-  const point = row as SidebarRow & { open?: ViewRef; region?: 'sidebar' | 'body' };
-  return point.open ? { open: point.open, region: point.region ?? 'sidebar' } : null;
+  return row.open ? { open: row.open, region: row.region ?? 'sidebar' } : null;
 }
 
 /**
  * The prose a row's viewRef opens, as the widget the prose presenter draws: a peek at an
  * item's own text is `reader` with nothing to page past, and a summary is the same shape.
+ * `region: 'body'` rows replace the page with this, which is the one case that needs a widget
+ * rather than the panel's own prose.
  */
 export function peekWidget(w: Widget, ref: ViewRef, type: 'reader' | 'text' = 'reader'): Widget {
   return {
@@ -102,41 +95,106 @@ export function peekWidget(w: Widget, ref: ViewRef, type: 'reader' | 'text' = 'r
   };
 }
 
+/** The prose the peek is showing: the `open` of the row the wearer pressed, if any. */
+export function peekView(w: Widget): ViewRef | null {
+  return w.peek ? (sidebarRows(w)[w.peek.row]?.open ?? null) : null;
+}
+
+/** The peek's pages, measured into the panel's rectangle: what a swipe inside the panel turns. */
+export function peekPages(w: Widget, width = innerWidth(REGIONS.sidebar), rows = proseRowsIn(REGIONS.sidebar)): string[] {
+  const view = peekView(w);
+  return view ? viewPages(view, width, rows) : [];
+}
+
 /**
- * The open sidebar's drawing: one component in the fixed rectangle. A rows host draws one
- * firmware list whose labels are fitted by the same row rule the body's list uses, so a
- * list looks like a list wherever it is hosted; a prose host draws the prose presenter in
- * the same rectangle, so a peek at an item reads like reading and not like a list. Either
- * way it takes the border while it is open, and the body underneath is untouched.
+ * The peek the widget's state says is open, as the widget the prose presenter draws, with the
+ * page it is on: one projection, so the state is the truth and the drawing is derived from it.
+ */
+export function peekOf(w: Widget): { widget: Widget; region: 'sidebar' | 'body' } | null {
+  const row = w.peek ? sidebarRows(w)[w.peek.row] : undefined;
+  const point = row ? rowPoint(row) : null;
+  if (!point) return null;
+  const region = w.peek?.region ?? point.region;
+  const page = w.peek?.page;
+  return { widget: { ...peekWidget(w, point.open), ...(page != null ? { page } : {}) }, region };
+}
+
+/** Everything a host needs to draw and to route a sidebar: its rectangle, its rows and its hook. */
+export type SidebarHost = { region: Region; rows: SidebarRow[]; hook: SidebarHook };
+
+/** The sidebar a widget hosts, or null when it has none. */
+export function sidebarHost(w: Widget): SidebarHost | null {
+  const sidebar = sidebarOf(w);
+  return sidebar ? { region: REGIONS.sidebar, rows: sidebar.rows, hook: sidebarHook(sidebar) } : null;
+}
+
+/**
+ * The open sidebar's drawing: its rows, or the peek a row opened, in the fixed rectangle.
+ * The rows are a firmware list fitted by the same row rule the body's list uses, so a list
+ * looks like a list wherever it is hosted. A peek is the prose presenter drawing into the
+ * panel's narrower rectangle, so it reads like reading and not like a list — the same
+ * component the drill-in uses, holding the shared prose line budget rather than its own.
  */
 export function sidebarComponent(region: Region, state: ViewState, peek: Widget | null = null): ComponentDrawing {
-  if (peek) return componentFor(peek).draw(region, view(peek, state.now, state.clockOffsetMs, { ...state.opts, sidebar: false, menu: false, sidebarPeek: null }));
+  if (peek) {
+    return componentFor(peek).draw(region, view(peek, state.now, state.clockOffsetMs, { ...state.opts, sidebar: false, menu: false }));
+  }
   const rowWidth = rowTextWidth(innerWidth(region));
   const labels = sidebarRows(state.widget).map((r) => fitRowLabel(r.label, rowWidth));
   return { list: listBoxIn(region, labels, labels.length * SIDEBAR.rowPx) };
 }
 
-
 /**
  * What a sidebar row means for the main widget, as plain data so the lens and the
  * backend read the same contract: `applyTo: 'main'` runs the row's action against the
- * widget's state, `select: '<field>'` points that field at the row's place in the panel.
+ * widget's state, `select: '<field>'` points that field at what the row names, and
+ * `peek` shows the row's prose in the panel's own region (§4.7).
+ *
+ * The target of a peek is decided here, once, and not in the lens: a row of the sidebar
+ * that carries an `open` opens into the sidebar, and no press has to guess which view was
+ * meant.
  */
 export type SidebarIntent =
   | { applyTo: 'main'; action: Action }
-  | { select: SidebarSelectField; value: number };
+  | { select: SidebarSelectField; value: Value | null }
+  | { peek: ViewRef; row: number; region: 'sidebar' | 'body' };
+
+/** The two select fields that mean a place in the panel; the others name a value. */
+const POSITIONAL: readonly SidebarSelectField[] = ['page', 'selected'];
 
 export function sidebarIntent(w: Widget, row: number): SidebarIntent | null {
   const sidebar = sidebarOf(w);
   if (!sidebar) return null;
+  // The panel is showing a peek, so its rows are not on glass: a press there belongs to the
+  // prose (a page turn), and the stack is already one deep — a peek never opens a second.
+  if (w.peek) return null;
   // The row the wearer pressed, held inside the panel they pressed it in.
   const at = Math.min(Math.max(0, row), sidebar.rows.length - 1);
+  const picked = sidebar.rows[at]!;
+  const point = rowPoint(picked);
+  if (point) return { peek: point.open, row: at, region: point.region };
   const hook = sidebarHook(sidebar);
-  return 'select' in hook ? { select: hook.select, value: at } : { applyTo: 'main', action: sidebar.rows[at]!.action };
+  if ('select' in hook) {
+    // A positional field is pointed at the row's place in the panel; a named one at the value
+    // the row carries, and at nothing at all when it names none (the "all" row of a filter).
+    return { select: hook.select, value: picked.value ?? (POSITIONAL.includes(hook.select) ? at : null) };
+  }
+  return picked.action ? { applyTo: 'main', action: picked.action } : null;
+}
+
+/** One of the four fields a row points by naming a value, rather than by its place in the panel. */
+function withNamedField(w: Widget, field: 'filter' | 'sort' | 'format' | 'timezone', value: Value | null): Widget {
+  const next = { ...w };
+  if (value == null) delete next[field];
+  else next[field] = String(value);
+  return next;
 }
 
 /** The widget with `field` pointed at `value`: how a `select` hook moves the main state. */
-export function withSidebarSelect(w: Widget, field: SidebarSelectField, value: number): Widget {
-  const at = Math.max(0, Math.round(value));
-  return field === 'page' ? { ...w, page: at } : { ...w, selected: at };
+export function withSidebarSelect(w: Widget, field: SidebarSelectField, value: Value | null): Widget {
+  if (field === 'page' || field === 'selected') {
+    const at = Math.max(0, Math.round(Number(value ?? 0)));
+    return field === 'page' ? { ...w, page: at } : { ...w, selected: at };
+  }
+  return withNamedField(w, field, value);
 }

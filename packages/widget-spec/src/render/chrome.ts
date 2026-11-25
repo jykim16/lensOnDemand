@@ -148,7 +148,9 @@ export function hintText(w: Widget, opts: PageOptions = {}, now = Date.now(), cl
   const back = [nav, `${glyphFor('doublePress')} ${SIDEBAR_VERBS.back}`];
   // A peek is prose at either size: the same band in the panel and when a row replaced the
   // page, because it is the same kind of surface to read.
-  if (opts.sidebarPeek || opts.bodyPeek) return fitWords(back.join(HINT_SEPARATOR), width);
+  // The peek is state, so the band describes it from the widget itself; the options are the
+  // override for a caller that already projected it (a page a row replaced).
+  if (opts.sidebarPeek || opts.bodyPeek || w.peek) return fitWords(back.join(HINT_SEPARATOR), width);
   if (opts.sidebar) {
     return fitWords([nav, `${glyphFor('press')} ${SIDEBAR_VERBS.go}`, `${glyphFor('doublePress')} ${SIDEBAR_VERBS.close}`]
       .join(HINT_SEPARATOR), width);

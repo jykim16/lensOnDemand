@@ -60,10 +60,40 @@ export function stopwatchSec(w: Widget, now = Date.now()): number {
   return Math.max(0, (banked + (Number.isFinite(since) ? Math.max(0, now - since) : 0)) / 1000);
 }
 
-/** Seconds since midnight on the device's own clock, which is the only clock a clock reads. */
-function secondsOfDay(now: number): number {
+/**
+ * Seconds since midnight in the zone the figure was pointed at (widget-types.md §4.7,
+ * "timezones": home · here · the two cities this wearer cares about). Without one it is the
+ * device's own clock; a zone name this runtime does not know falls back to the device's
+ * rather than drawing a wrong hour silently.
+ */
+function secondsOfDay(now: number, timezone?: string): number {
+  if (timezone) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: timezone, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+      }).formatToParts(new Date(now));
+      const at = (kind: string) => Number(parts.find((p) => p.type === kind)?.value ?? NaN);
+      const [h, m, sec] = [at('hour') % 24, at('minute'), at('second')];
+      if ([h, m, sec].every(Number.isFinite)) return h * 3600 + m * 60 + sec;
+    } catch {
+      // Not a zone: the device's own clock is still the truth about the wearer's day.
+    }
+  }
   const d = new Date(now);
   return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
+}
+
+/**
+ * The figure's own format names (widget-types.md §4.7): 24-hour or 12-hour, with or without
+ * the seconds under the cells. A name the figure does not know draws the 24-hour clock it
+ * has always drawn.
+ */
+export const FIGURE_FORMATS = ['clock24', 'clock12', 'clock24s', 'clock12s'] as const;
+export type FigureFormat = (typeof FIGURE_FORMATS)[number];
+
+export function figureFormat(w: Widget): FigureFormat {
+  const key = (w.format ?? '').replace(/[-_\s]+/g, '').toLowerCase();
+  return FIGURE_FORMATS.find((name) => name.toLowerCase() === key) ?? 'clock24';
 }
 
 /**
@@ -106,18 +136,24 @@ export function figureReading(w: Widget, now = Date.now(), clockOffsetMs = 0): F
   // offset is added once, here, so a stopwatch started by the backend does not run fast by
   // however far the lens's own clock has drifted.
   const seconds = mode === 'clock'
-    ? secondsOfDay(at)
+    ? secondsOfDay(at, w.timezone)
     : mode === 'stopwatch' ? stopwatchSec(w, at + clockOffsetMs) : remainingSec(w, at, clockOffsetMs);
-  return { seconds, ...cells(seconds, mode) };
+  return { seconds, ...cells(seconds, mode, mode === 'clock' ? figureFormat(w) : 'clock24') };
 }
 
-function cells(seconds: number, mode: FigureMode): Omit<FigureReading, 'seconds'> {
+function cells(seconds: number, mode: FigureMode, format: FigureFormat = 'clock24'): Omit<FigureReading, 'seconds'> {
   const s = Math.max(0, Math.round(seconds));
   if (mode === 'clock') {
     const ofDay = s % 86_400;
-    const h = Math.floor(ofDay / 3600);
+    const hour24 = Math.floor(ofDay / 3600);
     const m = Math.floor((ofDay % 3600) / 60);
-    return { unit: 'hours', number: h, sub: `:${pad(m)}`, whole: `${h}:${pad(m)}` };
+    const sec = ofDay % 60;
+    // 12-hour is the wearer's format, not the panel's: the cells hold the hour they read and
+    // the line under them holds the minutes (and the seconds, when they asked for those).
+    const hour = format.startsWith('clock12') ? (hour24 % 12 === 0 ? 12 : hour24 % 12) : hour24;
+    const withSeconds = format.endsWith('s');
+    const sub = withSeconds ? `:${pad(m)}:${pad(sec)}` : `:${pad(m)}`;
+    return { unit: 'hours', number: hour, sub, whole: `${hour}${sub}` };
   }
   if (digitMinutes(s) < MINUTES_UNIT_MAX) {
     return { unit: 'minutes', number: digitMinutes(s), sub: secondsText(s), whole: fmtClock(s) };

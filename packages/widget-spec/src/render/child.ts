@@ -1,4 +1,4 @@
-import type { Item, Widget } from '../schema.js';
+import type { Item, ViewRef, Widget } from '../schema.js';
 import { BRIGHTNESS } from '../lens-style.js';
 import type { Component, Region } from './regions.js';
 import { INNER_W, innerWidth, textBoxIn } from './regions.js';
@@ -36,13 +36,34 @@ export const CHILD_BINDINGS: Widget['bindings'] = {
   doublePress: { op: 'view.close' },
 };
 
-/** The child's pages, measured into the region it draws in. */
-export function childPages(w: Widget, width = INNER_W, rows = proseRows()): string[] {
-  const view = openRow(w)?.open;
-  if (!view) return [];
+/**
+ * The peek's gesture map (§4.7): the same reading gestures as a child view — the press
+ * turns the peek's page — but its double click closes the *peek*, which puts the panel's
+ * rows back. The second double click, the one that finds no peek open, is the sidebar's
+ * and closes it, so backing out is two presses out of reading and one out of the list.
+ */
+export const PEEK_BINDINGS: Widget['bindings'] = {
+  press: { op: 'page.next' },
+  swipeUp: { op: 'page.prev' },
+  swipeDown: { op: 'page.next' },
+  doublePress: { op: 'view.close', target: 'sidebar' },
+};
+
+/**
+ * One view's pages, measured into one region. The child a row pushes and the peek a
+ * sidebar row opens are the same prose drawn in different rectangles, so they share the
+ * pagination that decides how many pages there are and where each one ends.
+ */
+export function viewPages(view: ViewRef, width = INNER_W, rows = proseRows()): string[] {
   const raw = view.pages?.length ? view.pages : [view.body ?? ''];
   const pages = raw.flatMap((p) => paginateText(p, rows, width));
   return pages.length ? pages : [''];
+}
+
+/** The child's pages, measured into the region it draws in. */
+export function childPages(w: Widget, width = INNER_W, rows = proseRows()): string[] {
+  const view = openRow(w)?.open;
+  return view ? viewPages(view, width, rows) : [];
 }
 
 /** The page the child is on, held inside the pages it has. */

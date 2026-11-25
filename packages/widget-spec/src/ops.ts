@@ -3,7 +3,7 @@ import { LIMITS, SELECTED_COUNTER } from './schema.js';
 import { coerceIn, itemDomain, itemValue, rowDomain, stepIn } from './domains.js';
 import { withDefaults } from './defaults.js';
 import { childPages } from './render/child.js';
-import { figureMode, itemOrder, itemRow, paginateText, readerPages, remainingSec, selectionRows, stopwatchSec } from './render.js';
+import { figureMode, itemOrder, itemRow, paginateText, peekPages, readerPages, remainingSec, selectionRows, stopwatchSec } from './render.js';
 
 /**
  * Built-in ops, applied the same way on the lens (at once, optimistically) and
@@ -31,6 +31,12 @@ export function startState(w: Widget): WidgetState {
   if (w.items) state.items = clone(w.items);
   if (w.selected != null) state.selected = w.selected;
   if (w.child) state.child = clone(w.child);
+  // Which rows, in what order, drawn with what format: the wearer's own view, so it is
+  // state like the border is and Reset puts it back. A peek is not: it dies with the panel.
+  if (w.filter != null) state.filter = w.filter;
+  if (w.sort != null) state.sort = w.sort;
+  if (w.format != null) state.format = w.format;
+  if (w.timezone != null) state.timezone = w.timezone;
   if (w.counters) state.counters = clone(w.counters);
   if (w.undo) state.undo = clone(w.undo);
   return state;
@@ -62,6 +68,7 @@ export function withStart(w: Widget): Widget {
 /** Drop every field ops move and put `state` back in their place. */
 function withState(w: Widget, state: WidgetState): Widget {
   const { page: _page, countdown: _countdown, items: _items, selected: _selected, child: _child,
+    peek: _peek, filter: _filter, sort: _sort, format: _format, timezone: _timezone,
     counters: _counters, undo: _undo, ...rest } = w;
   return { ...rest, ...state };
 }
@@ -120,6 +127,23 @@ function openChild(w: Widget, itemId?: string): boolean {
   const it = w.items?.[rowAt(w, itemId)];
   if (!it?.open) return false;
   w.child = { itemId: it.id, page: 0 };
+  return true;
+}
+
+/**
+ * Open a sidebar row's prose (widget-types.md §4.7, the peek). The row is the one the press
+ * named, or the bordered row of the panel when the caller names none, and where the prose goes
+ * is the row's own declaration: the panel by default, the page when it says `region: 'body'`,
+ * and the op's `target` when a caller overrides it. A row with no `open` opens nothing, and a
+ * second open replaces the first so the peek is never two deep.
+ */
+function openPeek(w: Widget, row?: number, target?: 'body' | 'sidebar'): boolean {
+  const rows = w.sidebar?.rows ?? [];
+  const at = Math.min(rows.length - 1, Math.max(0, Math.round(row ?? 0)));
+  const picked = rows[at];
+  if (!picked?.open) return false;
+  const region = target ?? picked.region ?? 'sidebar';
+  w.peek = { row: at, page: 0, region };
   return true;
 }
 
@@ -247,12 +271,27 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
       return { widget: w };
     }
     case 'view.open': {
+      // A row of the sidebar opens into the sidebar's own region and nowhere else: the
+      // peek shows the prose in place, over the list the wearer is already looking at
+      // (§4.7). It replaces any peek already there, because the stack is one deep.
+      // A row is named, or the op is pointed at the panel: the peek, or the page the row asked
+      // for. `target` overrides what the row declares, a row that declares nothing opens in the
+      // panel, and an op that names no row means the panel's first row — where its border sits
+      // when the panel opens, so a press without a row is the press on the bordered one.
+      if (action.row != null || action.target === 'sidebar') {
+        openPeek(w, action.row ?? 0, action.target);
+        return { widget: w };
+      }
       openChild(w, action.itemId);
       return { widget: w };
     }
     case 'view.close':
       // Popping restores the list exactly: `selected` was never touched while the child
       // was open, which is the whole reason the child is state and not a screen.
+      if (action.target === 'sidebar') {
+        delete w.peek;
+        return { widget: w };
+      }
       delete w.child;
       return { widget: w };
     case 'selection.move': {
@@ -303,6 +342,13 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
     case 'page.next':
     case 'page.prev': {
       const step = action.op === 'page.next' ? 1 : -1;
+      if (w.peek) {
+        // The wearer is reading the peek, so the turn is the peek's: the body keeps its own
+        // page and the panel's rows keep the border they had when it opened (§4.7).
+        const pages = peekPages(w).length;
+        w.peek = { ...w.peek, page: Math.min(pages - 1, Math.max(0, (w.peek.page ?? 0) + step)) };
+        return { widget: w };
+      }
       if (w.child) {
         // An open child turns its own pages; the widget's page is kept for the return.
         const pages = childPages(w).length;

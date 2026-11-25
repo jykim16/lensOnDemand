@@ -8,6 +8,28 @@ import { z } from 'zod';
 export const WIDGET_TYPES = ['text', 'countdown', 'checklist', 'counter', 'list', 'reader'] as const;
 export const GESTURES = ['press', 'doublePress', 'swipeUp', 'swipeDown'] as const;
 
+/**
+ * The three presenters (widget-types.md §4.3): rows, prose, figure. A widget type is a
+ * default bundle of one presenter, its formats and its gesture map (§4), so what a
+ * widget can *do* is its presenter's answer and not its type's.
+ */
+export const PRESENTERS = ['rows', 'prose', 'figure'] as const;
+export type Presenter = (typeof PRESENTERS)[number];
+
+/** The presenter a widget of this type draws with. The one table, read by the schema and the renderer. */
+export function presenterOf(type: (typeof WIDGET_TYPES)[number]): Presenter {
+  switch (type) {
+    case 'checklist':
+    case 'list':
+    case 'counter':
+      return 'rows';
+    case 'countdown':
+      return 'figure';
+    default:
+      return 'prose'; // the reader and the plain text card
+  }
+}
+
 export const LIMITS = {
   titleChars: 40,
   bodyChars: 600,
@@ -105,8 +127,19 @@ export const ActionSchema = z.discriminatedUnion('op', [
   z.object({ op: z.enum(DomainActionOp), itemId: z.string().optional() }),
   /** Set a row's value outright, for a plugin that knows the answer. */
   z.object({ op: z.literal('value.set'), itemId: z.string().optional(), value: ValueSchema }),
-  /** Push the row's child view, or pop it (§4.4). */
-  z.object({ op: z.enum(['view.open', 'view.close']), itemId: z.string().optional() }),
+  /**
+   * Push the row's child view, or pop it (§4.4). `target: 'sidebar'` opens a sidebar row's
+   * prose into the sidebar's own region instead — the peek (§4.7) — and `row` names which
+   * row it is, because the panel's border is the lens's and not the widget's; absent, it is
+   * the bordered row, the same way an absent `itemId` is. `target` absent is the body, which
+   * is what every stored action means.
+   */
+  z.object({
+    op: z.enum(['view.open', 'view.close']),
+    itemId: z.string().optional(),
+    target: z.enum(['body', 'sidebar']).optional(),
+    row: z.number().int().nonnegative().optional(),
+  }),
   /** Move the border: the text host's rows have no firmware selection to move. */
   z.object({ op: z.literal('selection.move'), delta: z.number().int() }),
   /** Ask the source again. The backend runs it; nothing in the widget moves. */
@@ -236,12 +269,27 @@ export const MenuItemSchema = z.object({
 });
 
 /**
- * The fields a sidebar's `select` hook may point at (widget-types.md §3): the two the
- * built-in ops already move. A row that selects points the field at its own place in
- * the panel, so the body re-renders on the wearer's choice.
+ * The fields a sidebar's `select` hook may point at (widget-types.md §3, §4.7). Each one
+ * is a field of the widget, so a row that selects a page, a filter or a format moves the
+ * same state the presenter already draws from and the body re-renders showing it.
  */
-export const SIDEBAR_SELECT_FIELDS = ['selected', 'page'] as const;
+export const SIDEBAR_SELECT_FIELDS = ['selected', 'page', 'filter', 'sort', 'format', 'timezone'] as const;
 export type SidebarSelectField = (typeof SIDEBAR_SELECT_FIELDS)[number];
+
+/**
+ * Which of those fields the presenter that owns each can use (§4.7). A field a presenter
+ * cannot use is refused by the schema rather than stored and silently ignored: a reader
+ * has no rows to filter, a list has no timezone, and a figure has no border to move.
+ *
+ * `format` is the one field more than one presenter owns, because a named presentation is
+ * what §4.3 gives every presenter: a list picks which value its cell shows, a figure picks
+ * 24-hour or 12-hour, and either can be counting in a unit the wearer chose.
+ */
+export const PRESENTER_SELECT_FIELDS: Record<Presenter, readonly SidebarSelectField[]> = {
+  rows: ['selected', 'filter', 'sort', 'format'],
+  prose: ['page', 'format'],
+  figure: ['timezone', 'format'],
+};
 
 /**
  * How a sidebar's interactions reach the widget (widget-types.md §3): `applyTo: 'main'`
@@ -256,7 +304,27 @@ export type SidebarHook = z.infer<typeof SidebarHookSchema>;
 
 export const SidebarRowSchema = z.object({
   label: z.string(), // one or two words; the lens truncates it by measurement, not by bytes
-  action: ActionSchema,
+  /** What a press runs when the row is a command (§3). A row has this or an `open`, never both. */
+  action: ActionSchema.optional(),
+  /**
+   * The prose this row opens (§4.7, the peek): a Gmail list's message, a figure's split
+   * summary, a source's provenance. It is the one way text is drawn in the panel, and the
+   * lens routes it from this field and never has to guess which view the press meant.
+   */
+  open: ViewRefSchema.optional(),
+  /**
+   * Where that prose opens: the sidebar's own region by default, or the page when the row
+   * says so. Replacing the page is the rare case — a pick that deliberately changes the
+   * screen — which is why it is written in the data rather than inferred from position.
+   */
+  region: z.enum(['sidebar', 'body']).optional(),
+  /**
+   * The value a `select` hook row points its field at: `work` for a filter, `clock12` for a
+   * format, `home` for a timezone. Absent means the row's place in the panel for the two
+   * positional fields (`page`, `selected`), and the field cleared for the named ones — the
+   * labelled "all" row of a filter is a row that names no value.
+   */
+  value: ValueSchema.optional(),
 });
 
 /**
@@ -266,6 +334,11 @@ export const SidebarRowSchema = z.object({
  * own: the gesture belongs to the sidebar, and the widget's bindings leave it free.
  */
 export const SidebarSchema = z.object({
+  /**
+   * The rows the panel draws. The sidebar always hosts rows (§4.7): prose inside it arrives
+   * by opening a row as a peek, never as a second kind of panel, because a panel that changed
+   * kind would cost the widget the gestures the panel's rows were carrying.
+   */
   rows: z.array(SidebarRowSchema).max(LIMITS.sidebarRows),
   /**
    * Optional, and absent means `applyTo: 'main'`: that is what every widget stored
@@ -306,12 +379,31 @@ export const ChildViewSchema = z.object({
 });
 export type ChildView = z.infer<typeof ChildViewSchema>;
 
+/**
+ * The peek (widget-types.md §4.7): the sidebar row whose `open` is showing in the sidebar's
+ * own region while the panel is open. One level is the whole stack — the prose a peek shows
+ * has no rows of its own, so nothing can open from inside it — which is why this is one
+ * entry rather than a stack, and why closing it goes back to the panel's rows.
+ */
+export const PeekSchema = z.object({
+  row: z.number().int().nonnegative(),
+  page: z.number().int().nonnegative().optional(),
+  /** Where the prose is drawn: the panel (the usual) or the page a `region: 'body'` row asked for. */
+  region: z.enum(['sidebar', 'body']).optional(),
+});
+export type Peek = z.infer<typeof PeekSchema>;
+
 export const WidgetStateSchema = z.object({
   page: z.number().int().nonnegative().optional(),
   countdown: CountdownSchema.optional(),
   items: z.array(ItemSchema).max(LIMITS.items).optional(),
   selected: z.number().int().nonnegative().optional(),
   child: ChildViewSchema.optional(),
+  peek: PeekSchema.optional(),
+  filter: z.string().optional(),
+  sort: z.string().optional(),
+  format: z.string().optional(),
+  timezone: z.string().optional(),
   counters: z.array(CounterSchema).max(LIMITS.countersMax).optional(),
   undo: z.array(UndoEntry).max(50).optional(),
 });
@@ -330,6 +422,18 @@ export const WidgetSchema = z
     selected: z.number().int().nonnegative().optional(), // item index, or player index on a scoreboard list
     /** The open child view: when it is set, the page draws prose instead of the rows (§4.4). */
     child: ChildViewSchema.optional(),
+    /** The peek showing in the open sidebar's region, if any (§4.7). */
+    peek: PeekSchema.optional(),
+    /**
+     * The wearer's own view of the rows, which a sidebar's `select` hook points (§4.7):
+     * `filter` keeps the rows whose value is this one, `sort` orders them (`name`, `value`),
+     * `format` names the cell format the whole component draws with, and `timezone` is the
+     * zone a clock reads. State, like `selected`: Reset puts them back.
+     */
+    filter: z.string().optional(),
+    sort: z.string().optional(),
+    format: z.string().optional(),
+    timezone: z.string().optional(),
     counters: z.array(CounterSchema).max(LIMITS.countersMax).optional(),
     bindings: z.partialRecord(z.enum(GESTURES), ActionSchema),
     menu: z.array(MenuItemSchema).max(LIMITS.menuItems).optional(),
@@ -424,16 +528,35 @@ export const WidgetSchema = z
     const sidebar = w.sidebar;
     if (!sidebar) return;
     need(sidebar.rows.length > 0, 'sidebar needs at least one row: an empty one would draw nothing');
+    // The field a `select` hook points has to be one the widget's own presenter can use, or
+    // the row would be a wish: a reader has no rows to filter and a figure has no border.
+    const hook = sidebar.hook;
+    if (hook && 'select' in hook) {
+      const presenter = presenterOf(w.type);
+      const fields = PRESENTER_SELECT_FIELDS[presenter];
+      need(
+        fields.includes(hook.select),
+        `sidebar select "${hook.select}" on a ${w.type} widget: its ${presenter} presenter selects ${fields.join(', ')}`,
+      );
+    }
     for (const [i, row] of sidebar.rows.entries()) {
+      // A row is a command or a peek, never both: one press cannot run something and show
+      // the prose something else is about.
       need(
-        !LIFECYCLE_OPS.includes(row.action.op),
-        `sidebar row "${row.label}" is ${row.action.op}: Save, Reset and Close live in the menu, never in a sidebar`,
+        (!!row.action || !!row.open) && !(row.action && row.open),
+        `sidebar row "${row.label}" needs an action or an open, and not both`,
       );
-      // It is the last of the four rendered rows by definition, so nothing can follow it.
-      need(
-        row.action.op !== 'sidebar.more' || i === sidebar.rows.length - 1,
-        `sidebar row "${row.label}" is sidebar.more: the overflow row is the last row of a sidebar and nothing follows it`,
-      );
+      if (row.action) {
+        need(
+          !LIFECYCLE_OPS.includes(row.action.op),
+          `sidebar row "${row.label}" is ${row.action.op}: Save, Reset and Close live in the menu, never in a sidebar`,
+        );
+        // It is the last of the four rendered rows by definition, so nothing can follow it.
+        need(
+          row.action.op !== 'sidebar.more' || i === sidebar.rows.length - 1,
+          `sidebar row "${row.label}" is sidebar.more: the overflow row is the last row of a sidebar and nothing follows it`,
+        );
+      }
     }
     // A double click is the sidebar's own press, both ways, so a widget carrying one
     // cannot spend it on an action of its own and leave the sidebar unreachable.
@@ -442,6 +565,12 @@ export const WidgetSchema = z
       !double,
       `doublePress is bound to ${double?.op}, but this widget has a sidebar: a double click has to open and close it`,
     );
+    if (w.peek) {
+      need(
+        !!sidebar.rows[w.peek.row]?.open,
+        `peek row ${w.peek.row} has no open: a peek shows the prose a sidebar row carries`,
+      );
+    }
     // A sidebar that repeats a gesture or a menu row teaches the wearer that the gestures
     // and the menu are optional (widget-types.md §4.7). Refused here rather than tie-broken
     // while drawing, so a widget never reaches the glass with two ways to do one thing.
@@ -452,11 +581,11 @@ export const WidgetSchema = z
     const menu = new Set((w.menu ?? []).map((m) => shape(m.action)));
     const gestures = new Map(Object.entries(w.bindings).flatMap(([g, a]) => (a ? [[shape(a), g] as const] : [])));
     for (const row of sidebar.rows) {
+      if (!row.action) continue; // a row that peeks runs nothing, so it can repeat nothing
       need(
         !menu.has(shape(row.action)),
         `sidebar row "${row.label}" repeats a menu row, and the menu is already the complete list`,
       );
-      // A row that repeats a gesture teaches the wearer the gesture is optional (§4.7).
       const repeated = gestures.get(shape(row.action));
       need(
         !repeated,
