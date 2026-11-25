@@ -428,7 +428,10 @@ export function fitRows(text: string, rows = bodyRows()): string {
   const words = clean.split(/(\s+)/);
   while (words.length > 1 && lineCount(words.join('').trimEnd() + ell) > rows) words.pop();
   const kept = words.join('').trimEnd();
-  return lineCount(kept + ell) <= rows ? kept + ell : hardCut(kept, INNER_W);
+  if (lineCount(kept + ell) <= rows) return kept + ell;
+  // One unbreakable token wider than the whole band: cut it to leave the ellipsis its
+  // room, so that overflow is still told rather than looking like the end of the text.
+  return hardCut(kept, Math.max(0, INNER_W - getTextWidth(ell))) + ell;
 }
 
 /** Split text into pages that hold whole rows, so a long reader page pages instead of clipping. */

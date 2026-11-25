@@ -1,7 +1,7 @@
-import { getTextWidth } from '@evenrealities/pretext';
+import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
 import { describe, expect, it } from 'vitest';
 import {
-  glyph, glyphFor, HINT_SEPARATOR, hintBand, hintText, INDICATOR_MAX_PX, INNER_W, pageIndicator, readerPages,
+  bodyText, glyph, glyphFor, HINT_SEPARATOR, MAX_BODY_ROWS, hintBand, hintText, INDICATOR_MAX_PX, INNER_W, pageIndicator, readerPages,
   renderPage, stateIndicator, titleText, withDefaults, WidgetSchema, type Widget,
 } from './index.js';
 
@@ -163,5 +163,35 @@ describe('the hint band fits around the page indicator', () => {
     expect(getTextWidth(hint)).toBeLessThanOrEqual(INNER_W);
     // And the title band carries the bordered row's place, capped.
     expect(page.textObject[0]!.content.trimEnd().endsWith('7/9')).toBe(true);
+  });
+});
+
+/** Whole rows a body draws: the firmware wraps prose itself, so rows are measured, not newlines. */
+const rowsOf = (block: string) => measureTextWrap(block, INNER_W).lineCount;
+
+describe('a text body that overflows tells you so', () => {
+  // 600 characters is the schema's cap for a text body, and it still overflows six rows.
+  const long = readerBody.slice(0, 600);
+
+  it('ends in a measured ellipsis when something was dropped', () => {
+    const body = bodyText(widget({ id: 'x', type: 'text', title: 'notes', body: long }));
+    expect(body.endsWith(glyphFor('ellipsis'))).toBe(true);
+    // Measured, not a fixed "...": the glyph is the table's, and the line still fits.
+    expect(rowsOf(body)).toBeLessThanOrEqual(MAX_BODY_ROWS);
+    expect(body).not.toContain('...');
+  });
+
+  it('adds nothing when the body fits, so the ellipsis always means there is more', () => {
+    for (const text of ['call the plumber', 'two\nshort\nlines']) {
+      const body = bodyText(widget({ id: 'x', type: 'text', title: 'notes', body: text }));
+      expect(body).toBe(text);
+      expect(body).not.toContain(glyphFor('ellipsis'));
+    }
+  });
+
+  it('keeps the ellipsis even for one token too wide to break', () => {
+    const body = bodyText(widget({ id: 'x', type: 'text', title: 'notes', body: 'x'.repeat(600) }));
+    expect(body.endsWith(glyphFor('ellipsis'))).toBe(true);
+    expect(rowsOf(body)).toBeLessThanOrEqual(MAX_BODY_ROWS);
   });
 });
