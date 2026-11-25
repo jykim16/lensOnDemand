@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  applyOp, fillParams, fallbackWidget, LIMITS, matchSaved, paginate, SAVE_REFUSAL, SavedWidgetSchema, WidgetSchema,
-  withDefaults, withSelection, withStart,
+  applyOp, fillParams, fallbackWidget, LIMITS, matchSaved, normalize, paginate, SAVE_REFUSAL, SavedWidgetSchema,
+  WidgetSchema, withDefaults, withSelection, withStart,
   type SavedWidget, type SaveRefusal, type Widget,
 } from '@lod/widget-spec';
 import { PluginHttpError, type LensHint, type PluginManifest, type ToolContext } from '@lod/plugin-kit';
@@ -284,10 +284,31 @@ export class DeviceObject extends DurableObject<AppEnv> {
     );
   }
 
+  /**
+   * The library entry a save under this title belongs to: the entry the widget came
+   * from, else the entry already saved under that title. Title matching uses
+   * `normalize`, the same comparison the home page's voice matcher uses on a
+   * transcript, so a name that lands on the existing entry at save time is a name
+   * that can be spoken back to reopen it. If the two comparisons ever diverged, a
+   * wearer could save a widget one way and never manage to call it by the other.
+   */
+  private entryFor(name: string, savedFrom?: string): SavedWidget | undefined {
+    const library = this.listSaved();
+    const from = savedFrom ? library.find((s) => s.id === savedFrom) : undefined;
+    return from ?? library.find((s) => normalize(s.name) === normalize(name));
+  }
+
   /** Save (or update) a widget in the library. It must render with its param defaults filled in. */
   saveWidget(input: Omit<SavedWidget, 'id' | 'version'> & { id?: string }): SavedWidget {
-    const existing = input.id ? this.listSaved().find((s) => s.id === input.id) : undefined;
-    const saved = SavedWidgetSchema.parse({ ...input, id: existing?.id ?? this.newId(), version: (existing?.version ?? 0) + 1 });
+    const name = input.name.trim();
+    // Without an id this is a create, and a create under a title the library already
+    // holds is an update of that entry: the same title is the same widget, which is
+    // what the name-matching voice path on the home page assumes too (one name, one
+    // entry to open).
+    const existing = input.id
+      ? this.listSaved().find((s) => s.id === input.id)
+      : this.entryFor(name);
+    const saved = SavedWidgetSchema.parse({ ...input, name, id: existing?.id ?? this.newId(), version: (existing?.version ?? 0) + 1 });
     fillParams(saved, 'check'); // throws if the spec can't become a valid widget
     const now = Date.now();
     this.sql.exec(
@@ -313,8 +334,10 @@ export class DeviceObject extends DurableObject<AppEnv> {
 
   /**
    * Menu Save from the lens: keep the current widget in the library under its own
-   * title. Idempotent — the first save creates the entry and the widget remembers it
-   * (`savedFrom`), so a second save updates that entry instead of adding a twin.
+   * title. Idempotent on the title — the widget remembers the entry it was saved to
+   * (`savedFrom`), and a widget that has never been saved takes over the entry
+   * already saved under the same title, so a second save updates one entry instead of
+   * adding a twin (glasses-interaction.md acceptance 16).
    */
   saveCurrent(): { widget: Widget; saved: SavedWidget; again: boolean } | LifecycleRefusal {
     const w = this.current();
@@ -325,18 +348,21 @@ export class DeviceObject extends DurableObject<AppEnv> {
     if (!w.body && !w.pages?.length && !w.items?.length && !w.counters?.length && !w.countdown) {
       return { error: SAVE_REFUSAL.nothing_to_save, reason: 'nothing_to_save' };
     }
-    const existing = w.savedFrom ? this.listSaved().find((s) => s.id === w.savedFrom) : undefined;
+    const name = w.title.trim() || 'untitled';
+    const existing = this.entryFor(name, w.savedFrom);
     // Session state stays out of the definition: a saved widget opens at its own start.
     const { id: _id, start: _start, undo: _undo, selected: _selected, savedFrom: _savedFrom, ...spec } = w;
     const saved = this.saveWidget({
       ...(existing ? { id: existing.id } : {}),
-      name: w.title.trim() || 'untitled',
+      name,
+      // The studio's phrases and description belong to the library entry, not to the
+      // glass, so a save from the lens keeps whatever the entry already had.
       triggers: existing?.triggers ?? [],
       description: existing?.description ?? '',
       params: [], // the definition holds this widget's own values, not $param placeholders
       spec,
     });
-    return { widget: this.setCurrent({ ...w, savedFrom: saved.id })!, saved, again: !!existing };
+    return { widget: this.setCurrent({ ...w, savedFrom: saved.id })!, saved, again: saved.version > 1 };
   }
 
   /**
