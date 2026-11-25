@@ -1,16 +1,15 @@
 import {
-  bodyRows, BRIGHTNESS, centre, fitWords, glyphFor, HINT_SEPARATOR, INNER_W, LIFECYCLE_RESULT, NO_MATCH_RESULT,
-  type Widget,
+  BRIGHTNESS, fitWords, glyphFor, HINT_SEPARATOR, INNER_W, LIBRARY_RESULT, LIFECYCLE_RESULT, NO_MATCH_RESULT,
 } from '@lod/widget-spec';
 
 /**
- * The hint band's state channel, and the idle page it falls back to. The title
- * band always belongs to the widget — the renderer owns it, status slot included —
- * so listening, thinking, errors and offline are hint-band states with a lifetime
+ * The hint band's state channel, and the examples the empty home rotates through.
+ * The title band always belongs to what is on glass — the renderer owns it — so
+ * listening, thinking, errors and offline are hint-band states with a lifetime
  * (LENS-6 section 3, refinement 2).
  */
 
-/** How long a transient state stays before the widget's own hint comes back. */
+/** How long a transient state stays before the page's own hint comes back. */
 export const TRANSIENT_MS = 3000;
 /** Errors get longer, because they are the only reason the lens is doing nothing. */
 export const ERROR_MS = 4000;
@@ -40,6 +39,11 @@ export const HINTS = {
    */
   refusal: (line: string): Hint => ({ text: fit(line), color: BRIGHTNESS.content }),
   /**
+   * A row was pressed for a widget the library no longer has. The list is refreshed
+   * in the same turn, so the row cannot be pressed twice; the band names what went.
+   */
+  gone: (name: string): Hint => ({ text: fit(LIBRARY_RESULT.gone(name)), color: BRIGHTNESS.content }),
+  /**
    * A widget that is open heard something it has no action for. It stays as it is:
    * a widget never silently becomes a different widget.
    */
@@ -51,27 +55,13 @@ export const HINTS = {
   result: (line: string): Hint => ({ text: fit(line), color: BRIGHTNESS.chrome }),
 };
 
-export const IDLE_TITLE = 'lens on demand';
+/** What the empty home shows in the body, one sentence at a time, on its middle row. */
 export const IDLE_EXAMPLES = ['12-minute pasta timer', 'show my grocery list', 'keep score, me vs sam'];
 export const IDLE_ROTATE_MS = 4000;
 
-/** The idle page: the renderer has no widget to work from, so main.ts hands it this one. */
-export function idleWidget(index = 0): Widget {
-  return { id: 'idle', type: 'text', title: IDLE_TITLE, body: idleBody(index), bindings: {} };
-}
-
-/**
- * One example sentence, centred by measurement, on the body's middle row.
- * The pad comes after the fit, because fitWords would collapse it.
- */
-export function idleBody(index = 0): string {
-  const line = centre(fit(IDLE_EXAMPLES[index % IDLE_EXAMPLES.length]!));
-  return '\n'.repeat(Math.max(0, Math.floor(bodyRows() / 2) - 1)) + line;
-}
-
 /**
  * One hint band, three layers: a transient flash wins, then a held state, then the
- * widget's own hint. Nothing here touches the title band.
+ * page's own hint. Nothing here touches the title band.
  */
 export class HintChannel {
   private held: Hint | null = null;
@@ -83,7 +73,7 @@ export class HintChannel {
     private readonly base: () => string,
   ) {}
 
-  /** Show a state for `ms`, then fall back to the held state or the widget's hint. */
+  /** Show a state for `ms`, then fall back to the held state or the page's hint. */
   flash(hint: Hint, ms = TRANSIENT_MS): void {
     this.flashed = hint;
     clearTimeout(this.timer);
@@ -94,19 +84,19 @@ export class HintChannel {
     this.repaint();
   }
 
-  /** A state that stays until release() or a new widget. */
+  /** A state that stays until release() or a new page. */
   hold(hint: Hint): void {
     this.held = hint;
     this.repaint();
   }
 
-  /** Back to the widget's own hint. */
+  /** Back to the page's own hint. */
   release(): void {
     this.held = null;
     this.repaint();
   }
 
-  /** A new widget ends every state: what was said about the old one is stale. */
+  /** A new page ends every state: what was said about the old one is stale. */
   clear(): void {
     this.held = null;
     this.flashed = null;
@@ -114,7 +104,7 @@ export class HintChannel {
     this.repaint();
   }
 
-  /** Repaint after the widget changed underneath an unchanged state. */
+  /** Repaint after the page changed underneath an unchanged state. */
   refresh(): void {
     this.repaint();
   }

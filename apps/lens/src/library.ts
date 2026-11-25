@@ -1,0 +1,87 @@
+import {
+  anchorHome, homeBorderRow, homeRowAt, type HomeRow, type HomeState, type Widget,
+} from '@lod/widget-spec';
+import { ApiError } from './net.js';
+
+/**
+ * Home's library: the saved widgets the back end lists, the row the firmware's
+ * border is on, and what a press on it launches. Everything here is pure except
+ * `loadHome` and `openBordered`, which take the two routes as arguments so the
+ * orchestration (what happens on a 404, what a refresh keeps) is testable without
+ * a browser or a backend.
+ */
+export type Home = HomeState;
+
+/**
+ * The library out of a home payload: `{ id, name }` rows, whichever way the route
+ * wraps them. A row without both is not a row, so it is dropped rather than drawn
+ * as an empty line the wearer cannot press.
+ */
+export function libraryFrom(payload: unknown): HomeRow[] {
+  const wrapped = payload as { rows?: unknown; widgets?: unknown } | null;
+  const list = Array.isArray(payload) ? payload : wrapped?.rows ?? wrapped?.widgets;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((raw) => {
+    const row = raw as { id?: unknown; name?: unknown } | null;
+    const id = typeof row?.id === 'string' ? row.id : '';
+    const name = typeof row?.name === 'string' ? row.name.trim() : '';
+    return id && name ? [{ id, name }] : [];
+  });
+}
+
+/**
+ * The same home with a new library. The border is remembered by widget id, so a
+ * refresh keeps it on the widget the wearer is looking at and a re-sorted or
+ * renamed library cannot slide it onto a neighbour.
+ */
+export function withLibrary(home: Home, rows: HomeRow[], remember: string | null = home.border): Home {
+  return anchorHome({ ...home, rows, order: undefined }, remember);
+}
+
+/** The firmware moved its border: remember which widget it is on. */
+export function moveBorder(home: Home, row: number): Home {
+  const at = homeRowAt(home, row);
+  return at ? { ...home, border: at.id } : home;
+}
+
+/** The two routes home needs. The lens passes `api`; the tests pass a fake. */
+export type LibraryApi = {
+  saved: () => Promise<unknown>;
+  send: (id: string) => Promise<{ widget: Widget | null; serverNow?: number }>;
+};
+
+/** Entering home: the library as the back end has it now, border kept where it was. */
+export async function loadHome(api: Pick<LibraryApi, 'saved'>, home: Home, remember?: string | null): Promise<Home> {
+  return withLibrary(home, libraryFrom(await api.saved()), remember ?? home.border);
+}
+
+export type Opened =
+  | { kind: 'open'; widget: Widget; serverNow: number }
+  | { kind: 'gone'; home: Home; name: string }
+  | { kind: 'failed'; reason: string };
+
+/**
+ * A press on the bordered row: launch it, with no model call. A 404 is the library
+ * moving on under the wearer — the row goes and the band names what vanished — and
+ * any other failure leaves home exactly as it was.
+ */
+export async function openBordered(api: LibraryApi, home: Home): Promise<Opened> {
+  const row = homeRowAt(home, homeBorderRow(home));
+  if (!row) return { kind: 'failed', reason: 'nothing saved' };
+  try {
+    const r = await api.send(row.id);
+    if (!r.widget) return { kind: 'failed', reason: 'that one did not open' };
+    return { kind: 'open', widget: r.widget, serverNow: r.serverNow ?? Date.now() };
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 404)) {
+      return { kind: 'failed', reason: e instanceof Error ? e.message : String(e) };
+    }
+    // The row goes whether or not the refresh lands, so it cannot be pressed twice.
+    const pruned = withLibrary(home, home.rows.filter((r) => r.id !== row.id));
+    try {
+      return { kind: 'gone', home: await loadHome(api, pruned), name: row.name };
+    } catch {
+      return { kind: 'gone', home: pruned, name: row.name };
+    }
+  }
+}

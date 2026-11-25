@@ -1,0 +1,138 @@
+import { describe, expect, it } from 'vitest';
+import { homeRows, withDefaults, WidgetSchema, type Widget } from '@lod/widget-spec';
+import { libraryFrom, loadHome, moveBorder, openBordered, withLibrary, type Home, type LibraryApi } from '../src/library.js';
+import { ApiError } from '../src/net.js';
+
+const widget = (id: string): Widget => withDefaults(WidgetSchema.parse({
+  id, type: 'list', title: id, items: [{ id: 'a', label: 'milk' }], bindings: {},
+}));
+
+const home = (rows: Home['rows'], border: string | null = null): Home => withLibrary({ rows: [], border: null }, rows, border);
+
+/** A back end that answers Send and the home payload, and counts what it was asked. */
+function fake(saved: unknown[] = [], send: LibraryApi['send'] = async (id) => ({ widget: widget(id) })) {
+  const calls = { saved: 0, sent: [] as string[] };
+  const api: LibraryApi = {
+    saved: async () => { calls.saved++; return { rows: saved }; },
+    send: async (id) => { calls.sent.push(id); return send(id); },
+  };
+  return { api, calls };
+}
+
+describe('the home payload', () => {
+  it('reads { id, name } rows and drops anything that is not a row', () => {
+    const rows = libraryFrom({
+      rows: [
+        { id: 'w1', name: ' groceries ' }, { id: '', name: 'nameless' }, { id: 'w2' },
+        { id: 'w3', name: '   ' }, { id: 4, name: 'numbered' },
+      ],
+    });
+    expect(rows).toEqual([{ id: 'w1', name: 'groceries' }]);
+  });
+
+  it('takes a bare array, and gives an empty library for a payload it cannot read', () => {
+    expect(libraryFrom([{ id: 'w1', name: 'groceries' }])).toEqual([{ id: 'w1', name: 'groceries' }]);
+    expect(libraryFrom({ widgets: [{ id: 'w1', name: 'tag' }] })).toEqual([{ id: 'w1', name: 'tag' }]);
+    expect(libraryFrom({ nope: 1 })).toEqual([]);
+    expect(libraryFrom(null)).toEqual([]);
+  });
+
+  it('caps a long library at twenty rows when drawing it', () => {
+    const rows = [...Array(26).keys()].map((i) => ({ id: `w${i}`, name: `widget ${i}` }));
+    const page = withLibrary({ rows: [], border: null }, rows);
+    expect(page.rows).toHaveLength(26);
+    // The cap is the page's: a longer payload never draws more than twenty rows.
+    expect(homeRows(page)).toHaveLength(20);
+  });
+});
+
+describe('the border and the launch', () => {
+  it('moves the border onto the row the firmware scrolled to', () => {
+    const state = home([{ id: 'a', name: 'agenda' }, { id: 'b', name: 'bins' }, { id: 'c', name: 'calls' }], 'a');
+    const moved = moveBorder(state, 2);
+    expect(moved.border).toBe('c');
+    expect(moveBorder(state, 9).border).toBe('c'); // clamped, never undefined
+  });
+
+  it('launches the bordered widget by id, with no model call', async () => {
+    const { api, calls } = fake([{ id: 'a', name: 'agenda' }, { id: 'b', name: 'bins' }]);
+    const state = home([{ id: 'a', name: 'agenda' }, { id: 'b', name: 'bins' }], 'b');
+    const opened = await openBordered(api, state);
+    expect(opened.kind).toBe('open');
+    expect(calls.sent).toEqual(['b']);
+  });
+
+  it('launches what the wearer scrolled to, not what the page was built with', async () => {
+    const { api, calls } = fake([{ id: 'a', name: 'agenda' }, { id: 'b', name: 'bins' }, { id: 'c', name: 'calls' }]);
+    const state = home([{ id: 'a', name: 'agenda' }, { id: 'b', name: 'bins' }, { id: 'c', name: 'calls' }], 'a');
+    const opened = await openBordered(api, moveBorder(state, 1));
+    expect(opened.kind).toBe('open');
+    expect(calls.sent).toEqual(['b']);
+  });
+
+  it('does nothing with an empty library', async () => {
+    const { api, calls } = fake([]);
+    expect((await openBordered(api, home([]))).kind).toBe('failed');
+    expect(calls.sent).toEqual([]);
+  });
+});
+
+describe('a widget that is gone', () => {
+  it('refreshes the library and reports which widget vanished on a 404', async () => {
+    const { api, calls } = fake(
+      [{ id: 'b', name: 'bins' }],
+      async () => { throw new ApiError('/saved/a/send', 404, 'no_saved_widget'); },
+    );
+    const state = home([{ id: 'a', name: 'agenda' }, { id: 'b', name: 'bins' }], 'a');
+    const opened = await openBordered(api, state);
+    expect(opened.kind).toBe('gone');
+    if (opened.kind !== 'gone') return;
+    expect(opened.name).toBe('agenda');
+    // The list was re-read, and the dead row is not on it.
+    expect(calls.saved).toBeGreaterThan(0);
+    expect(opened.home.rows.map((r) => r.id)).toEqual(['b']);
+    expect(opened.home.border).toBe('b');
+  });
+
+  it('still drops the dead row when the refresh itself cannot land', async () => {
+    const api: LibraryApi = {
+      saved: async () => { throw new Error('offline'); },
+      send: async () => { throw new ApiError('/saved/a/send', 404, 'no_saved_widget'); },
+    };
+    const opened = await openBordered(api, home([{ id: 'a', name: 'agenda' }, { id: 'b', name: 'bins' }], 'a'));
+    expect(opened.kind).toBe('gone');
+    if (opened.kind !== 'gone') return;
+    expect(opened.home.rows.map((r) => r.id)).toEqual(['b']);
+  });
+
+  it('leaves home exactly as it was on any other failure', async () => {
+    const { api } = fake([], async () => { throw new Error('500'); });
+    const state = home([{ id: 'a', name: 'agenda' }], 'a');
+    const opened = await openBordered(api, state);
+    expect(opened.kind).toBe('failed');
+    expect(state.rows).toHaveLength(1);
+  });
+});
+
+describe('the library after a save', () => {
+  it('is re-read, so a widget saved a moment ago is on the list when its widget closes', async () => {
+    // The back end's library grows after the save; entering home asks for it again.
+    let saved = [{ id: 'a', name: 'agenda' }];
+    const api = { saved: async () => ({ rows: saved }) };
+    const before = await loadHome(api, home([]));
+    expect(before.rows.map((r) => r.id)).toEqual(['a']);
+    saved = [...saved, { id: 'b', name: 'bins' }];
+    const after = await loadHome(api, before, 'b');
+    expect(after.rows.map((r) => r.id)).toEqual(['a', 'b']);
+    // The border lands on the widget just closed, which is the one that was saved.
+    expect(after.border).toBe('b');
+  });
+
+  it('keeps the border on a widget that was already there when the names change', async () => {
+    const api = { saved: async () => ({ rows: [{ id: 'a', name: 'zzz' }, { id: 'b', name: 'bins' }] }) };
+    const state = home([{ id: 'a', name: 'agenda' }, { id: 'b', name: 'bins' }], 'a');
+    const reloaded = await loadHome(api, state);
+    expect(reloaded.border).toBe('a');
+    expect(reloaded.rows.map((r) => r.name)).toEqual(['zzz', 'bins']);
+  });
+});

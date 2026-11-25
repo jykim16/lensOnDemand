@@ -2,7 +2,7 @@ import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
 import { describe, expect, it } from 'vitest';
 import {
   BANDS, BRIGHTNESS, CANVAS, bodyRows, bodyText, confirmHint, DIGITS_BOX, DIGITS_FRAME, fitRows, GLYPHS, glyphFor,
-  hintText, hintVerb, homeHint, IDS, INNER_W, itemRow, listRows, MAX_BODY_ROWS, MAX_HINT_PAIRS, HINT_SEPARATOR, minuteFrame,
+  HOME_HINT, HOME_HINT_ROWS, hintText, hintVerb, IDS, INNER_W, itemRow, listRows, MAX_BODY_ROWS, MAX_HINT_PAIRS, HINT_SEPARATOR, minuteFrame,
   paginateText, progressRail, pulseBrightness, readerPages, renderPage, rowToItem, stateIndicator, titleText,
   usesImageDigits, withDefaults, WidgetSchema, type Widget,
 } from './index.js';
@@ -368,8 +368,9 @@ describe('the menu is data', () => {
     expect(page.menuMap).toEqual({});
   });
 
-  it('keeps home the only screen that names menu press', () => {
-    expect(homeHint()).toBe(`${glyphFor('hold')} ask${HINT_SEPARATOR}menu`);
+  it('never names menu press, on home or on a widget: home has no menu to open', () => {
+    expect(HOME_HINT).not.toContain('menu');
+    expect(HOME_HINT_ROWS).not.toContain('menu');
     for (const w of [checklist(), withRows()]) {
       expect(hintText(w, {}, now, 0)).not.toContain('menu');
       expect(hintText(w, {}, now, 0)).not.toContain(`${glyphFor('hold')}`);
