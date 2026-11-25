@@ -2,6 +2,7 @@
 // (start it with `pnpm sim`) and saves glasses screenshots to demo-out/.
 //   pnpm demo            -> timer beat via the typed request endpoint
 //   pnpm demo "show my grocery list"
+//   API=https://lens-on-demand.jykim16.workers.dev pnpm demo   -> against the deployed Worker
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { devToken, root } from '../lib.mjs';
