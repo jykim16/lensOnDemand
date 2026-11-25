@@ -1,4 +1,5 @@
 import { getTextWidth, measureTextWrap, pxTruncate } from '@evenrealities/pretext';
+import { BRIGHTNESS } from './lens-style.js';
 import type { Widget } from './schema.js';
 
 /**
@@ -122,12 +123,12 @@ export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0): Lens
     xPosition: 0, yPosition: BANDS.title.y, width: CANVAS.width, height: BANDS.title.height,
     containerID: IDS.title, containerName: NAMES.title,
     content: pxTruncate(w.savedFrom ? `${w.title} (saved)` : w.title, INNER_W),
-    textColor: 3, isEventCapture: 0, paddingLength: PAD,
+    textColor: BRIGHTNESS.content, isEventCapture: 0, paddingLength: PAD,
   };
   const hint: TextBox = {
     xPosition: 0, yPosition: BANDS.hint.y, width: CANVAS.width, height: BANDS.hint.height,
     containerID: IDS.hint, containerName: NAMES.hint, content: pxTruncate(hintText(w), INNER_W),
-    textColor: 1, isEventCapture: 0, paddingLength: PAD,
+    textColor: BRIGHTNESS.chrome, isEventCapture: 0, paddingLength: PAD,
   };
   const page: LensPage = { containerTotalNum: 3, textObject: [title, hint], menuMap: {} };
 
@@ -142,7 +143,7 @@ export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0): Lens
     page.textObject.splice(1, 0, {
       xPosition: 0, yPosition: BANDS.body.y, width: CANVAS.width, height: BANDS.body.height,
       containerID: IDS.body, containerName: NAMES.body, content: bodyText(w, now, clockOffsetMs),
-      textColor: w.type === 'countdown' ? 4 : 3, isEventCapture: 1, paddingLength: PAD,
+      textColor: w.type === 'countdown' ? BRIGHTNESS.focal : BRIGHTNESS.content, isEventCapture: 1, paddingLength: PAD,
     });
   }
 

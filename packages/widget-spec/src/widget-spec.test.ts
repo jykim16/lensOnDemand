@@ -1,6 +1,7 @@
+import { getTextWidth } from '@evenrealities/pretext';
 import { describe, expect, it } from 'vitest';
 import {
-  AgentOutputSchema, fillParams, matchSaved, renderPage, toWidget, withDefaults, WidgetSchema,
+  AgentOutputSchema, BRIGHTNESS, GLYPHS, hintVerb, TIMES_UP_PULSE, fillParams, matchSaved, renderPage, toWidget, withDefaults, WidgetSchema,
   type SavedWidget,
 } from './index.js';
 
@@ -88,5 +89,25 @@ describe('saved widgets', () => {
 
   it('fills params with defaults', () => {
     expect(fillParams(pasta, 'w9').countdown?.durationSec).toBe(720);
+  });
+});
+
+describe('lens style', () => {
+  it('only uses glyphs the G2 font has', () => {
+    const missing = getTextWidth('\u2713');
+    for (const { glyph } of Object.values(GLYPHS)) {
+      for (const ch of glyph) if (ch > '\u007f') expect(getTextWidth(ch), glyph).toBeGreaterThan(missing);
+    }
+  });
+
+  it('names one verb per op', () => {
+    expect(hintVerb({ op: 'timer.add', seconds: 60 })).toBe('+1m');
+    expect(hintVerb({ op: 'timer.add', seconds: -30 })).toBe('-30s');
+    expect(hintVerb({ op: 'counter.add', counterId: 'a', delta: 1 })).toBe('+1');
+    expect(hintVerb({ op: 'page.prev' })).toBe('back');
+  });
+
+  it("keeps the time's-up digits visible", () => {
+    expect(TIMES_UP_PULSE.off).toBeGreaterThan(BRIGHTNESS.off);
   });
 });
