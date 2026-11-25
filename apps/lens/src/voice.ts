@@ -1,4 +1,4 @@
-import { isLifecycle, menuRows, type Action, type MenuRow, type Widget } from '@lod/widget-spec';
+import { isLifecycle, menuRows, type Action, type MenuRow, type SidebarRow, type Widget } from '@lod/widget-spec';
 
 /**
  * The voice matcher (glasses-interaction.md §4): what the mic heard becomes one
@@ -15,6 +15,8 @@ export type VoiceTurn =
   | { kind: 'create'; text: string }
   /** A menu row: a plugin action, or Save, Reset, Close. */
   | { kind: 'row'; row: MenuRow }
+  /** A sidebar row, while the panel is open: its labels are the vocabulary first (§2). */
+  | { kind: 'sidebar'; at: number; row: SidebarRow }
   /** A bound widget op the menu has no row for: a number said to a countdown. */
   | { kind: 'op'; action: Action }
   /** Yes or no to the confirm prompt that is waiting. */
@@ -107,12 +109,36 @@ function matchRow(said: string[], w: Widget): MenuRow | null {
 }
 
 /**
+ * The row a transcript names while the sidebar is open. Its actions come first because
+ * this is the surface the wearer opened. `more…` is the exception and is matched last of
+ * everything (§4 order, plus it here): "more" is an ordinary word — "one more" is a create
+ * intent, not a trip to the menu — so the overflow row only answers an utterance nothing
+ * else claimed.
+ */
+function matchSidebarRow(said: string[], rows: SidebarRow[]): { at: number; row: SidebarRow } | null {
+  for (const row of rows) {
+    if (row.action.op !== 'sidebar.more' && labelMatches(said, row.label)) return { at: rows.indexOf(row), row };
+  }
+  return null;
+}
+
+/** The overflow row, when the utterance names nothing else. */
+function matchMore(said: string[], rows: SidebarRow[]): { at: number; row: SidebarRow } | null {
+  const more = rows.find((r) => r.action.op === 'sidebar.more');
+  return more && labelMatches(said, more.label) ? { at: rows.indexOf(more), row: more } : null;
+}
+
+/**
  * One utterance against the UI that is open. On home every utterance creates; with a
  * widget open it is scoped to that widget, in the order §4 puts them: the pending
- * confirm, a countdown's number, an explicit create intent, then the widget's own
- * vocabulary.
+ * confirm, then the sidebar's own rows while it is open (§2), a countdown's number, an
+ * explicit create intent, then the widget's own vocabulary.
  */
-export function matchVoice(text: string, w: Widget | null, opts: { confirming?: boolean } = {}): VoiceTurn {
+export function matchVoice(
+  text: string,
+  w: Widget | null,
+  opts: { confirming?: boolean; sidebar?: SidebarRow[] } = {},
+): VoiceTurn {
   const said = tokens(text);
   if (!said.length) return { kind: 'none' };
   if (!w) return { kind: 'create', text };
@@ -120,9 +146,13 @@ export function matchVoice(text: string, w: Widget | null, opts: { confirming?: 
     const answer = confirmAnswer(said);
     if (answer != null) return { kind: 'confirm', answer };
   }
+  const panel = opts.sidebar ? matchSidebarRow(said, opts.sidebar) : null;
+  if (panel) return { kind: 'sidebar', ...panel };
   const seconds = timerChange(said, w);
   if (seconds != null) return { kind: 'op', action: { op: 'timer.add', seconds } };
   if (CREATE_INTENT.some((p) => hasPhrase(said, p))) return { kind: 'create', text };
   const row = matchRow(said, w);
-  return row ? { kind: 'row', row } : { kind: 'none' };
+  if (row) return { kind: 'row', row };
+  const more = opts.sidebar ? matchMore(said, opts.sidebar) : null;
+  return more ? { kind: 'sidebar', ...more } : { kind: 'none' };
 }

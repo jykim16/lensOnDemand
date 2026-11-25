@@ -36,7 +36,7 @@ export type SaveAnswer =
   | { widget: Widget; saved: { id: string; name: string }; again: boolean; serverNow?: number }
   | { refused: SaveRefusal };
 
-/** Reset's answer is always the widget, put back to its creation state (or null on home). */
+/** Reset's answer is always the widget, put back to its creation state (or null on home). It never refuses (§5). */
 export type ResetAnswer = { widget: Widget | null; serverNow?: number };
 
 async function post<T>(path: string): Promise<{ ok: true; body: T } | { ok: false; body: { error?: string; reason?: string } }> {

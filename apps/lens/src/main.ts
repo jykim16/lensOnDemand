@@ -1,7 +1,8 @@
 import {
   applyOp, bodyText, BRIGHTNESS, digitMinutes, fitWords, hintBand, hintVerb, homeHint, IDS, INNER_W, isLifecycle,
   LIFECYCLE_REPORT_MS, minuteFrame, pulseBrightness, remainingSec, renderPage, rowToItem, SAVE_REFUSAL,
-  TIMES_UP_PULSE, stateIndicator, titleText, usesListBody, type Action, type MenuRow, type PageOptions, type Widget,
+  SIDEBAR_RESULT, sidebarRows, TIMES_UP_PULSE, stateIndicator, titleText, usesListBody,
+  type Action, type MenuRow, type PageOptions, type Widget,
 } from '@lod/widget-spec';
 import { EvenDisplay, IMAGE_BUDGET_MS, PreviewDisplay, type Display, type LensInput } from './display.js';
 import {
@@ -47,15 +48,24 @@ let selected = 0;
 let row = 0;
 /** The widget as drawn, selection anchor included: its row order is what is on glass. */
 let page: Widget | null = null;
+/** Is the widget's sidebar drawn over the body? A double click opens it and the same closes it. */
+let sidebarOpen = false;
+/** The sidebar row the firmware's border is on; a click runs it. */
+let sidebarSel = 0;
 let listening = false;
 let online = true;
 /** Gestures made while a widget change is on its way, delivered to the widget that lands. */
 const held = new GestureHold();
 let idleIndex = 0;
-/** Which widget asked for this confirm; the prompt is never honoured against another. */
+/**
+ * A prompt waiting on the next gesture. It carries the widget that asked, so it is never
+ * honoured against another one (ui.ts liveConfirm), and what it re-runs: a menu row, a
+ * sidebar row's own op, or the gesture that triggered it.
+ */
 type Confirm = { widgetId: string } & (
-  | { gesture: 'press' | 'doublePress' | 'swipeUp' | 'swipeDown'; menuItemId?: undefined }
-  | { menuItemId: number; gesture?: undefined }
+  | { gesture: 'press' | 'doublePress' | 'swipeUp' | 'swipeDown'; menuItemId?: undefined; op?: undefined }
+  | { menuItemId: number; gesture?: undefined; op?: undefined }
+  | { op: Action; gesture?: undefined; menuItemId?: undefined }
 ) & {
   label?: string;
   /** The prompt waits on Reset, which the lens applies itself once it is answered. */
@@ -123,6 +133,7 @@ function pageOptions(): PageOptions {
     ...(imageDigits ? {} : { digits: 'text' as const }),
     // Home is not a widget, so it gets no menu: a menu press there does nothing.
     menu: !!widget,
+    sidebar: sidebarOpen,
   };
 }
 
@@ -261,9 +272,11 @@ async function accept(r: WidgetResponse) {
   // A held state ends with the work it described; a flash about this widget stays
   // readable even when the answer arrives a beat later (an error frame and the
   // action's own response race each other).
-  // A confirm prompt belongs to the widget that asked for it: a new one on glass must not
-  // inherit "tap again to reset", or the next tap would reset something never asked about.
-  if (r.widget?.id !== widget?.id) { hints.clear(); clearEcho(); closedId = null; pendingConfirm = null; } else hints.release();
+  // A confirm prompt and an open panel belong to the widget that had them: a new one on
+  // glass must not inherit "tap again to reset", and the overlay closes with it.
+  if (r.widget?.id !== widget?.id) {
+    hints.clear(); clearEcho(); closedId = null; pendingConfirm = null; closeSidebarState();
+  } else hints.release();
   await draw(r.widget);
   // The page for the new widget is on glass, so a gesture made while it was on its way
   // can be delivered now: routed afresh against the widget the wearer can see.
@@ -271,6 +284,9 @@ async function accept(r: WidgetResponse) {
 }
 
 async function refetch(): Promise<boolean> {
+  // A foreground is a resync, not a resume: the panel is where the wearer left it only
+  // within a turn, so the widget comes back and the overlay does not.
+  closeSidebarState();
   try {
     await accept(await api.current());
     setOnline(true);
@@ -281,6 +297,54 @@ async function refetch(): Promise<boolean> {
     setOnline(false);
     return false;
   }
+}
+
+// ---------- the sidebar: the widget's own actions, over the body on the right ----------
+
+/**
+ * The widget's second surface (glasses-interaction.md §2). A double click opens it and
+ * the same double click closes it, on every widget that has one; the panel is fixed
+ * geometry, so a wearer who has opened one knows where the next one will be. It is an
+ * overlay, not a second UI: the widget underneath is the one UI, and closing puts the
+ * wearer back exactly where they were.
+ */
+function closeSidebarState() {
+  sidebarOpen = false;
+  sidebarSel = 0;
+}
+
+/** Open or close the panel, repainting so the band describes what is on glass. */
+async function toggleSidebar() {
+  if (sidebarOpen) return closeSidebar();
+  if (!widget || !sidebarRows(widget).length) return;
+  sidebarOpen = true;
+  sidebarSel = 0;
+  await draw(widget);
+}
+
+async function closeSidebar() {
+  closeSidebarState();
+  await draw(widget);
+}
+
+/**
+ * Run the bordered row. `sidebar.more` is the one op that runs nothing on the backend:
+ * the app cannot open the firmware menu (§2, SDK 0.0.16 has no call for it), so it
+ * closes the panel and says where the complete list is rather than pretending to open
+ * something it cannot.
+ */
+async function runSidebarRow(at: number) {
+  const w = widget;
+  if (!w) return;
+  const row = sidebarRows(w)[at];
+  if (!row) return;
+  if (row.action.op === 'sidebar.more') {
+    await closeSidebar();
+    return hints.flash(HINTS.result(SIDEBAR_RESULT.more), LIFECYCLE_REPORT_MS.done);
+  }
+  // A row speaks the same action language as the menu and the mic, so it goes out the
+  // same way: the plugin runs it, and a confirm is asked through the same prompt.
+  return send({ op: row.action });
 }
 
 // ---------- the menu: plugin rows first, then Save, Reset, Close ----------
@@ -332,6 +396,8 @@ async function saveNow() {
 async function resetNow() {
   const w = widget;
   if (!w) return;
+  // Reset always has something to put back, so it never refuses and never reports itself:
+  // the widget returning to its creation state is the whole feedback (glasses-interaction.md §5).
   const local = applyOp(w, { op: 'widget.reset' }, Date.now() + clockOffset);
   if (local.widget) void draw(local.widget);
   try {
@@ -352,6 +418,7 @@ async function closeNow(itemId: number) {
   if (!w) return;
   closedId = w.id;
   pendingConfirm = null;
+  closeSidebarState();
   clearEcho();
   hints.clear();
   await draw(null);
@@ -383,6 +450,11 @@ async function onVoice(text: string) {
       const at = w ? menuId(w, turn.row) : 0;
       return w && at ? runRow(turn.row, at) : create(text);
     }
+    case 'sidebar':
+      // Named a row: the border goes there first, so the wearer sees what the utterance
+      // chose before it runs.
+      sidebarSel = turn.at;
+      return runSidebarRow(turn.at);
     case 'op': return sayOp(turn.action);
     case 'confirm':
       hints.release();
@@ -400,6 +472,7 @@ async function onVoice(text: string) {
 async function create(text: string) {
   if (widget) {
     closedId = widget.id;
+    closeSidebarState();
     clearEcho();
     hints.clear();
     await draw(null);
@@ -433,7 +506,9 @@ async function answerConfirm(confirmed: boolean) {
   if (!p) return;
   if (!confirmed) return draw(widget);
   if (p.reset) return resetNow();
-  const body: SendBody = p.menuItemId != null ? { menuItemId: p.menuItemId } : { gesture: p.gesture ?? 'press' };
+  const body: SendBody = p.menuItemId != null
+    ? { menuItemId: p.menuItemId }
+    : p.op ? { op: p.op } : { gesture: p.gesture ?? 'press' };
   return send({ ...body, confirmed: true });
 }
 
@@ -443,6 +518,9 @@ async function onInput(i: LensInput) {
   if (i.kind === 'listenEnd') return stopListening();
 
   if (i.kind === 'menu') {
+    // One of the two is always what a menu press produces (§2): an open sidebar closes
+    // as the menu opens, so the wearer never sees both at once.
+    closeSidebarState();
     // Home has no menu, so a menu press there does nothing and says nothing.
     const picked = menuPick(widget, i.itemId);
     if (!picked) return;
@@ -452,6 +530,18 @@ async function onInput(i: LensInput) {
   }
 
   if (!widget) return; // home: nothing to move, nothing bound
+  if (sidebarOpen) {
+    // The panel's own border moves with up and down, exactly as a list's does; the
+    // firmware reports it as a selection, and the widget behind it is not touched.
+    if (i.kind === 'select') { sidebarSel = i.selected; return; }
+    if (i.gesture === 'doublePress') return toggleSidebar();
+    if (i.gesture === 'press') {
+      // The firmware names the row its border is on, which is the one the wearer sees.
+      if (i.selected != null) sidebarSel = i.selected;
+      return runSidebarRow(sidebarSel);
+    }
+    return; // a swipe belongs to the list the border is in, not to the widget underneath
+  }
   if (i.kind === 'select') {
     // Scrolling moves the border, not the anchor: the order on glass must not shuffle
     // under the wearer, but both bands name whatever row the border is on now — the
@@ -464,6 +554,10 @@ async function onInput(i: LensInput) {
 
   const gesture = i.gesture;
   if (i.selected != null) row = i.selected;
+
+  // Fixed behaviour, not a binding: a widget with a sidebar gives it the double click
+  // (schema), so the wearer's way in cannot be spent on something else.
+  if (gesture === 'doublePress' && sidebarRows(widget).length) return toggleSidebar();
 
   if (currentConfirm()) {
     if (gesture === 'press') return answerConfirm(true);
@@ -531,6 +625,7 @@ async function send(body: SendBody, at = selected) {
       // press is bound to.
       pendingConfirm = body.menuItemId != null
         ? { widgetId: widget.id, menuItemId: body.menuItemId, label: confirmLabel(body) }
+        : body.op ? { widgetId: widget.id, op: body.op, label: confirmLabel(body) }
         : { widgetId: widget.id, gesture: body.gesture ?? 'press', label: confirmLabel(body) };
       hints.refresh();
       return;
@@ -632,11 +727,9 @@ async function main() {
     // checks or unchecks, and paused decides pause vs resume. Home has its own hint,
     // the only one that names menu press.
     () => (widget
-      ? hintBand(
-        { ...widget, selected: onGlass() },
-        { confirm: currentConfirm()?.label ?? null },
-        Date.now(), clockOffset,
-      )
+      // The band is drawn from the same options the page is: it has to know the panel is
+      // open and the prompt is waiting, or it describes a screen the wearer is not on.
+      ? hintBand({ ...widget, selected: onGlass() }, pageOptions(), Date.now(), clockOffset)
       : homeHint()),
   );
   socket = new LensSocket(onDown, { onOpen: () => setOnline(true), onClose: () => setOnline(false) });

@@ -44,6 +44,11 @@ export const HINTS = {
    * a widget never silently becomes a different widget.
    */
   noMatch: (): Hint => ({ text: fit(NO_MATCH_RESULT), color: BRIGHTNESS.content }),
+  /**
+   * `more…` was picked: the app cannot open the firmware menu (§2), so the band says
+   * where the complete list is instead. The words are lens-style.ts's, like the rest.
+   */
+  result: (line: string): Hint => ({ text: fit(line), color: BRIGHTNESS.chrome }),
 };
 
 export const IDLE_TITLE = 'lens on demand';

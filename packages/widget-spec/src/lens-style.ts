@@ -152,6 +152,13 @@ export type SaveRefusal = keyof typeof SAVE_REFUSAL;
 /** How long a lifecycle result holds the band: a done one for 3 s, a refusal for 4 s. */
 export const LIFECYCLE_REPORT_MS = { done: 3000, refused: 4000 } as const;
 
+/**
+ * A sidebar row that is not an action: `more…` sends the wearer to the menu, which is the
+ * complete list of what the widget can do. It says where to look rather than claiming to
+ * open a menu the app cannot open (glasses-interaction.md §2).
+ */
+export const SIDEBAR_RESULT = { more: `menu${HINT_SEPARATOR}for more actions` } as const;
+
 /** A widget-open utterance that names no action: the widget is left alone and says so. */
 export const NO_MATCH_RESULT = `${GLYPHS.error.glyph} nothing here for that${HINT_SEPARATOR}menu`;
 

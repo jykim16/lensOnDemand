@@ -5,7 +5,7 @@ import {
   BRIGHTNESS, GLYPHS, HINT_ORDER, HINT_SEPARATOR, LIFECYCLE_LABELS, MAX_BODY_ROWS, MAX_HINT_PAIRS,
   TIMES_UP_PULSE, glyph, hintVerb, type GlyphName,
 } from './lens-style.js';
-import { COUNTER_LIST_MIN, type Action, type Gesture, type Item, type Widget } from './schema.js';
+import { COUNTER_LIST_MIN, type Action, type Gesture, type Item, type Sidebar, type Widget } from './schema.js';
 
 /**
  * Pure renderer: widget -> one lens page. It returns plain objects in the same
@@ -24,12 +24,28 @@ export const BANDS = {
   body: { y: 36, height: 216 },
   hint: { y: 252, height: 36 },
 } as const;
-export const IDS = { title: 1, body: 2, hint: 3, digits: 4 } as const;
-const NAMES = { title: 'title', body: 'body', hint: 'hint', digits: 'digits' } as const;
+export const IDS = { title: 1, body: 2, hint: 3, digits: 4, sidebar: 5 } as const;
+const NAMES = { title: 'title', body: 'body', hint: 'hint', digits: 'digits', sidebar: 'sidebar' } as const;
 const PAD = 4;
 const LINE_HEIGHT = 27;
 /** What the firmware gives one list row; list containers must be a whole multiple of it. */
 export const LIST_ROW_PX = 40;
+
+/**
+ * The sidebar's fixed rectangle (glasses-interaction.md §2): 176 px on the right edge,
+ * exactly the body band, four 40 px rows at the top of it. It never resizes, scrolls or
+ * moves, so the same place holds the same kind of thing on every widget.
+ */
+export const SIDEBAR = {
+  width: 176,
+  x: CANVAS.width - 176,
+  y: BANDS.body.y,
+  /** The band it occupies; the rows are drawn at the top of it. */
+  height: BANDS.body.height,
+  rowPx: LIST_ROW_PX,
+  /** Rows the panel holds: the widget's own actions, or three of them plus `more…`. */
+  rows: 4,
+} as const;
 /** Width available to text inside the 4 px container padding. */
 export const INNER_W = CANVAS.width - 2 * PAD;
 
@@ -77,6 +93,40 @@ export function isLifecycle(action: Action): boolean {
   return action.op === 'widget.save' || action.op === 'widget.reset' || action.op === 'widget.close';
 }
 
+/** One row of a widget's sidebar: a label and the action a click on it runs. */
+export type SidebarRow = Sidebar['rows'][number];
+
+/** The gesture that toggles the sidebar, in both directions. Fixed behaviour, not a field. */
+export const SIDEBAR_GESTURE = 'doublePress' as const;
+
+/**
+ * The one way anything reads a widget's sidebar. An empty row list is no sidebar: the
+ * schema already rejects it, and a panel with nothing in it would draw nothing.
+ */
+export function sidebarOf(w: Widget): Sidebar | null {
+  return w.sidebar?.rows.length ? w.sidebar : null;
+}
+
+/**
+ * A widget that carries a sidebar cannot also bind its double click: that would leave the
+ * wearer no way in or out, and the schema rejects it. If such a widget ever reaches the
+ * lens, the sidebar still wins (it is fixed behaviour) and this says so, rather than a
+ * tie-break hidden in the renderer.
+ */
+export function sidebarConflict(w: Widget): boolean {
+  return !!sidebarOf(w) && !!w.bindings[SIDEBAR_GESTURE];
+}
+
+/**
+ * The rows the sidebar draws, exactly as the widget carries them (§2). The overflow row
+ * is data too: `withDefaults` puts `more…` in the fourth row when the actions run past
+ * them, so the renderer draws what it is handed and never mints a row of its own — a
+ * renderer that appended its own would drift from the cap the moment either side moved.
+ */
+export function sidebarRows(w: Widget): SidebarRow[] {
+  return sidebarOf(w)?.rows ?? [];
+}
+
 export type LensPage = {
   containerTotalNum: number;
   textObject: TextBox[];
@@ -106,6 +156,8 @@ export type PageOptions = {
    * widget, so it has no menu at all: a menu press on home does nothing.
    */
   menu?: boolean;
+  /** Draw the widget's sidebar open over the body. The lens holds which row is bordered. */
+  sidebar?: boolean;
 };
 
 /** Where the hero digits sit: an image container across the body band, 96 px of ink. */
@@ -585,13 +637,30 @@ function showsHint(action: Action, w: Widget, now: number, clockOffsetMs: number
  */
 export function hintText(w: Widget, opts: PageOptions = {}, now = Date.now(), clockOffsetMs = 0, width = INNER_W): string {
   if (opts.confirm) return confirmHint(opts.confirm, width);
+  // Open, the band describes the sidebar rather than the widget: its rows move, go and
+  // close, and a row that needs a confirm says so through the same grammar a menu row does.
+  if (opts.sidebar) {
+    return fitWords([
+      `${glyphFor('swipeUp')} ${glyphFor('swipeDown')}`,
+      `${glyphFor('press')} go`,
+      `${glyphFor('doublePress')} close`,
+    ].join(HINT_SEPARATOR), width);
+  }
   const bound = withDefaults(w).bindings;
-  const pairs = HINT_ORDER
-    .filter((g) => bound[g] && showsHint(bound[g]!, w, now, clockOffsetMs))
+  const sidebar = sidebarOf(w);
+  const own = HINT_ORDER
+    // On a widget with a sidebar the double click is the panel's, not a binding of its own.
+    .filter((g) => (!sidebar || g !== SIDEBAR_GESTURE) && bound[g] && showsHint(bound[g]!, w, now, clockOffsetMs))
     .map((g) => `${glyphFor(GESTURE_GLYPH[g])} ${hintVerb(bound[g]!, w)}`);
+  // A widget with a sidebar always advertises the way in: the wearer has to be able to see
+  // that there is a second surface (§2), so `2× actions` keeps its place and the widget's
+  // own verbs give up the last slot to it rather than pushing it off the band.
+  const pairs = sidebar
+    ? [...own.slice(0, MAX_HINT_PAIRS - 1), `${glyphFor(GESTURE_GLYPH[SIDEBAR_GESTURE])} actions`]
+    : own.slice(0, MAX_HINT_PAIRS);
   if (!pairs.length) return fitWords(`${glyphFor('hold')} ask`, width);
-  pairs.length = Math.min(pairs.length, MAX_HINT_PAIRS);
-  while (pairs.length > 1 && getTextWidth(pairs.join(HINT_SEPARATOR)) > width) pairs.pop();
+  const keep = sidebar ? 1 : 0;
+  while (pairs.length > 1 && getTextWidth(pairs.join(HINT_SEPARATOR)) > width) pairs.splice(pairs.length - 1 - keep, 1);
   return fitWords(pairs.join(HINT_SEPARATOR), width);
 }
 
@@ -706,6 +775,21 @@ export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts:
       textColor: imageDigits ? BRIGHTNESS.content : w.type === 'countdown' ? BRIGHTNESS.focal : BRIGHTNESS.content,
       isEventCapture: 1, paddingLength: PAD,
     });
+  }
+
+  if (opts.sidebar) {
+    // The overlay draws above the body and takes the border while it is open; the body
+    // keeps rendering to its left, with nothing dimmed.
+    for (const box of page.textObject) if (box.containerID === IDS.body) box.isEventCapture = 0;
+    if (page.listObject?.[0]) page.listObject[0].isEventCapture = 0;
+    const rows = sidebarRows(w).map((r) => fitWords(r.label, SIDEBAR.width - 2 * PAD - 16));
+    page.listObject = [...(page.listObject ?? []), {
+      xPosition: SIDEBAR.x, yPosition: SIDEBAR.y, width: SIDEBAR.width,
+      height: rows.length * SIDEBAR.rowPx,
+      containerID: IDS.sidebar, containerName: NAMES.sidebar, isEventCapture: 1,
+      itemContainer: { itemCount: rows.length, itemName: rows, isItemSelectBorderEn: 1 },
+    }];
+    page.containerTotalNum += 1;
   }
 
   if (imageDigits) {
