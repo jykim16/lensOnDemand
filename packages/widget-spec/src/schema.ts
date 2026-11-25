@@ -158,12 +158,14 @@ export const WidgetSchema = z
     savedFrom: z.string().optional(), // saved widget id when it came from the studio library
     undo: z.array(UndoEntry).max(50).optional(),
     /**
-     * The widget's starting state, recorded when it opens, which widget.reset
-     * restores. It holds only the fields ops overwrite (WidgetStateSchema), so a
-     * widget that has not changed yet and never will needs nothing here: absent,
-     * Reset has nothing to restore and says so. Optional, so every widget stored
-     * before Reset existed still parses. The backend records it once per widget
-     * (`withStart`), and a saved definition never carries it.
+     * The widget's creation state: the snapshot `widget.reset` restores. It is part of
+     * a widget's definition, so whoever constructs one records it (`createWidget`) and
+     * no widget exists without it. It holds only the fields ops overwrite
+     * (WidgetStateSchema), so a plain card's snapshot is empty — and Reset on it still
+     * works rather than reporting that there was nothing to put back. Optional in the
+     * schema so every widget stored before this rule still parses; the backend backfills
+     * one (`withStart`) the first time such a widget opens, and a saved definition never
+     * carries it.
      */
     start: WidgetStateSchema.optional(),
   })
@@ -233,13 +235,3 @@ export type Widget = z.infer<typeof WidgetSchema>;
 export type WidgetType = Widget['type'];
 export type Gesture = (typeof GESTURES)[number];
 
-/** Fallback the backend shows when the agent fails or returns something invalid. */
-export function fallbackWidget(id: string, request: string): Widget {
-  return {
-    id,
-    type: 'text',
-    title: "Couldn't build that",
-    body: request.slice(0, LIMITS.bodyChars),
-    bindings: {},
-  };
-}

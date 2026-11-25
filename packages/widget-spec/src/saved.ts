@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { WidgetSchema, type Widget } from './schema.js';
+import { createWidget } from './ops.js';
 
 /**
  * Saved widgets from the Telegram studio. A saved spec is an ordinary widget
@@ -44,7 +45,7 @@ export function fillParams(saved: SavedWidget, id: string, given: Record<string,
   const values: Record<string, unknown> = {};
   for (const p of saved.params) values[p.name] = given[p.name] ?? p.default;
   const widget = fill({ ...saved.spec, id, savedFrom: saved.id }, values) as Record<string, unknown>;
-  return WidgetSchema.parse(widget);
+  return createWidget(WidgetSchema.parse(widget));
 }
 
 /** Lowercase, strip punctuation, squash spaces: used by the fast path. */

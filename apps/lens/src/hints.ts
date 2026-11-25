@@ -34,8 +34,6 @@ export const HINTS = {
    */
   saved: (name: string): Hint => ({ text: fit(LIFECYCLE_RESULT.saved(name)), color: BRIGHTNESS.chrome }),
   savedAgain: (name: string): Hint => ({ text: fit(LIFECYCLE_RESULT.savedAgain(name)), color: BRIGHTNESS.chrome }),
-  /** Reset had nothing to put back. The row stays: the menu never moves between widgets. */
-  nothingToReset: (): Hint => ({ text: fit(LIFECYCLE_RESULT.nothingToReset), color: BRIGHTNESS.chrome }),
   /**
    * A refused Save says why in its own words ("can't save this · it's live view"): the
    * route sends a code and SAVE_REFUSAL maps it to the line the band shows.

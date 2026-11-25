@@ -36,8 +36,8 @@ export type SaveAnswer =
   | { widget: Widget; saved: { id: string; name: string }; again: boolean; serverNow?: number }
   | { refused: SaveRefusal };
 
-/** Reset's answer says whether there was anything to put back, and the widget either way. */
-export type ResetAnswer = { widget: Widget | null; nothingToReset: boolean; serverNow?: number };
+/** Reset's answer is always the widget, put back to its creation state (or null on home). */
+export type ResetAnswer = { widget: Widget | null; serverNow?: number };
 
 async function post<T>(path: string): Promise<{ ok: true; body: T } | { ok: false; body: { error?: string; reason?: string } }> {
   const res = await fetch(`${apiBase()}/api/lens${path}`, {

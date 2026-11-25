@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { SAVE_REFUSAL, WidgetSchema, withDefaults, type Widget } from '@lod/widget-spec';
+import { createWidget, SAVE_REFUSAL, WidgetSchema, type Widget } from '@lod/widget-spec';
+import { signInitData } from '../src/telegram.js';
 import { DeviceObject } from '../src/device.js';
 import { sqlStorage } from './sql.js';
 
@@ -38,6 +39,18 @@ function harness() {
   const env = { ...ENV, DEVICE: { idFromName: (n: string) => n, get: () => device } };
   return {
     device,
+    sql,
+    /** A studio request, signed the way Telegram signs a Mini App's initData. */
+    studio: async (path: string, init: RequestInit = {}) => {
+      const initData = await signInitData(
+        { auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 1, first_name: 'J' }) },
+        ENV.TELEGRAM_BOT_TOKEN,
+      );
+      return app.request(path, {
+        ...init,
+        headers: { authorization: `tma ${initData}`, 'content-type': 'application/json', ...init.headers },
+      }, env as never);
+    },
     /** A lens request: the device token is what the glasses carry. */
     call: (path: string, init: RequestInit = {}) =>
       app.request(
@@ -57,7 +70,7 @@ const press = (h: Harness, w: Widget, gesture: string) =>
   h.call(`/api/lens/widgets/${w.id}/action`, { method: 'POST', body: JSON.stringify({ gesture }) });
 
 const checklist = (): Widget =>
-  withDefaults(
+  createWidget(
     WidgetSchema.parse({
       id: 'w-shop', type: 'checklist', title: 'Groceries', bindings: {},
       items: [{ id: 'i0', label: 'eggs' }, { id: 'i1', label: 'milk' }],
@@ -65,7 +78,7 @@ const checklist = (): Widget =>
   );
 
 const scoreboard = (): Widget =>
-  withDefaults(
+  createWidget(
     WidgetSchema.parse({
       id: 'w-score', type: 'counter', title: 'game night', bindings: {},
       counters: [{ id: 'c0', label: 'me', value: 0 }, { id: 'c1', label: 'sam', value: 0 }],
@@ -74,7 +87,7 @@ const scoreboard = (): Widget =>
 
 /** A Google Tasks checklist as the agent builds it: plugin provenance, and its rows. */
 const tasks = (): Widget =>
-  withDefaults(
+  createWidget(
     WidgetSchema.parse({
       id: 'w-tasks', type: 'checklist', title: 'Groceries', bindings: {},
       items: [{ id: 'i0', label: 'eggs', done: true, ref: 't1' }, { id: 'i1', label: 'milk', done: false, ref: 't2' }],
@@ -84,7 +97,7 @@ const tasks = (): Widget =>
 
 /** A card with nothing in it to render again: the one widget Save refuses. */
 const hollow = (): Widget =>
-  WidgetSchema.parse({ id: 'w-hollow', type: 'text', title: 'Empty', body: '', bindings: {} });
+  createWidget(WidgetSchema.parse({ id: 'w-hollow', type: 'text', title: 'Empty', body: '', bindings: {} }));
 
 describe('POST /api/lens/widget/save', () => {
   it('needs the device token', async () => {
@@ -197,6 +210,11 @@ describe('POST /api/lens/widget/save', () => {
 });
 
 describe('POST /api/lens/widget/reset', () => {
+  const reset = async (h: Harness) => {
+    const res = await post(h, '/api/lens/widget/reset');
+    return { res, body: (await res.json()) as { widget: Widget; serverNow: number } };
+  };
+
   it('puts a changed widget back to the state it opened with', async () => {
     const h = harness();
     const w = scoreboard();
@@ -208,14 +226,13 @@ describe('POST /api/lens/widget/reset', () => {
     const before = await h.current();
     expect(before.widget?.counters?.map((c) => c.value)).toEqual([2, 1]);
 
-    const res = await post(h, '/api/lens/widget/reset');
-    const body = (await res.json()) as { widget: Widget; nothingToReset: boolean };
+    const { res, body } = await reset(h);
 
     expect(res.status).toBe(200);
-    expect(body.nothingToReset).toBe(false);
     expect(body.widget.counters?.map((c) => c.value)).toEqual([0, 0]);
     expect(body.widget.undo).toBeUndefined();
     expect(body.widget.id).toBe(w.id);
+    expect(body).not.toHaveProperty('nothingToReset');
 
     // And it is the widget the lens holds now, not just the route's answer.
     expect((await h.current()).widget?.counters?.map((c) => c.value)).toEqual([0, 0]);
@@ -233,23 +250,103 @@ describe('POST /api/lens/widget/reset', () => {
     await press(h, opened, 'press');
     expect((await h.current()).widget?.items?.[0]?.done).toBe(false);
 
-    const body = (await (await post(h, '/api/lens/widget/reset')).json()) as { widget: Widget };
+    const { body } = await reset(h);
 
     expect(body.widget.id).toBe(opened.id);
     expect(body.widget.savedFrom).toBe(saved.saved.id);
     expect(body.widget.items?.map((it) => it.done)).toEqual([true, undefined]);
   });
 
-  it('says there is nothing to reset rather than closing the widget', async () => {
+  it('resets a plugin-built checklist after the rows change under it', async () => {
     const h = harness();
-    h.device.setCurrent(WidgetSchema.parse({ id: 'w-card', type: 'text', title: 'Receipt', body: 'paid', bindings: {} }));
+    const built = tasks();
+    h.device.setCurrent(built);
+    // What a plugin refresh writes back: the same rows, reticked from the source.
+    h.device.setCurrent({ ...built, items: built.items!.map((it) => ({ ...it, done: true })) });
+    expect((await h.current()).widget?.items?.map((it) => it.done)).toEqual([true, true]);
 
-    const res = await post(h, '/api/lens/widget/reset');
-    const body = (await res.json()) as { widget: Widget; nothingToReset: boolean };
+    const { body } = await reset(h);
+
+    expect(body.widget.source).toEqual({ plugin: 'tasks', tool: 'list', args: { list: 'groceries' } });
+    expect(body.widget.items?.map((it) => [it.label, it.done])).toEqual([['eggs', true], ['milk', false]]);
+  });
+
+  it('resets a saved widget loaded with its parameters to the values it was filled with', async () => {
+    const h = harness();
+    const created = await h.studio('/studio/api/saved', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'groceries',
+        triggers: ['shopping list'],
+        description: 'a list you tick off',
+        params: [{ name: 'first', type: 'string', default: 'eggs' }],
+        spec: {
+          type: 'checklist', title: 'Groceries', bindings: {},
+          items: [{ id: 'i0', label: { $param: 'first' } }, { id: 'i1', label: 'milk' }],
+        },
+      }),
+    });
+    const saved = (await created.json()) as { id: string };
+
+    const opened = (await (await h.studio(`/studio/api/saved/${saved.id}/send`, { method: 'POST' })).json()) as {
+      widget: Widget;
+    };
+    expect(opened.widget.items?.[0]?.label).toBe('eggs');
+
+    await press(h, opened.widget, 'press');
+    expect((await h.current()).widget?.items?.[0]?.done).toBe(true);
+
+    const { body } = await reset(h);
+
+    expect(body.widget.items).toEqual([{ id: 'i0', label: 'eggs' }, { id: 'i1', label: 'milk' }]);
+    expect(body.widget.id).toBe(opened.widget.id);
+  });
+
+  it('answers with the same widget twice, and never with a refusal field', async () => {
+    const h = harness();
+    const w = checklist();
+    h.device.setCurrent(w);
+    await press(h, w, 'press');
+
+    const first = await reset(h);
+    const second = await reset(h);
+
+    expect(second.body.widget).toEqual(first.body.widget);
+    expect(first.body).not.toHaveProperty('nothingToReset');
+    expect(second.body).not.toHaveProperty('nothingToReset');
+    expect(Object.keys(first.body).sort()).toEqual(['serverNow', 'widget']);
+  });
+
+  it('gives a widget stored before the snapshot existed one the first time it opens, and resets it', async () => {
+    const h = harness();
+    // Exactly what the device's storage held before the creation snapshot existed.
+    const legacy = {
+      id: 'w-old', type: 'checklist', title: 'Groceries', bindings: {},
+      items: [{ id: 'i0', label: 'eggs' }, { id: 'i1', label: 'milk' }],
+    };
+    h.sql.exec(`INSERT INTO kv (k, v) VALUES ('current', ?)`, JSON.stringify(legacy));
+
+    const opened = (await (await h.call('/api/lens/widget')).json()) as { widget: Widget };
+    expect(opened.widget.start).toEqual({ items: legacy.items });
+
+    h.device.setCurrent({ ...opened.widget, selected: 1, items: opened.widget.items!.map((it) => ({ ...it, done: true })) });
+    const { res, body } = await reset(h);
 
     expect(res.status).toBe(200);
-    expect(body.nothingToReset).toBe(true);
-    expect(body.widget.id).toBe('w-card');
+    expect(body.widget.items).toEqual(legacy.items);
+    expect(body.widget).not.toHaveProperty('nothingToReset');
+  });
+
+  it('does not make a widget with no session state an exception', async () => {
+    const h = harness();
+    const w = hollow();
+    h.device.setCurrent(w);
+
+    const { res, body } = await reset(h);
+
+    expect(res.status).toBe(200);
+    expect(w.start).toEqual({});
+    expect(body.widget).toEqual(w);
   });
 });
 
