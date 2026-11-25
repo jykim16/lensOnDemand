@@ -1,4 +1,4 @@
-const TELEGRAM_URL = 'https://t.me/REPLACE_WITH_BOT_USERNAME';
+const TELEGRAM_URL = 'https://t.me/lensondemand_bot';
 
 const escape = (s: string) =>
   s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
