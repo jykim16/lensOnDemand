@@ -5,14 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Lens on Demand</title>
     <style>
-      body { margin: 0; font: 14px system-ui; background: #000; color: #9f9; }
-      #status { padding: 8px 12px; color: #6c6; }
-      /* Browser preview only: a stand-in for the 576 x 288 lens when not inside the Even app. */
-      #preview { display: none; position: relative; width: 576px; height: 288px; margin: 12px; background: #000;
-        border: 1px solid #234; font: 20px/27px ui-monospace, monospace; color: #3f3; white-space: pre; overflow: hidden; }
-      #preview .band { position: absolute; left: 0; right: 0; padding: 0 4px; overflow: hidden; }
-      #preview .sel { background: #143; }
-      #keys { display: none; margin: 0 12px; color: #6a6; }
+      :root { color-scheme: dark; --ink: #00e600; --ink-2: #00b300; --bg: #000; }
+      body { margin: 0; padding: 16px; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        background: var(--bg); color: var(--ink-2); }
+      #status { margin: 0 0 12px; }
+      /* Browser preview only: the 576 x 288 lens when not inside the Even app. The page
+         itself is drawn on a canvas by the shared renderer, so what you see here wraps,
+         aligns and dims the way the glasses do. */
+      #preview { display: none; width: 576px; height: 288px; background: var(--bg);
+        border: 1px solid #1c3b1c; border-radius: 12px; overflow: hidden; }
+      #preview canvas { display: block; }
+      #keys { display: none; max-width: 576px; margin: 12px 0 0; color: var(--ink-2); }
+      @media (max-width: 640px) { #preview { transform: scale(.55); transform-origin: top left; height: 160px; } }
     </style>
   </head>
   <body>
