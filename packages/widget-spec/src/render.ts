@@ -10,6 +10,8 @@
  * - ./render/watch.ts     the countdown: hero digits, seconds, rail
  * - ./render/chrome.ts    title band with its state indicator, hint band with its gutter
  * - ./render/sidebar.ts   the sidebar frame and the hooks that point it at the body
+ * - ./render/child.ts     the prose child a row with `open` pushes
+ * - ./render/frames.ts    what one page needs on glass after another: a rebuild, or a text upgrade
  * - ./render/page.ts      page assembly: pick a component, hand it its region
  *
  * The rules it enforces are LENS-6 section 3 and glasses-interaction.md §1: title left
@@ -25,4 +27,6 @@ export * from './render/reader.js';
 export * from './render/watch.js';
 export * from './render/sidebar.js';
 export * from './render/chrome.js';
+export * from './render/child.js';
+export * from './render/frames.js';
 export * from './render/page.js';

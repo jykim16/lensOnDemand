@@ -1,7 +1,9 @@
-import type { Action, Widget, WidgetState } from './schema.js';
+import type { Action, Item, Value, Widget, WidgetState } from './schema.js';
 import { LIMITS, SELECTED_COUNTER } from './schema.js';
+import { coerceIn, itemDomain, itemValue, rowDomain, stepIn } from './domains.js';
 import { withDefaults } from './defaults.js';
-import { itemOrder, paginateText, readerPages, remainingSec, selectionRows } from './render.js';
+import { childPages } from './render/child.js';
+import { itemOrder, itemRow, paginateText, readerPages, remainingSec, selectionRows } from './render.js';
 
 /**
  * Built-in ops, applied the same way on the lens (at once, optimistically) and
@@ -28,6 +30,7 @@ export function startState(w: Widget): WidgetState {
   if (w.countdown) state.countdown = clone(w.countdown);
   if (w.items) state.items = clone(w.items);
   if (w.selected != null) state.selected = w.selected;
+  if (w.child) state.child = clone(w.child);
   if (w.counters) state.counters = clone(w.counters);
   if (w.undo) state.undo = clone(w.undo);
   return state;
@@ -58,9 +61,66 @@ export function withStart(w: Widget): Widget {
 
 /** Drop every field ops move and put `state` back in their place. */
 function withState(w: Widget, state: WidgetState): Widget {
-  const { page: _page, countdown: _countdown, items: _items, selected: _selected, counters: _counters, undo: _undo,
-    ...rest } = w;
+  const { page: _page, countdown: _countdown, items: _items, selected: _selected, child: _child,
+    counters: _counters, undo: _undo, ...rest } = w;
   return { ...rest, ...state };
+}
+
+/**
+ * The row a transition is about: the one it names by id, or the bordered row — the row
+ * the wearer is looking at — when it names none (widget-types.md §4.2).
+ */
+function rowAt(w: Widget, itemId?: string): number {
+  if (itemId != null) {
+    const at = (w.items ?? []).findIndex((it) => it.id === itemId);
+    if (at >= 0) return at;
+  }
+  return Math.min((w.items?.length ?? 1) - 1, Math.max(0, w.selected ?? 0));
+}
+
+/**
+ * Write a row's value and keep the spelling it was stored with in step: a checklist row
+ * carries `done`, and the lens, the backend and every plugin write-back still read that
+ * field, so a domain move sets both rather than leaving two answers on one row.
+ */
+function setItemValue(it: Item, next: Value): void {
+  it.value = next;
+  // A checklist's row carries its bool as `done`, and the backend's plugin write-back and
+  // counter.undo still read that field: a row the wearer just ticked keeps both in step
+  // rather than leaving two answers on one row.
+  if (typeof next === 'boolean') it.done = next;
+}
+
+/**
+ * Move one row's value inside its domain. A bool has one direction (it toggles, and so
+ * toggles back); a range and an enum take as many steps as the action asks for. A range
+ * move of a whole number leaves an undo entry, so a score can be taken back the way it
+ * always could — a toggle needs none, because the double click is its own way back.
+ */
+function moveRow(w: Widget, steps: number, itemId?: string): boolean {
+  const at = rowAt(w, itemId);
+  const it = w.items?.[at];
+  if (!it || !steps) return false;
+  const domain = rowDomain(w, it);
+  if (!domain) return false;
+  const dir: 1 | -1 = steps < 0 ? -1 : 1;
+  const before = itemValue(it);
+  let value: Value | undefined = before;
+  for (let i = 0; i < (domain.kind === 'bool' ? 1 : Math.abs(steps)); i++) value = stepIn(domain, value, dir);
+  if (value === undefined) return false;
+  setItemValue(it, value);
+  if (domain.kind === 'range' && typeof value === 'number' && typeof before === 'number' && value !== before) {
+    w.undo = [...(w.undo ?? []), { itemId: it.id, delta: value - before }].slice(-50);
+  }
+  return true;
+}
+
+/** Push the child view the row opens (widget-types.md §4.4), replacing one that is open. */
+function openChild(w: Widget, itemId?: string): boolean {
+  const it = w.items?.[rowAt(w, itemId)];
+  if (!it?.open) return false;
+  w.child = { itemId: it.id, page: 0 };
+  return true;
 }
 
 /** Index of the counter an action names, with $selected read off the widget's selection. */
@@ -124,21 +184,62 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
       if (!w.start) return { widget: w };
       return { widget: withState(w, w.start) };
     }
-    case 'item.toggle': {
-      const it = w.items?.[w.selected ?? 0];
-      if (it) it.done = !it.done;
+    /**
+     * The two names the lens and the backend already speak, kept as aliases of the
+     * transitions they always meant: `item.toggle` is one step forward on the bordered
+     * row (a bool toggles), `item.add` is `delta` steps of it (a score moves by `delta`).
+     * Nothing has to be renamed in a stored widget or on the wire.
+     */
+    case 'item.toggle':
+      moveRow(w, 1);
+      return { widget: w };
+    case 'item.add':
+      moveRow(w, action.delta);
+      return { widget: w };
+    /**
+     * The generic step (widget-types.md §4.2), one op over every domain. A row with no
+     * value is not a transition: forward, it pushes the row's child view when the row
+     * has one, and a row whose only effect is a plugin action is the caller's to run.
+     */
+    case 'value.next':
+    case 'value.prev': {
+      const dir = action.op === 'value.next' ? 1 : -1;
+      if (!moveRow(w, dir, action.itemId) && dir > 0) openChild(w, action.itemId);
       return { widget: w };
     }
-    case 'item.add': {
-      // The selected row, not a fixed id: the firmware moves the list selection and
-      // the lens sends it with every action, so "the player I'm on" is targetable.
-      const it = w.items?.[w.selected ?? 0];
-      if (it) {
-        it.value = (it.value ?? 0) + action.delta;
-        w.undo = [...(w.undo ?? []), { itemId: it.id, delta: action.delta }].slice(-50);
-      }
+    case 'value.set': {
+      const at = rowAt(w, action.itemId);
+      const it = w.items?.[at];
+      if (!it) return { widget: w };
+      const domain = rowDomain(w, it);
+      // A value the domain cannot hold is not written: a plugin that sets 120 on a 0..99
+      // range gets the clamped value, and one that sets "thursday" on an enum is ignored.
+      const next = domain ? coerceIn(domain, action.value) : action.value;
+      if (next !== undefined) setItemValue(it, next);
       return { widget: w };
     }
+    case 'view.open': {
+      openChild(w, action.itemId);
+      return { widget: w };
+    }
+    case 'view.close':
+      // Popping restores the list exactly: `selected` was never touched while the child
+      // was open, which is the whole reason the child is state and not a screen.
+      delete w.child;
+      return { widget: w };
+    case 'selection.move': {
+      // The border moves in the widget rather than in the firmware, because the text host
+      // has no list container for the firmware to put a border on (§4.5).
+      const rows = selectionRows(w);
+      if (!rows || !action.delta) return { widget: w };
+      const from = w.type === 'counter' ? itemRow(w, w.selected ?? 0) : (w.selected ?? 0);
+      return { widget: withSelection(w, from + Math.sign(action.delta)) };
+    }
+    case 'data.refresh':
+      // Asking the source again is the caller's work (the backend re-reads the plugin,
+      // the lens resyncs); nothing in the widget's own state moves, so the op carries
+      // the vocabulary without inventing a state for it.
+      return { widget: w };
     case 'counter.add': {
       const at = counterIndex(w, action.counterId);
       const c = w.counters?.[at];
@@ -159,15 +260,27 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
         if (c) c.value -= last.delta;
       } else {
         const it = w.items?.find((x) => x.id === last.itemId);
-        if (it) it.value = (it.value ?? 0) - last.delta;
+        if (it) {
+          const from = itemValue(it);
+          const domain = itemDomain(it);
+          const n = typeof from === 'number' ? from : 0;
+          const next = domain ? coerceIn(domain, n - last.delta) : n - last.delta;
+          if (next !== undefined) setItemValue(it, next);
+        }
       }
       return { widget: w };
     }
     case 'page.next':
     case 'page.prev': {
+      const step = action.op === 'page.next' ? 1 : -1;
+      if (w.child) {
+        // An open child turns its own pages; the widget's page is kept for the return.
+        const pages = childPages(w).length;
+        w.child = { ...w.child, page: Math.min(pages - 1, Math.max(0, (w.child.page ?? 0) + step)) };
+        return { widget: w };
+      }
       const total = readerPages(w).length;
-      const p = (w.page ?? 0) + (action.op === 'page.next' ? 1 : -1);
-      w.page = Math.min(total - 1, Math.max(0, p));
+      w.page = Math.min(total - 1, Math.max(0, (w.page ?? 0) + step));
       return { widget: w };
     }
     default:

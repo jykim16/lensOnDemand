@@ -48,6 +48,18 @@ export function hardCut(text: string, maxPx: number): string {
   return chars.slice(0, lo).join('');
 }
 
+/**
+ * Pad with spaces until the text occupies at least `px`, which is how a column is held
+ * open on a panel whose only unit is the space. It never returns a shorter string, so a
+ * column built from it starts at the same pixel on every row: a rounded-down pad would
+ * shave a glyph off one row's column and slide that row's label sideways.
+ */
+export function padTo(text: string, px: number): string {
+  let out = text;
+  while (getTextWidth(out) < px) out += ' ';
+  return out;
+}
+
 /** Left pad with spaces so a line sits in the middle of the band. */
 export function centre(line: string, width = INNER_W): string {
   const pad = Math.max(0, Math.floor((width - getTextWidth(line)) / 2 / SPACE_PX));

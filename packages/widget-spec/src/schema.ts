@@ -31,11 +31,76 @@ export const COUNTER_LIST_MIN = 3;
  */
 export const SELECTED_COUNTER = '$selected';
 
+/**
+ * The transitions (widget-types.md §4.2), the closed set. Anything else that a row can
+ * do is a plugin action, not a transition. None of them names a cell kind: they work
+ * over a row's domain, so one op serves a bool, a range and an enum.
+ *
+ * `itemId` is "the row the action is about": omitted, it is the bordered row, which is
+ * the row the wearer is looking at.
+ */
+export const DomainActionOp = ['value.next', 'value.prev'] as const;
+
+/** A row's value: what a transition moves and a format draws. */
+export const ValueSchema = z.union([z.string(), z.number(), z.boolean()]);
+export type Value = z.infer<typeof ValueSchema>;
+
+/**
+ * A row's domain (widget-types.md §4.1): the set of values its value may take. Domains,
+ * not cell kinds — a checkbox is a `bool`, a scoreboard a `range`, a letter grade or a
+ * presence indicator an `enum` — so the transition engine only has to know how to move
+ * inside a domain, and none of those needs a cell kind of its own.
+ */
+export const DomainSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('bool') }),
+  z
+    .object({
+      kind: z.literal('range'),
+      min: z.number(),
+      max: z.number(),
+      step: z.number().positive(),
+      /** Past the end, keep going from the other end instead of stopping at it. */
+      wrap: z.boolean().optional(),
+    })
+    .refine((d) => d.max >= d.min, 'a range domain needs max at or above min'),
+  z.object({
+    kind: z.literal('enum'),
+    options: z
+      .array(z.object({ id: z.string(), label: z.string(), glyph: z.string().optional() }))
+      .min(1),
+    wrap: z.boolean().optional(),
+  }),
+]);
+export type Domain = z.infer<typeof DomainSchema>;
+export type EnumOption = Extract<Domain, { kind: 'enum' }>['options'][number];
+
+/**
+ * What a row with `open` drills into (widget-types.md §4.4): the prose child the stack
+ * holds. It is data like everything else, so the child is drawn by the same component
+ * the reader is and nothing has to be fetched to open it.
+ */
+export const ViewRefSchema = z.object({
+  title: z.string().max(LIMITS.titleChars).optional(),
+  body: z.string().max(LIMITS.bodyChars).optional(),
+  pages: z.array(z.string().max(LIMITS.bodyChars)).optional(),
+});
+export type ViewRef = z.infer<typeof ViewRefSchema>;
+
 export const ActionSchema = z.discriminatedUnion('op', [
   z.object({ op: z.enum(['timer.pause', 'timer.resume', 'timer.cancel']) }),
   z.object({ op: z.literal('timer.add'), seconds: z.number().int() }),
   z.object({ op: z.enum(['item.toggle', 'item.open']) }),
   z.object({ op: z.literal('item.add'), delta: z.number().int() }),
+  /** Move the bordered row's value forward or back inside its domain. */
+  z.object({ op: z.enum(DomainActionOp), itemId: z.string().optional() }),
+  /** Set a row's value outright, for a plugin that knows the answer. */
+  z.object({ op: z.literal('value.set'), itemId: z.string().optional(), value: ValueSchema }),
+  /** Push the row's child view, or pop it (§4.4). */
+  z.object({ op: z.enum(['view.open', 'view.close']), itemId: z.string().optional() }),
+  /** Move the border: the text host's rows have no firmware selection to move. */
+  z.object({ op: z.literal('selection.move'), delta: z.number().int() }),
+  /** Ask the source again. The backend runs it; nothing in the widget moves. */
+  z.object({ op: z.literal('data.refresh') }),
   z.object({ op: z.literal('counter.add'), counterId: z.string(), delta: z.number().int() }),
   z.object({ op: z.literal('counter.undo') }),
   z.object({ op: z.enum(['page.next', 'page.prev']) }),
@@ -66,9 +131,21 @@ export const SIDEBAR_MORE_LABEL = 'more…';
 export const ItemSchema = z.object({
   id: z.string(),
   label: z.string().max(63), // simulator caps list item text at 63 bytes
+  /**
+   * The row's value (widget-types.md §4.1). `done` below is the checklist's legacy
+   * spelling of a `bool` value and a bare number is a scoreboard's of a `range` one:
+   * domains.ts reads both through defaults, so no stored widget needs migrating.
+   */
+  value: ValueSchema.optional(),
+  domain: DomainSchema.optional(),
+  /** A name from the format registry (§4.3); absent, the domain picks one. */
+  format: z.string().optional(),
   done: z.boolean().optional(),
   ref: z.string().optional(), // the plugin's own id, e.g. a Gmail message id
-  value: z.number().int().optional(), // a score the item keeps; item.add moves it
+  /** The child view a click on this row pushes (§4.4). */
+  open: ViewRefSchema.optional(),
+  /** A plugin call, for a row with nothing to modify. */
+  action: ActionSchema.optional(),
 });
 export type Item = z.infer<typeof ItemSchema>;
 
@@ -159,11 +236,24 @@ export const DataStateSchema = z.object({
 });
 export type DataState = z.infer<typeof DataStateSchema>;
 
+/**
+ * The child view a row with `open` pushes (widget-types.md §4.4): the row it came from
+ * and the page it is on. The stack is capped at one child — two deep on a device with
+ * no back button is a maze — so the whole stack is this entry. Popping it restores the
+ * list exactly, because opening or paging the child never touched `selected`.
+ */
+export const ChildViewSchema = z.object({
+  itemId: z.string(),
+  page: z.number().int().nonnegative().optional(),
+});
+export type ChildView = z.infer<typeof ChildViewSchema>;
+
 export const WidgetStateSchema = z.object({
   page: z.number().int().nonnegative().optional(),
   countdown: CountdownSchema.optional(),
   items: z.array(ItemSchema).max(LIMITS.items).optional(),
   selected: z.number().int().nonnegative().optional(),
+  child: ChildViewSchema.optional(),
   counters: z.array(CounterSchema).max(LIMITS.countersMax).optional(),
   undo: z.array(UndoEntry).max(50).optional(),
 });
@@ -180,6 +270,8 @@ export const WidgetSchema = z
     countdown: CountdownSchema.optional(),
     items: z.array(ItemSchema).max(LIMITS.items).optional(),
     selected: z.number().int().nonnegative().optional(), // item index, or player index on a scoreboard list
+    /** The open child view: when it is set, the page draws prose instead of the rows (§4.4). */
+    child: ChildViewSchema.optional(),
     counters: z.array(CounterSchema).max(LIMITS.countersMax).optional(),
     bindings: z.partialRecord(z.enum(GESTURES), ActionSchema),
     menu: z.array(MenuItemSchema).max(LIMITS.menuItems).optional(),

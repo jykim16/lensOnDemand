@@ -1,4 +1,5 @@
 import { LIMITS, SELECTED_COUNTER, type Action, type Gesture, type Widget } from './schema.js';
+import { itemDomain, itemValue } from './domains.js';
 
 /**
  * Lens design rules (LENS-6 section 3). The renderer and apps/lens read these
@@ -62,6 +63,13 @@ export const GLYPHS = {
   ellipsis: { glyph: '…', ascii: '...' },
   railOn: { glyph: '━', ascii: '=' },
   railOff: { glyph: '─', ascii: '-' },
+  /**
+   * The border's stand-in in a text host (widget-types.md §4.5): a text body has no
+   * firmware selection, so the selected row carries our own mark instead. It is a
+   * single left-pointing angle quote rather than an arrow or a tick, so it reads as
+   * "you are here" and cannot be mistaken for the page indicator's triangles.
+   */
+  cursor: { glyph: '›', ascii: '>' },
 } as const;
 export type GlyphName = keyof typeof GLYPHS;
 
@@ -94,7 +102,29 @@ export function hintVerb(action: Action, w?: Widget): string {
       return (s < 0 ? '-' : '+') + v;
     }
     case 'item.toggle': return w?.items?.[w.selected ?? 0]?.done ? 'uncheck' : 'check';
-    case 'item.open': return 'open';
+    case 'item.open':
+    case 'view.open': return 'open';
+    case 'view.close': return 'back';
+    /**
+     * The generic step names whatever the domain makes it: a bool checks or unchecks
+     * (the press follows the value the wearer can see), a range says the step it takes,
+     * and an enum goes to the next option or back to the previous one.
+     */
+    case 'value.next':
+    case 'value.prev': {
+      const item = w?.items?.[w.selected ?? 0];
+      const domain = item ? itemDomain(item) : undefined;
+      const forward = action.op === 'value.next';
+      if (domain?.kind === 'bool') return item && itemValue(item) === true ? 'uncheck' : 'check';
+      if (domain?.kind === 'range') {
+        const step = forward ? domain.step : -domain.step;
+        return step < 0 ? String(step) : `+${step}`;
+      }
+      return forward ? 'next' : 'back';
+    }
+    case 'value.set': return 'set';
+    case 'selection.move': return action.delta < 0 ? 'up' : 'down';
+    case 'data.refresh': return 'refresh';
     case 'item.add': return action.delta < 0 ? String(action.delta) : `+${action.delta}`;
     case 'counter.add': {
       const base = action.delta < 0 ? String(action.delta) : `+${action.delta}`;

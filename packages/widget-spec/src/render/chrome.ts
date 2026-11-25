@@ -1,11 +1,12 @@
 import { getTextWidth } from '@evenrealities/pretext';
-import { withDefaults } from '../defaults.js';
+import { bindingsFor } from '../defaults.js';
 import { BRIGHTNESS, HINT_ORDER, HINT_SEPARATOR, MAX_HINT_PAIRS, hintVerb, type GlyphName } from '../lens-style.js';
 import type { Action, Gesture, Widget } from '../schema.js';
 import { componentFor, view } from './components.js';
 import type { Component, PageOptions, Region, TextBox, ViewState } from './regions.js';
 import { INDICATOR_MAX_PX, INNER_W, REGIONS, innerWidth, textBoxIn } from './regions.js';
 import { SPACE_PX, bandLine, fitWords, glyphFor } from './text.js';
+import { childPage, childPages } from './child.js';
 import { SIDEBAR_GESTURE, sidebarOf } from './sidebar.js';
 import { remainingSec } from './watch.js';
 
@@ -93,8 +94,29 @@ function showsHint(action: Action, w: Widget, now: number, clockOffsetMs: number
  * widget's state (lens-style hintVerb), so a paused timer says resume. A widget
  * with nothing bound falls back to the one gesture that always works: hold to ask.
  */
+/**
+ * The child view's band (widget-types.md §4.4): the tap turns the page and the double
+ * click is the way back. No back arrow is drawn anywhere, because there is no back
+ * button — `2× back` is the whole of the way out, and saying `↑ back` would advertise a
+ * swipe that reads as an arrow pointing at nothing.
+ */
+export function childHint(w: Widget, width = INNER_W): string {
+  const pages = childPages(w).length;
+  // The tap names a page it will actually turn: on the last page there is no `next` to
+  // advertise, so the band says only the way back rather than a verb that does nothing.
+  const more = childPage(w) < pages - 1;
+  const pairs = [
+    ...(more ? [`${glyphFor('press')} next`] : []),
+    `${glyphFor('doublePress')} back`,
+  ];
+  return fitWords(pairs.join(HINT_SEPARATOR), width);
+}
+
 export function hintText(w: Widget, opts: PageOptions = {}, now = Date.now(), clockOffsetMs = 0, width = INNER_W): string {
   if (opts.confirm) return confirmHint(opts.confirm, width);
+  // A child view is prose with its own gestures: the press turns the page and the double
+  // click pops it, so the band describes that rather than the widget's own bindings.
+  if (w.child) return childHint(w, width);
   // Open, the band describes the sidebar rather than the widget: its rows move, go and
   // close, and a row that needs a confirm says so through the same grammar a menu row does.
   if (opts.sidebar) {
@@ -104,7 +126,7 @@ export function hintText(w: Widget, opts: PageOptions = {}, now = Date.now(), cl
       `${glyphFor('doublePress')} close`,
     ].join(HINT_SEPARATOR), width);
   }
-  const bound = withDefaults(w).bindings;
+  const bound = bindingsFor(w);
   const sidebar = sidebarOf(w);
   const own = HINT_ORDER
     // On a widget with a sidebar the double click is the panel's, not a binding of its own.

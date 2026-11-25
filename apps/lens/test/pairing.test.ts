@@ -5,6 +5,7 @@ import {
 } from '../src/net.js';
 import { PAIRING, PAIRING_FAILURE, PAIRING_PHONE, PAIRING_PHONE_RESULT } from '@lod/widget-spec';
 import { enteredCode, pairingPage } from '../src/pairing.js';
+import { renderPage } from '@lod/widget-spec';
 import { freshSession, resetForToken, type Session } from '../src/session.js';
 
 /**
@@ -37,7 +38,8 @@ function previousIdentity(): Session {
   lens.row = 2;
   lens.launchedFrom = { widgetId: 'w1', rowId: 'saved-sam' };
   lens.closedId = 'w0';
-  lens.shownKey = 'widget:w1:checklist:1:0:0::txt';
+  lens.shown = renderPage(lens.page);
+  lens.shownId = 'w1';
   lens.sidebarOpen = true;
   lens.sidebarSel = 2;
   lens.pendingConfirm = { widgetId: 'w1', gesture: 'press', label: 'archive' };
@@ -247,7 +249,7 @@ describe('resetForToken', () => {
     // Wholesale replacement, not field-by-field: a field added later cannot be forgotten.
     expect(lens).toEqual(freshSession());
     for (const field of [
-      'widget', 'page', 'selected', 'row', 'launchedFrom', 'closedId', 'shownKey', 'sidebarOpen', 'sidebarSel',
+      'widget', 'page', 'selected', 'row', 'launchedFrom', 'closedId', 'shown', 'shownId', 'sidebarOpen', 'sidebarSel',
       'pendingConfirm', 'home', 'homeKey', 'clockOffset', 'shownMinute', 'pageHasDigits', 'expiredOnGlass',
       'listening', 'echo', 'idleIndex', 'pulses', 'tickGeneration',
     ] as const) {

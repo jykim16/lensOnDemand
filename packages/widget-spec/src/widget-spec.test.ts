@@ -61,7 +61,10 @@ describe('renderPage', () => {
     expect(page.containerTotalNum).toBe(3);
     const captures = [...page.textObject, ...(page.listObject ?? [])].filter((c) => c.isEventCapture === 1);
     expect(captures).toHaveLength(1);
-    expect(page.listObject?.[0]?.itemContainer.itemName).toEqual(['○ milk', '● eggs']);
+    // A checklist's rows are value rows, so the body is text with our own mark, not a list.
+    expect(page.listObject).toBeUndefined();
+    const rows = page.textObject.find((t) => t.containerName === 'body')!.content.split('\n');
+    expect(rows.map((r) => r.replace(/\s+/g, ' ').trim())).toEqual(['› ● eggs', '○ milk']);
     expect(page.menuObject?.menuItems.at(-1)?.itemName).toBe('Close');
   });
 
@@ -116,33 +119,41 @@ describe('scored lists', () => {
 
   it('draws one score column that lines up, and says what the taps do', () => {
     const w = { ...four(), items: four().items!.map((it, i) => ({ ...it, value: i * 7 })) };
-    const names = renderPage(w).listObject![0]!.itemContainer.itemName;
-    expect(names[0]).toMatch(/^Ana +0$/);
-    expect(names[3]).toMatch(/^Dev +21$/);
-    // One column: every row's score ends within a space of the others, inside the row.
-    const widest = Math.max(...names.map((n) => getTextWidth(n)));
-    for (const row of names) {
-      expect(widest - getTextWidth(row)).toBeLessThanOrEqual(6);
-      expect(getTextWidth(row)).toBeLessThanOrEqual(INNER_W - 16);
-    }
+    // Score rows change a value in place, so they are a text body: the cell leads, the
+    // label follows, and the border is our own mark on the row the wearer is on.
+    const body = renderPage(w).textObject.find((t) => t.containerName === 'body')!;
+    const lines = body.content.split('\n');
+    expect(body.content).toContain('Ana');
+    const flat = (line: string) => line.replace(/\s+/g, ' ');
+    expect(flat(lines[0]!)).toBe('› 0 Ana');
+    expect(flat(lines[3]!).trim()).toBe('21 Dev');
+    for (const line of lines) expect(getTextWidth(line)).toBeLessThanOrEqual(INNER_W);
+    // Every label starts at the same x, so the scores read down the panel. Space-quantised,
+    // so the columns agree to within one space.
+    const labelX = lines.map((line) => {
+      const label = line.replace(/^[\s›]*[\d—]+\s+/, '');
+      return getTextWidth(line.slice(0, line.length - label.length));
+    });
+    for (const x of labelX) expect(Math.abs(x - labelX[0]!)).toBeLessThanOrEqual(getTextWidth(' '));
     expect(renderPage(w).textObject.find((t) => t.containerName === 'hint')?.content).toBe('tap +1  ·  2× -1');
   });
 
-  it('draws the scored row on row 1, where the firmware puts its border back', () => {
-    // Swipe to Cleo, tap: the rebuild puts the border on row 1, so Cleo has to be the
-    // row drawn there or the wearer watches the board jump back to Ana.
+  it('leaves the score row exactly where it was, on the border and in the list', () => {
+    // Swipe to Cleo, tap. The value changes in place, so nothing rebuilds and nothing
+    // reorders: Cleo's row is still row 3 and the border is still on it.
     const once = applyOp({ ...four(), selected: 2 }, { op: 'item.add', delta: 1 }).widget!;
     expect(once.items?.map((it) => it.value)).toEqual([0, 0, 1, 0]);
     const page = renderPage(once);
-    expect(page.itemOrder).toEqual([2, 3, 0, 1]);
-    expect(page.listObject![0]!.itemContainer.itemName).toEqual(['Cleo   1', 'Dev  0', 'Ana  0', 'Ben  0']);
-    expect(rowToItem(once, 0)).toBe(2);
+    expect(page.itemOrder).toEqual([0, 1, 2, 3]);
+    const cleo = page.textObject.find((t) => t.containerName === 'body')!.content.split('\n')[2]!;
+    expect(cleo.replace(/\s+/g, ' ')).toBe('› 1 Cleo');
+    expect(rowToItem(once, 0)).toBe(0);
   });
 
-  it('takes the second tap back off the row the border came back on, not the first player', () => {
+  it('takes the second tap back off the row the border is on, not the first player', () => {
     const scored = applyOp({ ...four(), selected: 2 }, { op: 'item.add', delta: 1 }).widget!;
-    // The lens reads the border row and sends the item index back for the double tap.
-    const border = rowToItem(scored, 0);
+    // The lens sends the row the wearer is on, and the shared layer resolves it to the item.
+    const border = rowToItem(scored, scored.selected ?? 0);
     const back = applyOp(withSelection(scored, border), { op: 'item.add', delta: -1 }).widget!;
     expect(back.items?.map((it) => it.value)).toEqual([0, 0, 0, 0]);
     expect(withSelection(scored, border).selected).toBe(2);
@@ -157,18 +168,19 @@ describe('scored lists', () => {
     expect(isScoredList(inbox)).toBe(false);
   });
 
-  it('keeps a label at the 63-byte cap inside the row and still shows its score', () => {
+  it('truncates a long label beside its count, and leaves the number whole', () => {
     const long = {
       ...four(),
       items: [
-        { id: 'i0', label: 'a label that runs right up to the sixty three byte row limit x', value: 12 },
+        { id: 'i0', label: 'a label that runs well past the column it was given and keeps going', value: 12 },
         { id: 'i1', label: 'Ana', value: 3 },
       ],
     };
-    const rows = renderPage(long).listObject![0]!.itemContainer.itemName;
-    expect(rows[0]!.endsWith('12')).toBe(true);
-    expect(rows[1]!.endsWith('3')).toBe(true);
-    for (const row of rows) expect(new TextEncoder().encode(row).length).toBeLessThanOrEqual(63);
+    const rows = renderPage(long).textObject.find((t) => t.containerName === 'body')!.content.split('\n');
+    expect(rows[0]!.replace(/\s+/g, ' ')).toMatch(/^› 12 a label/);
+    expect(rows[0]!.endsWith('…')).toBe(true);
+    expect(rows[1]!.trim()).toBe('3 Ana');
+    for (const row of rows) expect(getTextWidth(row)).toBeLessThanOrEqual(INNER_W);
   });
 
   it('lets the agent author one from the strict schema', () => {

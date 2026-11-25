@@ -2,9 +2,9 @@ import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
 import { describe, expect, it } from 'vitest';
 import {
   BANDS, BRIGHTNESS, CANVAS, bodyRows, bodyText, confirmHint, DIGITS_BOX, DIGITS_FRAME, fitRows, GLYPHS, glyphFor,
-  HOME_HINT, HOME_HINT_ROWS, hintText, hintVerb, IDS, INNER_W, itemRow, listRows, MAX_BODY_ROWS, MAX_HINT_PAIRS, HINT_SEPARATOR, minuteFrame,
-  paginateText, progressRail, pulseBrightness, readerPages, renderPage, rowToItem, stateIndicator, titleText,
-  usesImageDigits, withDefaults, WidgetSchema, type Widget,
+  HOME_HINT, HOME_HINT_ROWS, hintText, hintVerb, IDS, INNER_W, itemRow, MAX_BODY_ROWS, MAX_HINT_PAIRS, HINT_SEPARATOR, minuteFrame,
+  paginateText, progressRail, pulseBrightness, readerPages, REGIONS, renderPage, rowToItem, stateIndicator, textHostRows,
+  TEXT_HOST_ROWS, titleText, usesImageDigits, withDefaults, WidgetSchema, type Widget,
 } from './index.js';
 
 const now = Date.parse('2026-11-25T12:00:00Z');
@@ -249,39 +249,38 @@ describe('timer', () => {
 });
 
 describe('checklist', () => {
-  it('marks done and open items, open first and done below', () => {
+  const rows = (w: Widget) => renderPage(w, now).textObject.find((t) => t.containerName === 'body')!.content.split('\n');
+  const flat = (rowsOut: string[]) => rowsOut.map((r) => r.replace(/\s+/g, ' ').trim());
+
+  it('marks done and open items, in the order they were given', () => {
     const page = renderPage(checklist(), now);
-    expect(page.listObject?.[0]?.itemContainer.itemName).toEqual(['○ milk', '○ garlic', '● eggs', '● basil']);
-    expect(page.itemOrder).toEqual([1, 3, 0, 2]);
-    expect(rowToItem(checklist(), 0)).toBe(1);
-    expect(rowToItem(checklist(), 2)).toBe(0);
-    expect(itemRow(checklist(), 0)).toBe(2);
+    // A checklist's rows change a value in place, so they are a text body (§4.5): our own
+    // mark on the selected row, the cell leading, and the order the widget was given.
+    expect(page.listObject).toBeUndefined();
+    expect(flat(rows(checklist()))).toEqual(['› ● eggs', '○ milk', '● basil', '○ garlic']);
+    expect(page.itemOrder).toEqual([0, 1, 2, 3]);
+    expect(rowToItem(checklist(), 0)).toBe(0);
+    expect(itemRow(checklist(), 3)).toBe(3);
   });
 
-  it('puts the next open item on row 1 after the one just ticked', () => {
-    // Row 1 of the data is eggs (done); the wearer is on milk, which they just ticked.
+  it('keeps the row it ticked exactly where the wearer had it', () => {
+    // The wearer is on milk and ticks it: the mark stays on that row and no row moves,
+    // which is the whole point of the text host (a rebuilt list would reorder itself).
     const w = { ...withDefaults(checklist()), selected: 1, items: checklist().items!.map((it, i) => (i === 1 ? { ...it, done: true } : it)) };
-    const labels = renderPage(w, now).listObject![0]!.itemContainer.itemName;
-    expect(labels[0]).toBe('○ garlic');
-    expect(labels).toContain('● milk');
-    // The ticked row sits at the top of the done block, right below the open items.
-    expect(labels).toEqual(['○ garlic', '● milk', '● basil', '● eggs']);
-    expect(itemRow(w, 3)).toBe(0);
-    expect(rowToItem(w, 0)).toBe(3);
+    expect(flat(rows(w))).toEqual(['● eggs', '› ● milk', '● basil', '○ garlic']);
   });
 
-  it('sizes the list container to whole rows so no row is clipped', () => {
-    const page = renderPage(checklist(), now);
-    const list = page.listObject![0]!;
-    expect(list.yPosition + list.height).toBeLessThanOrEqual(252);
-    expect(list.height % 40).toBe(0);
-    expect(list.height).toBe(listRows() * 40);
-    expect(listRows()).toBeLessThanOrEqual(MAX_BODY_ROWS);
+  it('holds whole rows of the body and never clips one', () => {
+    const lines = rows(checklist());
+    expect(lines.length).toBeLessThanOrEqual(TEXT_HOST_ROWS);
+    expect(lines.length).toBe(textHostRows(checklist(), REGIONS.body).length);
+    for (const line of lines) expect(getTextWidth(line)).toBeLessThanOrEqual(INNER_W);
   });
 
   it('keeps plain lists in their own order', () => {
-    const w = widget({ id: 'l', type: 'list', title: 'inbox', items: [{ id: 'a', label: 'one', done: true }, { id: 'b', label: 'two' }] });
+    const w = widget({ id: 'l', type: 'list', title: 'inbox', items: [{ id: 'a', label: 'one' }, { id: 'b', label: 'two' }] });
     expect(renderPage(w, now).listObject?.[0]?.itemContainer.itemName).toEqual(['one', 'two']);
+    expect(renderPage(w, now).itemOrder).toEqual([0, 1]);
   });
 });
 

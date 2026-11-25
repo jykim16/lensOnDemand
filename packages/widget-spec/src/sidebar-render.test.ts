@@ -92,8 +92,8 @@ describe('the sidebar draws over the body on the right edge', () => {
     expect(drawn?.itemContainer).toMatchObject({ itemCount: 3, isItemSelectBorderEn: 1 });
     // Nothing underneath dims or stops rendering; the body only stops taking input, so the
     // panel's own border and the wearer's presses both resolve to the row they can see.
-    const body = page.listObject?.find((l) => l.containerID === 2);
-    expect(body?.itemContainer.itemCount).toBe(1);
+    const body = page.textObject.find((t) => t.containerID === 2);
+    expect(body?.content.replace(/\s+/g, ' ').trim()).toBe('› ○ milk');
     expect(body?.isEventCapture).toBe(0);
   });
 

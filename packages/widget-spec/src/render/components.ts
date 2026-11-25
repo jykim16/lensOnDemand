@@ -1,4 +1,5 @@
 import type { Widget, WidgetType } from '../schema.js';
+import { childComponent } from './child.js';
 import { listComponent } from './list.js';
 import { readerComponent, textComponent } from './reader.js';
 import { watchComponent } from './watch.js';
@@ -19,7 +20,13 @@ const COMPONENTS: Record<WidgetType, Component> = {
   counter: listComponent,
 };
 
+/**
+ * The component on screen now. A widget with a child open draws prose instead of its
+ * rows (widget-types.md §4.4), and it is the same answer for the body, the state
+ * indicator and the page gutter, so nothing can describe a page the wearer is not on.
+ */
 export function componentFor(w: Widget): Component {
+  if (w.child) return childComponent;
   return COMPONENTS[w.type] ?? textComponent;
 }
 
