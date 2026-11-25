@@ -72,11 +72,15 @@ const savedScorer: SavedWidget = {
 
 const library: LibraryItem[] = [savedTrip, savedScorer].map((s) => ({ id: s.id, name: s.name, triggers: s.triggers }));
 
+/** The trip widget as the editor opens it, which is what an untouched save would write back. */
+const opened = definitionFor(withDefaults(fillParams(savedTrip, savedTrip.id)), savedTrip.name);
+
 describe('saving an edit', () => {
   it('writes back to the entry it opened, under the same id', () => {
     const widget = withDefaults(fillParams(savedTrip, savedTrip.id));
     const plan = planSave({
-      id: savedTrip.id,
+      opened,
+      entry: savedTrip,
       name: 'Trip packing',
       triggers: ['pack for the trip'],
       description: 'Everything to pack.',
@@ -93,7 +97,7 @@ describe('saving an edit', () => {
 
   it('keeps the name the glasses draw in step with the name voice matches', () => {
     const widget = withDefaults(fillParams(savedTrip, savedTrip.id));
-    const plan = planSave({ id: savedTrip.id, name: 'Pack list', triggers: [], description: '', widget, library });
+    const plan = planSave({ opened, entry: savedTrip, name: 'Pack list', triggers: [], description: '', widget, library });
     if (!plan.ok) throw new Error(plan.reason);
     expect(plan.body.spec.title).toBe('Pack list');
     expect(plan.body.name).toBe('Pack list');
@@ -102,7 +106,8 @@ describe('saving an edit', () => {
   it('carries a revision of the widget into the spec, and the person’s own name and phrases with it', () => {
     const revised: Widget = { ...checklist(), items: [{ id: 'a', label: 'Passport' }, { id: 'b', label: 'Charger', done: true }, { id: 'c', label: 'Socks' }] };
     const plan = planSave({
-      id: savedTrip.id,
+      opened,
+      entry: savedTrip,
       name: 'Pack list',
       triggers: ['pack for the trip', 'what is left to pack'],
       description: 'Three things, two in the bag.',
@@ -127,7 +132,7 @@ describe('saving an edit', () => {
 
   it('refuses a rename onto a name another widget already answers to, and names it', () => {
     const widget = withDefaults(fillParams(savedTrip, savedTrip.id));
-    const plan = planSave({ id: savedTrip.id, name: 'game night', triggers: [], description: '', widget, library });
+    const plan = planSave({ opened, entry: savedTrip, name: 'game night', triggers: [], description: '', widget, library });
     expect(plan).toEqual({
       ok: false,
       field: 'name',
@@ -139,12 +144,56 @@ describe('saving an edit', () => {
   });
 });
 
+describe('a save that would change nothing', () => {
+  it('is not written, so the version does not climb on an invisible edit', () => {
+    const widget = withDefaults(fillParams(savedTrip, savedTrip.id));
+    const same = planSave({
+      opened,
+      entry: savedTrip,
+      name: savedTrip.name,
+      triggers: savedTrip.triggers,
+      description: savedTrip.description,
+      widget,
+      library,
+    });
+    if (!same.ok) throw new Error(same.reason);
+    expect(same.changed).toBe(false);
+    // One visible difference is enough to be a real save.
+    const renamed = planSave({
+      opened,
+      entry: savedTrip,
+      name: 'Pack list',
+      triggers: savedTrip.triggers,
+      description: savedTrip.description,
+      widget,
+      library,
+    });
+    if (!renamed.ok) throw new Error(renamed.reason);
+    expect(renamed.changed).toBe(true);
+  });
+
+  it('counts a phrase edit, a sentence edit and a widget edit as changes', () => {
+    const widget = withDefaults(fillParams(savedTrip, savedTrip.id));
+    const base = { opened, entry: savedTrip, name: savedTrip.name, description: savedTrip.description, widget, library };
+    const phrase = planSave({ ...base, triggers: [...savedTrip.triggers, 'bag check'] });
+    expect(phrase.ok && phrase.changed).toBe(true);
+    const sentence = planSave({ ...base, triggers: savedTrip.triggers, description: 'Something else.' });
+    expect(sentence.ok && sentence.changed).toBe(true);
+    const revised = planSave({
+      ...base,
+      triggers: savedTrip.triggers,
+      widget: { ...widget, items: [...(widget.items ?? []), { id: 'c', label: 'Socks' }] },
+    });
+    expect(revised.ok && revised.changed).toBe(true);
+  });
+});
+
 describe('a name the title band would cut', () => {
   it('refuses it and says how much fits', () => {
     const widget = checklist();
     const long = 'Everything I need to pack for the whole trip';
     expect(fitsTitle(long, widget)).toBe(false);
-    const plan = planSave({ id: savedTrip.id, name: long, triggers: [], description: '', widget, library });
+    const plan = planSave({ opened, entry: savedTrip, name: long, triggers: [], description: '', widget, library });
     expect(plan.ok).toBe(false);
     if (plan.ok) return;
     expect(plan.field).toBe('name');
@@ -163,9 +212,18 @@ describe('a name the title band would cut', () => {
     expect(fitsTitle(between, scorer())).toBe(false);
   });
 
-  it('refuses an empty name', () => {
+  it('refuses an empty or whitespace-only name, and asks for one rather than measuring it', () => {
     expect(fitsTitle('', checklist())).toBe(false);
     expect(fitsTitle('   ', checklist())).toBe(false);
+    const widget = checklist();
+    for (const name of ['', '   ']) {
+      const plan = planSave({ opened, entry: savedTrip, name, triggers: [], description: '', widget, library });
+      expect(plan).toEqual({
+        ok: false,
+        field: 'name',
+        reason: 'Give this widget a name: it is what your glasses answer to.',
+      });
+    }
   });
 });
 
@@ -173,7 +231,8 @@ describe('a phrase another saved widget already answers to', () => {
   it('refuses the save and names the widget it would collide with', () => {
     const widget = withDefaults(fillParams(savedTrip, savedTrip.id));
     const plan = planSave({
-      id: savedTrip.id,
+      opened,
+      entry: savedTrip,
       name: 'Trip packing',
       triggers: ['pack for the trip', 'keep score'],
       description: '',
@@ -207,7 +266,8 @@ describe('a failed revision', () => {
     const outcome = await refine(widget, 'add socks', failing);
     if (outcome.ok) throw new Error('expected a failure');
     const plan = planSave({
-      id: savedTrip.id,
+      opened,
+      entry: savedTrip,
       name: 'Pack list',
       triggers: ['what is left to pack'],
       description: 'Everything to pack.',

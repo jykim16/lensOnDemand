@@ -1,6 +1,6 @@
 import {
   fitWords, hintVerb, INDICATOR_MAX_PX, INNER_W, isScoredList, LIMITS, normalize, withDefaults,
-  type Gesture, type Widget,
+  type Gesture, type SavedWidget, type Widget,
 } from '@lod/widget-spec';
 import { getTextWidth } from '@evenrealities/pretext';
 import { HttpError } from './live.js';
@@ -299,7 +299,9 @@ export type SaveBody = {
   spec: Record<string, unknown>;
 };
 
-export type SavePlan = { ok: true; body: SaveBody } | { ok: false; field: 'name' | 'phrase'; reason: string };
+export type SavePlan =
+  | { ok: true; body: SaveBody; changed: boolean }
+  | { ok: false; field: 'name' | 'phrase'; reason: string };
 
 /**
  * A widget as a library entry stores it: session state out (a saved widget opens at
@@ -313,14 +315,45 @@ export function definitionFor(w: Widget, name: string): Record<string, unknown> 
   return { ...spec, title: name.trim() };
 }
 
+/** A value as text that does not depend on the order its keys were written in. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : 1));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * Would this save write what the editor was handed? A version that climbs on a save the
+ * wearer cannot see the difference in makes the library's history lie, so an unchanged
+ * edit is not written at all.
+ *
+ * The comparison is against the definition the editor opened, not the entry's stored
+ * spec: opening a widget fills its parameter defaults and its default bindings, so the
+ * stored spec and the filled one differ in shape while the widget is the same one.
+ */
+function noChange(entry: SavedWidget, opened: Record<string, unknown>, body: SaveBody): boolean {
+  return entry.name === body.name
+    && entry.description === body.description
+    && canonical(entry.triggers) === canonical(body.triggers)
+    && canonical(entry.params) === canonical(body.params)
+    && canonical(opened) === canonical(body.spec);
+}
+
 /**
  * What an edit saves, or the one reason it cannot. The body carries the entry's own
  * id, which is what makes this an update of that entry — a save without it would take
- * over whichever entry shares the name, or make a second one — and both refusals are
+ * over whichever entry shares the name, or make a second one — and every refusal is
  * checked before anything is written, so nothing is ever half-saved.
  */
 export function planSave(opts: {
-  id: string;
+  entry: SavedWidget;
+  /** The definition the editor opened, so an untouched screen is known to be untouched. */
+  opened: Record<string, unknown>;
   name: string;
   triggers: string[];
   description: string;
@@ -328,6 +361,9 @@ export function planSave(opts: {
   library: LibraryItem[];
 }): SavePlan {
   const name = opts.name.trim();
+  if (!name) {
+    return { ok: false, field: 'name', reason: 'Give this widget a name: it is what your glasses answer to.' };
+  }
   if (!fitsTitle(name, opts.widget)) {
     const fits = fitsAsMuchAs(name, opts.widget);
     return {
@@ -338,7 +374,7 @@ export function planSave(opts: {
         : "The glasses would cut this name short. Try a shorter one.",
     };
   }
-  const twin = nameClash(name, opts.library, opts.id);
+  const twin = nameClash(name, opts.library, opts.entry.id);
   if (twin) {
     return {
       ok: false,
@@ -347,22 +383,20 @@ export function planSave(opts: {
     };
   }
   for (const phrase of opts.triggers) {
-    const owner = collisionFor(phrase, opts.library, opts.id);
+    const owner = collisionFor(phrase, opts.library, opts.entry.id);
     if (owner) {
       return { ok: false, field: 'phrase', reason: `“${phrase}” already opens ${owner}. Remove it, or rename that widget.` };
     }
   }
-  return {
-    ok: true,
-    body: {
-      id: opts.id,
-      name,
-      triggers: opts.triggers,
-      description: opts.description,
-      params: [],
-      spec: definitionFor(opts.widget, name),
-    },
+  const body: SaveBody = {
+    id: opts.entry.id,
+    name,
+    triggers: opts.triggers,
+    description: opts.description,
+    params: [],
+    spec: definitionFor(opts.widget, name),
   };
+  return { ok: true, body, changed: !noChange(opts.entry, opts.opened, body) };
 }
 
 // ---------- the widget's own actions ----------
