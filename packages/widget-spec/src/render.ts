@@ -1,12 +1,20 @@
 import { getTextWidth, measureTextWrap, pxTruncate } from '@evenrealities/pretext';
-import { BRIGHTNESS } from './lens-style.js';
-import type { Widget } from './schema.js';
+import { withDefaults } from './defaults.js';
+import {
+  BRIGHTNESS, GLYPHS, HINT_ORDER, HINT_SEPARATOR, MAX_BODY_ROWS, MAX_HINT_PAIRS, TIMES_UP_PULSE,
+  glyph, hintVerb, type GlyphName,
+} from './lens-style.js';
+import type { Gesture, Widget } from './schema.js';
 
 /**
  * Pure renderer: widget -> one lens page. It returns plain objects in the same
  * shape as the Even Hub SDK's container properties, so apps/lens can pass them
  * straight to createStartUpPageContainer / rebuildPageContainer, and the studio
  * can draw the same page for a preview. No SDK import here on purpose.
+ *
+ * The rules it enforces are LENS-6 section 3: title left with a status slot on
+ * the right, hints generated from the widget's bindings, whole rows only, and
+ * measured ellipses (never "...").
  */
 
 export const CANVAS = { width: 576, height: 288 } as const;
@@ -19,7 +27,10 @@ export const IDS = { title: 1, body: 2, hint: 3 } as const;
 const NAMES = { title: 'title', body: 'body', hint: 'hint' } as const;
 const PAD = 4;
 const LINE_HEIGHT = 27;
-const INNER_W = CANVAS.width - 2 * PAD;
+/** What the firmware gives one list row; list containers must be a whole multiple of it. */
+export const LIST_ROW_PX = 40;
+/** Width available to text inside the 4 px container padding. */
+export const INNER_W = CANVAS.width - 2 * PAD;
 
 export type TextBox = {
   xPosition: number; yPosition: number; width: number; height: number;
@@ -38,14 +49,74 @@ export type LensPage = {
   menuObject?: { menuItems: { itemName: string; itemID: number }[] };
   /** menu itemID -> index in widget.menu, or 'close' */
   menuMap: Record<number, number | 'close'>;
+  /** display row -> index in widget.items, for a checklist drawn in windowed order */
+  itemOrder: number[];
 };
+
+/** Transient overrides the lens passes in: a timer echo, or a confirm prompt. */
+export type PageOptions = {
+  /** Replaces the computed title status for a moment ("+1m"). */
+  status?: string;
+  /** Menu label awaiting confirmation; the hint band names its action. */
+  confirm?: string | null;
+};
+
+/** Width the firmware gives a codepoint its font lacks; ✕ is one of them (lens-style.ts). */
+const MISSING_GLYPH_PX = getTextWidth('\u2715');
+const SPACE_PX = getTextWidth(' ') || 5;
+
+/** A glyph from the table, or its ASCII fallback if the firmware font can't draw it. */
+export function glyphFor(name: GlyphName): string {
+  const { glyph: g, ascii } = GLYPHS[name];
+  const drawn = [...g].every((ch) => ch <= '\u007f' || getTextWidth(ch) > MISSING_GLYPH_PX);
+  return drawn ? g : ascii;
+}
+
+const GESTURE_GLYPH: Record<Gesture, GlyphName> = {
+  press: 'press', swipeUp: 'swipeUp', swipeDown: 'swipeDown', doublePress: 'doublePress',
+};
+
+/** Cut to a pixel budget on the last whole word, ending with the measured ellipsis. */
+export function fitWords(text: string, maxPx: number): string {
+  const line = text.trim();
+  if (getTextWidth(line) <= maxPx) return line;
+  const ell = glyphFor('ellipsis');
+  const budget = maxPx - getTextWidth(ell);
+  if (budget <= 0) return '';
+  const words = line.replace(/\s+/g, ' ').split(' ');
+  let out = '';
+  for (const word of words) {
+    const next = out ? `${out} ${word}` : word;
+    if (getTextWidth(next) > budget) break;
+    out = next;
+  }
+  return out ? out + ell : hardCut(line, budget) + ell;
+}
+
+/** Cut to a pixel budget mid-word, for a single word wider than the line. */
+function hardCut(text: string, maxPx: number): string {
+  const chars = [...text];
+  let lo = 0, hi = chars.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (getTextWidth(chars.slice(0, mid).join('')) <= maxPx) lo = mid; else hi = mid - 1;
+  }
+  return chars.slice(0, lo).join('');
+}
 
 /** Left pad with spaces so a line sits in the middle of the band. */
 export function centre(line: string, width = INNER_W): string {
-  const w = getTextWidth(line);
-  const space = getTextWidth(' ') || 6;
-  const pad = Math.max(0, Math.floor((width - w) / 2 / space));
+  const pad = Math.max(0, Math.floor((width - getTextWidth(line)) / 2 / SPACE_PX));
   return ' '.repeat(pad) + line;
+}
+
+/** Title on the left, status flush right, with the gap measured in pixels. */
+export function titleText(title: string, status = '', width = INNER_W): string {
+  if (!status) return fitWords(title, width);
+  const right = fitWords(status, Math.floor(width / 2));
+  const left = fitWords(title, Math.max(0, width - getTextWidth(right) - SPACE_PX));
+  const pad = Math.max(1, Math.floor((width - getTextWidth(left) - getTextWidth(right)) / SPACE_PX));
+  return left + ' '.repeat(pad) + right;
 }
 
 export function fmtClock(totalSec: number): string {
@@ -63,79 +134,216 @@ export function remainingSec(w: Widget, now = Date.now(), clockOffsetMs = 0): nu
   return Math.max(0, (Date.parse(w.countdown.endsAt) - (now + clockOffsetMs)) / 1000);
 }
 
-/** Cut text to what fits the body band; the reader pages the rest. */
-export function fitBody(text: string): string {
-  const maxLines = Math.floor(BANDS.body.height / LINE_HEIGHT);
-  if (measureTextWrap(text, INNER_W).lineCount <= maxLines) return text;
-  let lo = 0, hi = text.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (measureTextWrap(text.slice(0, mid) + '...', INNER_W).lineCount <= maxLines) lo = mid; else hi = mid - 1;
+/** 24 cells of ━ and ─ for the time left, so the timer reads at a glance. */
+export const RAIL_CELLS = 24;
+export function progressRail(leftSec: number, durationSec: number): string {
+  const frac = durationSec > 0 ? Math.min(1, Math.max(0, leftSec / durationSec)) : 0;
+  const on = Math.round(RAIL_CELLS * frac);
+  return glyphFor('railOn').repeat(on) + glyphFor('railOff').repeat(RAIL_CELLS - on);
+}
+
+/**
+ * Display order of a checklist. The list anchors on the item the wearer is on
+ * (widget.selected, an index in widget.items): row 1 is the next open item after
+ * it, the rest of the open items follow, and done items come last, starting with
+ * the one just finished. So the firmware's selection border lands on the next
+ * thing to do and nothing looks lost when a row is ticked. Lists keep their order.
+ *
+ * `selected` is an item index, not a row: main.ts maps the firmware's row through
+ * rowToItem() on the way in and is stored back as an item index.
+ */
+export function itemOrder(w: Widget): number[] {
+  const items = w.items ?? [];
+  const indexes = items.map((_, i) => i);
+  if (w.type !== 'checklist' || !items.length) return indexes;
+  const anchor = Math.min(items.length - 1, Math.max(0, w.selected ?? 0));
+  const open = indexes.filter((i) => !items[i]?.done);
+  const done = indexes.filter((i) => items[i]?.done);
+  const rotateAt = (group: number[]) => {
+    const at = group.findIndex((i) => i >= anchor);
+    return at < 0 ? group : [...group.slice(at), ...group.slice(0, at)];
+  };
+  return [...rotateAt(open), ...rotateAt(done)];
+}
+
+/** Display row -> index in widget.items. */
+export function rowToItem(w: Widget, row: number): number {
+  const order = itemOrder(w);
+  return order[Math.min(order.length - 1, Math.max(0, row))] ?? row;
+}
+
+/** Index in widget.items -> the display row it is drawn on. */
+export function itemRow(w: Widget, index: number): number {
+  const order = itemOrder(w);
+  const at = order.indexOf(index);
+  return at < 0 ? 0 : at;
+}
+
+/** Whole rows of prose the body holds. */
+export function bodyRows(): number {
+  return Math.min(MAX_BODY_ROWS, Math.floor(BANDS.body.height / LINE_HEIGHT));
+}
+
+/** Whole list rows the body holds: the band is sized down to a multiple of the row height. */
+export function listRows(): number {
+  return Math.max(1, Math.min(MAX_BODY_ROWS, Math.floor(BANDS.body.height / LIST_ROW_PX)));
+}
+
+function lineCount(text: string): number {
+  return measureTextWrap(text, INNER_W).lineCount;
+}
+
+/** Trim text to whole rows, with an ellipsis when something was dropped. */
+export function fitRows(text: string, rows = bodyRows()): string {
+  const clean = text.replace(/\r\n/g, '\n').trim();
+  if (lineCount(clean) <= rows) return clean;
+  const ell = glyphFor('ellipsis');
+  const words = clean.split(/(\s+)/);
+  while (words.length > 1 && lineCount(words.join('').trimEnd() + ell) > rows) words.pop();
+  const kept = words.join('').trimEnd();
+  return lineCount(kept + ell) <= rows ? kept + ell : hardCut(kept, INNER_W);
+}
+
+/** Split text into pages that hold whole rows, so a long reader page pages instead of clipping. */
+export function paginateText(text: string, rows = bodyRows()): string[] {
+  const clean = text.replace(/\r\n/g, '\n').trim();
+  if (!clean) return [''];
+  if (lineCount(clean) <= rows) return [clean];
+  const pages: string[] = [];
+  let cur = '';
+  const flush = () => {
+    const page = cur.trim();
+    cur = '';
+    if (!page) return;
+    if (lineCount(page) > rows) pages.push(...splitByRows(page, rows));
+    else pages.push(page);
+  };
+  for (const token of clean.split(/(\s+)/)) {
+    if (cur.trim() && lineCount(cur + token) > rows) {
+      flush();
+      cur = token.trimStart();
+    } else cur += token;
   }
-  return text.slice(0, lo) + '...';
+  flush();
+  return pages.length ? pages : [''];
+}
+
+/** Last resort for a single token taller than a page. */
+function splitByRows(text: string, rows: number): string[] {
+  const chars = [...text];
+  const out: string[] = [];
+  let start = 0;
+  while (start < chars.length) {
+    let lo = start + 1, hi = chars.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (lineCount(chars.slice(start, mid).join('')) <= rows) lo = mid; else hi = mid - 1;
+    }
+    out.push(chars.slice(start, lo).join(''));
+    start = lo;
+  }
+  return out;
+}
+
+/** The reader's pages, from its pages or its body, re-split so every page holds whole rows. */
+export function readerPages(w: Widget): string[] {
+  const raw = w.pages?.length ? w.pages : [w.body ?? ''];
+  const pages = raw.flatMap((p) => paginateText(p));
+  return pages.length ? pages : [''];
+}
+
+/** What the title band's status slot shows: where you are in a list or page, or timer state. */
+export function titleStatus(w: Widget, now = Date.now(), clockOffsetMs = 0): string {
+  switch (w.type) {
+    case 'countdown':
+      if (w.countdown?.paused) return 'paused';
+      return remainingSec(w, now, clockOffsetMs) > 0.5 ? '' : "time's up";
+    case 'checklist': {
+      const items = w.items ?? [];
+      return items.length ? `${items.filter((i) => i.done).length}/${items.length}` : '';
+    }
+    case 'reader': {
+      const pages = readerPages(w);
+      return `${Math.min(pages.length, Math.max(0, w.page ?? 0) + 1)}/${pages.length}`;
+    }
+    default:
+      return '';
+  }
 }
 
 export function bodyText(w: Widget, now = Date.now(), clockOffsetMs = 0): string {
   switch (w.type) {
     case 'countdown': {
       const left = remainingSec(w, now, clockOffsetMs);
-      const mid = Math.floor(BANDS.body.height / LINE_HEIGHT / 2) - 1;
-      const status = w.countdown?.paused ? 'paused' : left <= 0 ? "time's up" : '';
-      return '\n'.repeat(mid) + centre(fmtClock(left)) + (status ? '\n' + centre(status) : '');
+      const rail = progressRail(left, w.countdown?.durationSec ?? 0);
+      return '\n'.repeat(bodyRows() - 3) + centre(fmtClock(left)) + '\n' + centre(rail);
     }
     case 'counter':
       return (w.counters ?? []).map((c) => `${pxTruncate(c.label, 380)}  ${c.value}`).join('\n');
     case 'reader': {
-      const pages = w.pages ?? [w.body ?? ''];
-      return fitBody(pages[w.page ?? 0] ?? '');
+      const pages = readerPages(w);
+      return pages[Math.min(pages.length - 1, Math.max(0, w.page ?? 0))] ?? '';
     }
     default:
-      return fitBody(w.body ?? '');
+      return fitRows(w.body ?? '');
   }
 }
 
-export function hintText(w: Widget): string {
-  switch (w.type) {
-    case 'countdown': return 'tap pause · up +1m · hold to ask';
-    case 'checklist': return 'tap check · swipe move';
-    case 'counter': {
-      const [a, b] = w.counters ?? [];
-      return `up: ${a?.label ?? '1'} · down: ${b?.label ?? '2'} · 2x undo`;
-    }
-    case 'list': return 'tap open';
-    case 'reader': {
-      const total = w.pages?.length ?? 1;
-      return `${(w.page ?? 0) + 1}/${total} · swipe page`;
-    }
-    case 'text': return 'hold to ask';
-  }
+/** A confirm prompt names what the action will do: "tap again to archive  ·  2× cancel". */
+export function confirmHint(label: string): string {
+  const verb = label.trim().toLowerCase() || 'do that';
+  return fitWords(`${glyphFor('press')} again to ${verb}${HINT_SEPARATOR}${glyphFor('doublePress')} cancel`, INNER_W);
+}
+
+/**
+ * The hint band, generated from the widget's bindings in a fixed order
+ * (tap, ↑, ↓, 2×), at most three pairs. A widget with nothing bound falls back
+ * to the one gesture that always works: hold to ask.
+ */
+export function hintText(w: Widget, opts: PageOptions = {}): string {
+  if (opts.confirm) return confirmHint(opts.confirm);
+  const bound = withDefaults(w).bindings;
+  const pairs = HINT_ORDER.filter((g) => bound[g]).map((g) => `${glyphFor(GESTURE_GLYPH[g])} ${hintVerb(bound[g]!)}`);
+  if (!pairs.length) return `${glyphFor('hold')} ask`;
+  pairs.length = Math.min(pairs.length, MAX_HINT_PAIRS);
+  while (pairs.length > 1 && getTextWidth(pairs.join(HINT_SEPARATOR)) > INNER_W) pairs.pop();
+  return pairs.join(HINT_SEPARATOR);
 }
 
 function listLabels(w: Widget): string[] {
-  return (w.items ?? []).map((it) =>
-    pxTruncate(w.type === 'checklist' ? `${it.done ? '[x]' : '[ ]'} ${it.label}` : it.label, INNER_W - 16),
-  );
+  const items = w.items ?? [];
+  const order = itemOrder(w);
+  return order.map((i) => {
+    const it = items[i];
+    if (!it) return '';
+    const mark = w.type === 'checklist' ? `${glyphFor(it.done ? 'done' : 'open')} ` : '';
+    return mark + fitWords(it.label, INNER_W - 16 - getTextWidth(mark));
+  });
 }
 
-export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0): LensPage {
+export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts: PageOptions = {}): LensPage {
   const usesList = w.type === 'checklist' || w.type === 'list';
+  const status = opts.status ?? titleStatus(w, now, clockOffsetMs);
   const title: TextBox = {
     xPosition: 0, yPosition: BANDS.title.y, width: CANVAS.width, height: BANDS.title.height,
     containerID: IDS.title, containerName: NAMES.title,
-    content: pxTruncate(w.savedFrom ? `${w.title} (saved)` : w.title, INNER_W),
+    content: titleText(w.title, status),
     textColor: BRIGHTNESS.content, isEventCapture: 0, paddingLength: PAD,
   };
   const hint: TextBox = {
     xPosition: 0, yPosition: BANDS.hint.y, width: CANVAS.width, height: BANDS.hint.height,
-    containerID: IDS.hint, containerName: NAMES.hint, content: pxTruncate(hintText(w), INNER_W),
+    containerID: IDS.hint, containerName: NAMES.hint, content: fitWords(hintText(w, opts), INNER_W),
     textColor: BRIGHTNESS.chrome, isEventCapture: 0, paddingLength: PAD,
   };
-  const page: LensPage = { containerTotalNum: 3, textObject: [title, hint], menuMap: {} };
+  const page: LensPage = {
+    containerTotalNum: 3, textObject: [title, hint], menuMap: {}, itemOrder: itemOrder(w),
+  };
 
   if (usesList) {
     const names = listLabels(w);
+    const rows = listRows();
     page.listObject = [{
-      xPosition: 0, yPosition: BANDS.body.y, width: CANVAS.width, height: BANDS.body.height,
+      xPosition: 0, yPosition: BANDS.body.y, width: CANVAS.width, height: rows * LIST_ROW_PX,
       containerID: IDS.body, containerName: NAMES.body, isEventCapture: 1,
       itemContainer: { itemCount: names.length, itemName: names, isItemSelectBorderEn: 1 },
     }];
@@ -156,4 +364,9 @@ export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0): Lens
   page.menuMap[99] = 'close';
   page.menuObject = { menuItems: items };
   return page;
+}
+
+/** Brightness for one step of the time's-up pulse: 4 ↔ 1, never 0, so the digits stay readable. */
+export function pulseBrightness(step: number): number {
+  return step % 2 ? TIMES_UP_PULSE.off : TIMES_UP_PULSE.on;
 }

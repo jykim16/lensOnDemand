@@ -1,6 +1,5 @@
-import { measureTextWrap } from '@evenrealities/pretext';
 import type { Action, Widget } from './schema.js';
-import { BANDS, remainingSec } from './render.js';
+import { paginateText, readerPages, remainingSec } from './render.js';
 
 /**
  * Built-in ops, applied the same way on the lens (at once, optimistically) and
@@ -58,7 +57,7 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
     }
     case 'page.next':
     case 'page.prev': {
-      const total = w.pages?.length ?? 1;
+      const total = readerPages(w).length;
       const p = (w.page ?? 0) + (action.op === 'page.next' ? 1 : -1);
       w.page = Math.min(total - 1, Math.max(0, p));
       return { widget: w };
@@ -68,21 +67,7 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
   }
 }
 
-/** Split long text into pages that fit the body band. */
+/** Split long text into pages of whole rows, capped at the schema's body limit. */
 export function paginate(text: string, maxPages = 10): string[] {
-  const width = 568;
-  const maxLines = Math.floor(BANDS.body.height / 27);
-  const words = text.split(/(\s+)/);
-  const pages: string[] = [];
-  let cur = '';
-  for (const word of words) {
-    const next = cur + word;
-    if (cur && measureTextWrap(next.trim(), width).lineCount > maxLines) {
-      pages.push(cur.trim());
-      cur = word.trimStart();
-      if (pages.length >= maxPages) break;
-    } else cur = next;
-  }
-  if (cur.trim() && pages.length < maxPages) pages.push(cur.trim());
-  return pages.length ? pages.map((p) => p.slice(0, 600)) : [''];
+  return paginateText(text).slice(0, maxPages);
 }
