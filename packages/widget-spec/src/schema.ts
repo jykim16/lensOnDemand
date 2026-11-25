@@ -20,6 +20,16 @@ export const LIMITS = {
 
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
 
+/** Counters from here up are drawn as a firmware list: swipe selects a player, tap adds a point. */
+export const COUNTER_LIST_MIN = 3;
+
+/**
+ * A counterId that means "the player the wearer has selected", so one binding
+ * serves a scoreboard of any size and the lens and the backend resolve it the
+ * same way (ops.ts counterIndex).
+ */
+export const SELECTED_COUNTER = '$selected';
+
 export const ActionSchema = z.discriminatedUnion('op', [
   z.object({ op: z.enum(['timer.pause', 'timer.resume', 'timer.cancel']) }),
   z.object({ op: z.literal('timer.add'), seconds: z.number().int() }),
@@ -72,7 +82,7 @@ export const WidgetSchema = z
     page: z.number().int().nonnegative().optional(),
     countdown: CountdownSchema.optional(),
     items: z.array(ItemSchema).max(LIMITS.items).optional(),
-    selected: z.number().int().nonnegative().optional(),
+    selected: z.number().int().nonnegative().optional(), // item index, or player index on a scoreboard list
     counters: z.array(CounterSchema).max(LIMITS.countersMax).optional(),
     bindings: z.partialRecord(z.enum(GESTURES), ActionSchema),
     menu: z.array(MenuItemSchema).max(LIMITS.menuItems).optional(),

@@ -37,6 +37,7 @@ function guide(deps: AgentDeps): string {
     'list (items; press opens one), reader (body, long text is paged), text (short answer in body).',
     `Limits: title ${LIMITS.titleChars} chars, body ${LIMITS.bodyChars} chars, ${LIMITS.items} items, menu ${LIMITS.menuItems} items of 32 bytes.`,
     'Gestures: press, doublePress, swipeUp, swipeDown. Long press is reserved for voice. Leave bindings empty to get the defaults.',
+    'A counter with 3 or 4 players is a list on the lens: the swipes pick a player and tap adds a point, so leave its bindings empty.',
     'For data, call the read-only tools first, then build the widget from their results. Put each item\'s plugin id in ref.',
     'For a list or checklist built from a tool, set source to that tool and its args so the lens can refresh, open and tick items.',
     writeTools.length ? `Write tools you may attach as plugin.call actions (argsJson may use "$selected.ref"):\n${writeTools.join('\n')}` : '',

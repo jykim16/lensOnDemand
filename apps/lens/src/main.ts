@@ -1,6 +1,6 @@
 import {
   applyOp, bodyText, BRIGHTNESS, hintText, hintVerb, IDS, pulseBrightness, remainingSec, renderPage, rowToItem,
-  TIMES_UP_PULSE, titleStatus, titleText, type Action, type Widget,
+  selectionRows, TIMES_UP_PULSE, titleStatus, titleText, usesListBody, type Action, type Widget,
 } from '@lod/widget-spec';
 import { EvenDisplay, PreviewDisplay, type Display, type LensInput } from './display.js';
 import {
@@ -80,21 +80,22 @@ async function draw(w: Widget | null) {
   const same = previous?.id === shown.id;
   // The selection handoff: our item survives every rebuild of the same widget, and
   // goes into the page so the renderer can put it back on a row. A new widget starts
-  // on a fresh page, where the firmware's border is back on row 1.
+  // on a fresh page, where the firmware's border is back on row 1. A scoreboard's
+  // player count stands in for a checklist's item count.
   if (!same) row = 0;
-  selected = clampRow(same ? selected : shown.selected ?? 0, shown.items?.length);
+  selected = clampRow(same ? selected : shown.selected ?? 0, selectionRows(shown));
   page = { ...shown, selected };
   // The status slot is part of the page's identity: a pause, a page turn or a +1m
   // echo changes what the title says without changing the widget's shape.
   const status = liveEcho();
   const key = `${shown.id}:${shown.type}:${shown.items?.length ?? 0}:${shown.page ?? 0}:${shown.menu?.length ?? 0}:`
     + (status ?? titleStatus(page, Date.now(), clockOffset));
-  if (key !== shownKey || shown.type === 'checklist' || shown.type === 'list') {
+  if (key !== shownKey || usesListBody(shown)) {
     shownKey = key;
     await display.show(renderPage(page, Date.now(), clockOffset, { status, confirm: pendingConfirm?.label ?? null }));
     // SDK 0.0.16 replaces list text only by rebuilding the page, and a rebuild puts
     // the firmware's border back on row 1, so that is the row the wearer is on again.
-    if (shown.type === 'checklist' || shown.type === 'list') row = 0;
+    if (usesListBody(shown)) row = 0;
   } else {
     await display.setText(IDS.body, bodyText(page, Date.now(), clockOffset));
   }
@@ -200,14 +201,18 @@ async function onInput(i: LensInput) {
   // The press acts on the bordered item, and the page re-anchors on it when the
   // answer lands. The target is read once, before the optimistic redraw can move the
   // rows underneath it. Built-in ops apply at once; the backend's answer replaces it.
-  selected = onGlass();
+  const at = onGlass();
+  selected = at;
+  // A scoreboard goes out as the row its player is drawn on, which the shared layer
+  // resolves back to that player; every other widget sends the item index.
+  const wire = widget.type === 'counter' ? row : at;
   const action = widget.bindings[gesture];
   if (action?.op === 'timer.add') echoStatus(action);
   if (action && action.op !== 'plugin.call' && action.op !== 'item.open' && action.op !== 'timer.cancel') {
-    const local = applyOp({ ...widget, selected }, action, Date.now() + clockOffset);
+    const local = applyOp({ ...widget, selected: at }, action, Date.now() + clockOffset);
     if (local.widget) void draw(local.widget);
   }
-  return send({ gesture });
+  return send({ gesture }, wire);
 }
 
 type SendBody = { gesture?: 'press' | 'doublePress' | 'swipeUp' | 'swipeDown'; menuItemId?: number; confirmed?: boolean };
@@ -227,13 +232,13 @@ function confirmLabel(body: SendBody): string | undefined {
   return action.op === 'plugin.call' ? action.tool.replace(/[_-]+/g, ' ') : hintVerb(action, page ?? widget ?? undefined);
 }
 
-async function send(body: SendBody) {
+async function send(body: SendBody, at = selected) {
   if (!widget) return;
   // A saved timer's menu pick changes its time the same way a swipe does.
   const action = sentAction(body);
   if (body.menuItemId != null && action?.op === 'timer.add') echoStatus(action);
   try {
-    const r = await api.action(widget.id, { ...body, selected });
+    const r = await api.action(widget.id, { ...body, selected: at });
     setOnline(true);
     if (r.needsConfirm) {
       // A confirmation re-runs the action that asked for it, not whatever a bare

@@ -105,9 +105,10 @@ describe('the hint verb follows the widget state', () => {
   it('names undo only while there is something to undo', () => {
     const counters = [{ id: 'c0', label: 'us', value: 2 }, { id: 'c1', label: 'them', value: 1 }];
     const fresh = widget({ id: 's', type: 'counter', title: 'score', counters });
-    expect(hintText(fresh)).toBe(`${glyphFor('swipeUp')} +1${HINT_SEPARATOR}${glyphFor('swipeDown')} +1`);
+    // Each point verb names the player it goes to (R2), and undo waits for history.
+    expect(hintText(fresh)).toBe(`${glyphFor('swipeUp')} +1 us${HINT_SEPARATOR}${glyphFor('swipeDown')} +1 them`);
     const undone = { ...fresh, undo: [{ counterId: 'c0', delta: 1 }] };
-    expect(hintText(undone)).toBe(`${glyphFor('swipeUp')} +1${HINT_SEPARATOR}${glyphFor('swipeDown')} +1${HINT_SEPARATOR}${glyphFor('doublePress')} undo`);
+    expect(hintText(undone)).toBe(`${glyphFor('swipeUp')} +1 us${HINT_SEPARATOR}${glyphFor('swipeDown')} +1 them${HINT_SEPARATOR}${glyphFor('doublePress')} undo`);
     expect(hintVerb({ op: 'counter.undo' }, fresh)).toBe('undo');
   });
 });

@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WidgetSchema, type Widget } from '@lod/widget-spec';
+import { SELECTED_COUNTER, WidgetSchema, withDefaults, type Widget } from '@lod/widget-spec';
 import gmail from '@lod/plugin-gmail';
 import type { ActionInput } from '../src/actions.js';
 import { DeviceObject } from '../src/device.js';
@@ -36,6 +36,22 @@ const inbox = (): Widget =>
     ],
     menu: [{ label: 'Archive', action: archiveAction }],
   });
+
+
+/**
+ * A game-night scoreboard as the agent builds it for four people: no bindings, so
+ * the widget takes the list mapping from defaults (tap adds to the selected row).
+ */
+const scoreboard = (players: string[]): Widget =>
+  withDefaults(
+    WidgetSchema.parse({
+      id: 'w-score',
+      type: 'counter',
+      title: 'game night',
+      bindings: {},
+      counters: players.map((label, i) => ({ id: `c${i}`, label, value: 0 })),
+    }),
+  );
 
 const emptyCard = (): Widget =>
   WidgetSchema.parse({
@@ -247,5 +263,47 @@ describe('an action with nothing selected', () => {
     expect(archive).not.toHaveBeenCalled();
     expect(r.widget?.title).toBe("Couldn't archive");
     expect(r.widget?.body).toBe('nothing is selected on this widget');
+  });
+});
+
+describe('a scoreboard for three or four players', () => {
+  it('gives the point to the player the lens has selected', async () => {
+    const device = await makeDevice();
+    const w = scoreboard(['jonathan', 'sam', 'priya', 'alex']);
+    expect(w.bindings.press).toEqual({ op: 'counter.add', counterId: SELECTED_COUNTER, delta: 1 });
+    device.setCurrent(w);
+
+    const r = await device.action(w.id, { gesture: 'press', selected: 2 });
+
+    expect(r.widget?.counters?.map((c) => c.value)).toEqual([0, 0, 1, 0]);
+    expect(r.widget?.selected).toBe(2);
+    // The next tap lands on the same player, because the selection came back with the widget.
+    const again = await device.action(w.id, { gesture: 'press' });
+    expect(again.widget?.counters?.map((c) => c.value)).toEqual([0, 0, 2, 0]);
+  });
+
+  it('takes the point back off the player who got it, and clamps a row that does not exist', async () => {
+    const device = await makeDevice();
+    const w = scoreboard(['jonathan', 'sam', 'priya', 'alex']);
+    device.setCurrent(w);
+
+    await device.action(w.id, { gesture: 'press', selected: 3 });
+    const undone = await device.action(w.id, { gesture: 'doublePress' });
+    expect(undone.widget?.counters?.map((c) => c.value)).toEqual([0, 0, 0, 0]);
+
+    // A row past the end clamps to the last one drawn, which after Alex moved to the
+    // top is Priya's row: the lens's rows are display positions, not player numbers.
+    const past = await device.action(w.id, { gesture: 'press', selected: 9 });
+    expect(past.widget?.selected).toBe(2);
+    expect(past.widget?.counters?.map((c) => c.value)).toEqual([0, 0, 1, 0]);
+  });
+
+  it('leaves a two-player board on its up/down swipes', async () => {
+    const device = await makeDevice();
+    const w = scoreboard(['jonathan', 'sam']);
+    device.setCurrent(w);
+
+    expect((await device.action(w.id, { gesture: 'swipeDown' })).widget?.counters?.map((c) => c.value)).toEqual([0, 1]);
+    expect((await device.action(w.id, { gesture: 'swipeUp', selected: 1 })).widget?.counters?.map((c) => c.value)).toEqual([1, 1]);
   });
 });
