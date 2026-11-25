@@ -22,6 +22,31 @@ const GESTURE_GLYPH: Record<Gesture, GlyphName> = {
 };
 
 /**
+ * Which gesture speaks for a group of gestures that reach the same action: the
+ * directional one before the click, because a swipe is discoverable without
+ * instruction and a click on a page of text is not, and the click before the double
+ * click, which is the last of the four a wearer learns. Up before down, because up is
+ * the one that leaves a page (glasses-interaction.md §4). Lower wins.
+ */
+const GESTURE_PREFERENCE: Record<Gesture, number> = {
+  swipeUp: 0, swipeDown: 1, press: 2, doublePress: 3,
+};
+
+/**
+ * Two bindings are the same action when their actions serialise the same: the press and
+ * the down swipe hand back equal but separate objects, so they are compared by value and
+ * never by identity. Key order is settled first, so an action written with its keys in
+ * another order still matches.
+ */
+function actionKey(action: Action): string {
+  return JSON.stringify(action, (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+      : value,
+  );
+}
+
+/**
  * Title on the left, one state indicator flush right. The indicator stays whole — a
  * partial number is a lie and a partial name is not — so the name truncates at a word
  * boundary first, and the indicator itself is only fitted when it alone exceeds the cap.
@@ -89,12 +114,6 @@ function showsHint(action: Action, w: Widget, now: number, clockOffsetMs: number
 }
 
 /**
- * The hint band, generated from the widget's bindings in a fixed order
- * (tap, ↑, ↓, 2×), at most three pairs. The verb is the renderer's, read from the
- * widget's state (lens-style hintVerb), so a paused timer says resume. A widget
- * with nothing bound falls back to the one gesture that always works: hold to ask.
- */
-/**
  * The child view's band (widget-types.md §4.4): the tap turns the page and the double
  * click is the way back. No back arrow is drawn anywhere, because there is no back
  * button — `2× back` is the whole of the way out, and saying `↑ back` would advertise a
@@ -112,6 +131,12 @@ export function childHint(w: Widget, width = INNER_W): string {
   return fitWords(pairs.join(HINT_SEPARATOR), width);
 }
 
+/**
+ * The hint band, generated from the widget's bindings in a fixed order
+ * (tap, ↑, ↓, 2×), at most `MAX_HINT_PAIRS` pairs. The verb is the renderer's, read from
+ * the widget's state (lens-style hintVerb), so a paused timer says resume. A widget
+ * with nothing bound falls back to the one gesture that always works: hold to ask.
+ */
 export function hintText(w: Widget, opts: PageOptions = {}, now = Date.now(), clockOffsetMs = 0, width = INNER_W): string {
   if (opts.confirm) return confirmHint(opts.confirm, width);
   // A child view is prose with its own gestures: the press turns the page and the double
@@ -128,9 +153,22 @@ export function hintText(w: Widget, opts: PageOptions = {}, now = Date.now(), cl
   }
   const bound = bindingsFor(w);
   const sidebar = sidebarOf(w);
-  const own = HINT_ORDER
+  const reachable = HINT_ORDER
     // On a widget with a sidebar the double click is the panel's, not a binding of its own.
-    .filter((g) => (!sidebar || g !== SIDEBAR_GESTURE) && bound[g] && showsHint(bound[g]!, w, now, clockOffsetMs))
+    .filter((g) => (!sidebar || g !== SIDEBAR_GESTURE) && bound[g] && showsHint(bound[g]!, w, now, clockOffsetMs));
+  // One gesture per action: when several reach the same resolved action, the band names
+  // only the one a wearer finds without being told, and the rest stay working aliases.
+  // Deduping here rather than at each binding keeps it a property of the band: a widget
+  // advertises what it can do, once, whatever its bindings happen to double up on.
+  const speaker = new Map<string, Gesture>();
+  for (const g of reachable) {
+    const key = actionKey(bound[g]!);
+    const chosen = speaker.get(key);
+    if (!chosen || GESTURE_PREFERENCE[g] < GESTURE_PREFERENCE[chosen]) speaker.set(key, g);
+  }
+  const advertised = new Set(speaker.values());
+  const own = HINT_ORDER
+    .filter((g) => advertised.has(g))
     .map((g) => `${glyphFor(GESTURE_GLYPH[g])} ${hintVerb(bound[g]!, w)}`);
   // A widget with a sidebar always advertises the way in: the wearer has to be able to see
   // that there is a second surface (§2), so `2× actions` keeps its place and the widget's
