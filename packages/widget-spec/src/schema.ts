@@ -139,9 +139,10 @@ export const WidgetSchema = z
     menu: z.array(MenuItemSchema).max(LIMITS.menuItems).optional(),
     /**
      * The widget's own actions on a second surface, opened and closed by a double
-     * click. Optional, so every widget stored before it existed parses unchanged,
-     * and a widget with nothing beyond lifecycle has none: its rows hold plugin
-     * actions and widget ops only, because Save, Reset and Close are the menu's.
+     * click: the sidebar owns that gesture and the defaults yield to it. Optional,
+     * so every widget stored before it existed parses unchanged, and a widget with
+     * nothing beyond lifecycle has none: its rows hold plugin actions and widget
+     * ops only, because Save, Reset and Close are the menu's.
      */
     sidebar: SidebarSchema.optional(),
     source: z
