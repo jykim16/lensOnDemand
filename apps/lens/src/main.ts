@@ -7,7 +7,7 @@ import {
 } from '@lod/widget-spec';
 import { EvenDisplay, IMAGE_BUDGET_MS, PreviewDisplay, type Display, type LensInput } from './display.js';
 import { ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, IDLE_ROTATE_MS, type Hint } from './hints.js';
-import { LibraryPayloadError, loadHome, moveBorder, openBordered, type Home } from './library.js';
+import { LibraryPayloadError, loadHome, moveBorder, openBordered, rowFor, type Home } from './library.js';
 import { GestureHold } from './hold.js';
 import { api, deviceToken, LensSocket, type Down, type WidgetResponse } from './net.js';
 import { pageFor } from './selection.js';
@@ -56,6 +56,12 @@ let listening = false;
 let online = true;
 /** Home's library and the row the border is on. Home is a page, not a widget. */
 let home: Home = { rows: [], border: null, ask: IDLE_EXAMPLES[0] };
+/**
+ * The library row the widget on glass was launched from. A launched widget carries a
+ * session id of its own (`openSaved` builds a fresh one), so this is the only thing
+ * that says which row to put home's border back on when it closes.
+ */
+let launchedFrom: { widgetId: string; rowId: string } | null = null;
 /**
  * Home's page identity: the rows it draws. The border is deliberately absent,
  * because the firmware moves it without a rebuild.
@@ -150,10 +156,11 @@ async function draw(w: Widget | null) {
   if (!w) {
     // One UI: a widget page has just become home, so home is rebuilt in full, its
     // border anchored on the widget the wearer left, and its library re-read.
-    if (previous) home = anchorHome(home, previous.id);
+    const at = previous ? rowFor(previous, launchedFrom) : null;
+    if (at) home = anchorHome(home, at);
     homeKey = '';
     await drawHome();
-    if (previous) void reloadLibrary(previous.id);
+    if (previous) void reloadLibrary(at);
     return;
   }
   const shown = w;
@@ -246,9 +253,12 @@ async function launchBordered() {
   const opened = await openBordered(api, home);
   switch (opened.kind) {
     case 'open':
-      setOnline(true);
+      // The row is remembered before the page lands, because the widget does not
+      // carry it: home's border comes back to this row when the widget closes.
+      launchedFrom = { widgetId: opened.widget.id, rowId: opened.from };
       closedId = null; // the widget the wearer reopens is welcome back
-      return void accept({ widget: opened.widget, serverNow: opened.serverNow });
+      await accept({ widget: opened.widget, serverNow: opened.serverNow });
+      return setOnline(true);
     case 'gone':
       home = opened.home;
       homeKey = '';

@@ -52,6 +52,16 @@ export function withLibrary(home: Home, library: Library, remember: string | nul
   return anchorHome({ ...home, rows: library.rows, count: library.total, order: undefined }, remember);
 }
 
+/**
+ * The library row a widget came from: the entry it was saved to, or the row home
+ * launched it from. A launched widget carries a session id of its own, so its own id
+ * names no row; a widget that is neither (a draft nobody saved) has no row either, and
+ * home opens on its first.
+ */
+export function rowFor(widget: { id: string; savedFrom?: string }, launched: { widgetId: string; rowId: string } | null): string {
+  return widget.savedFrom ?? (launched?.widgetId === widget.id ? launched.rowId : widget.id);
+}
+
 /** The firmware moved its border: remember which widget it is on. */
 export function moveBorder(home: Home, row: number): Home {
   const at = homeRowAt(home, row);
@@ -70,7 +80,7 @@ export async function loadHome(api: Pick<LibraryApi, 'home'>, home: Home, rememb
 }
 
 export type Opened =
-  | { kind: 'open'; widget: Widget; serverNow: number }
+  | { kind: 'open'; widget: Widget; serverNow: number; from: string }
   | { kind: 'gone'; home: Home; name: string }
   | { kind: 'failed'; reason: string };
 
@@ -85,7 +95,9 @@ export async function openBordered(api: LibraryApi, home: Home): Promise<Opened>
   try {
     const r = await api.send(row.id);
     if (!r.widget) return { kind: 'failed', reason: 'that one did not open' };
-    return { kind: 'open', widget: r.widget, serverNow: r.serverNow ?? Date.now() };
+    // The launched widget carries a session id of its own, so the row it came from is
+    // remembered here: home puts its border back on that row when the widget closes.
+    return { kind: 'open', widget: r.widget, serverNow: r.serverNow ?? Date.now(), from: row.id };
   } catch (e) {
     if (!(e instanceof ApiError && e.status === 404)) {
       return { kind: 'failed', reason: e instanceof Error ? e.message : String(e) };
