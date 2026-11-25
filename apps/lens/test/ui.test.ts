@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest';
+import { WidgetSchema, withDefaults, type Widget } from '@lod/widget-spec';
+import { menuFor, menuId, menuPick, takesFrame } from '../src/ui.js';
+
+const widget = (extra: Record<string, unknown> = {}): Widget => withDefaults(WidgetSchema.parse({
+  id: 'w1', type: 'checklist', title: 'groceries', items: [{ id: 'a', label: 'milk' }], bindings: {}, ...extra,
+}));
+
+describe('exactly one UI is loaded: the home page or one widget', () => {
+  it('has no menu on home, so a menu press there does nothing and says nothing', () => {
+    expect(menuFor(null)).toEqual([]);
+    expect(menuPick(null, 1)).toBeNull();
+    expect(menuPick(null, 99)).toBeNull();
+  });
+
+  it('has the widget menu on a widget: its own rows, then Save, Reset, Close', () => {
+    expect(menuFor(widget()).map((r) => r.label)).toEqual(['Save', 'Reset', 'Close']);
+    const withRows = widget({ menu: [{ label: 'Archive', action: { op: 'plugin.call', plugin: 'gmail', tool: 'archive', args: {}, confirm: false } }] });
+    expect(menuFor(withRows).map((r) => r.label)).toEqual(['Archive', 'Save', 'Reset', 'Close']);
+    expect(menuPick(withRows, 1)?.label).toBe('Archive');
+    expect(menuPick(withRows, 4)?.action).toEqual({ op: 'widget.close' });
+    expect(menuPick(withRows, 5)).toBeNull();
+  });
+
+  it('places a row at the itemID the page mints for it', () => {
+    const w = widget();
+    for (const row of menuFor(w)) expect(menuId(w, row)).toBeGreaterThanOrEqual(1);
+    expect(menuId(w, menuFor(w)[2]!)).toBe(3);
+  });
+});
+
+describe('Close returns home', () => {
+  it('does not let a late frame for the closed widget pull it back on screen', () => {
+    const w = widget();
+    // The lens is home now (null), and this frame still carries the widget it closed.
+    expect(takesFrame(null, w, w.id)).toBe(false);
+    // A new widget is welcome, and a widget frame while a widget is open always is.
+    expect(takesFrame(null, widget({ id: 'w2' }), w.id)).toBe(true);
+    expect(takesFrame(w, w, null)).toBe(true);
+    expect(takesFrame(w, null, null)).toBe(true);
+  });
+});

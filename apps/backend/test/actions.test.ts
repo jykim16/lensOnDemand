@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { WidgetSchema, type Widget } from '@lod/widget-spec';
 import {
-  CONFIRM_TTL_MS, MENU_CLOSE_ID, failureTitle, matchConfirm, needsSelectedRef, resolveAction,
+  CONFIRM_TTL_MS, failureTitle, matchConfirm, needsSelectedRef, resolveAction,
   type PendingConfirm,
 } from '../src/actions.js';
 
@@ -28,23 +28,32 @@ describe('resolveAction: menu items', () => {
     expect(resolveAction(w, { menuItemId: 2 })).toEqual({ kind: 'action', action: archive });
   });
 
-  it('closes on the reserved Close id whether or not the widget has a menu', () => {
-    expect(resolveAction(widget({ menu: [{ label: 'Archive', action: archive }] }), { menuItemId: MENU_CLOSE_ID })).toEqual({ kind: 'close' });
-    expect(resolveAction(widget(), { menuItemId: MENU_CLOSE_ID })).toEqual({ kind: 'close' });
+  it('addresses Save, Reset and Close after the widget own rows, as ordinary rows', () => {
+    const w = widget({ menu: [{ label: 'Archive', action: archive }] });
+    expect(resolveAction(w, { menuItemId: 2 })).toEqual({ kind: 'lifecycle', op: 'widget.save' });
+    expect(resolveAction(w, { menuItemId: 3 })).toEqual({ kind: 'lifecycle', op: 'widget.reset' });
+    expect(resolveAction(w, { menuItemId: 4 })).toEqual({ kind: 'lifecycle', op: 'widget.close' });
+    // No widget has a widget.menu of its own: the three constants are rows 1 to 3.
+    expect(resolveAction(widget(), { menuItemId: 1 })).toEqual({ kind: 'lifecycle', op: 'widget.save' });
+    expect(resolveAction(widget(), { menuItemId: 3 })).toEqual({ kind: 'lifecycle', op: 'widget.close' });
   });
 
   it('reports a menuItemId past the end of the menu instead of doing nothing', () => {
-    const r = resolveAction(widget({ menu: [{ label: 'Archive', action: archive }] }), { menuItemId: 2 });
+    const r = resolveAction(widget({ menu: [{ label: 'Archive', action: archive }] }), { menuItemId: 5 });
     expect(r.kind).toBe('bad');
-    expect(r.kind === 'bad' && r.message).toMatch(/menuItemId 2 is not on this widget: it has 1 menu item, addressed 1 to 1/);
+    expect(r.kind === 'bad' && r.message).toMatch(/menuItemId 5 is not on this widget: its menu has 4 rows, addressed 1 to 4/);
   });
 
-  it('reports a menuItemId on a widget with no menu', () => {
-    for (const menuItemId of [1, 2, 0, -1]) {
+  it('reports a menuItemId on a widget with no rows of its own, the old reserved close id included', () => {
+    for (const menuItemId of [4, 99, 0, -1]) {
       const r = resolveAction(widget(), { menuItemId });
       expect(r.kind).toBe('bad');
-      expect(r.kind === 'bad' && r.message).toMatch(/this widget has no menu/);
+      expect(r.kind === 'bad' && r.message).toMatch(/its menu has 3 rows/);
     }
+  });
+
+  it('runs a widget op the lens resolved itself, such as a spoken timer change', () => {
+    expect(resolveAction(widget(), { op: { op: 'timer.add', seconds: 120 } })).toEqual({ kind: 'action', action: { op: 'timer.add', seconds: 120 } });
   });
 });
 
@@ -55,8 +64,8 @@ describe('resolveAction: gestures', () => {
     expect(resolveAction(w, { gesture: 'press' })).toEqual({ kind: 'action', action: { op: 'item.open' } });
   });
 
-  it('keeps a double press as close and other unbound gestures as a no-op', () => {
-    expect(resolveAction(widget(), { gesture: 'doublePress' })).toEqual({ kind: 'close' });
+  it('treats every unbound gesture as a no-op: there is no hidden way out of a widget', () => {
+    expect(resolveAction(widget(), { gesture: 'doublePress' })).toEqual({ kind: 'none' });
     expect(resolveAction(widget(), { gesture: 'swipeUp' })).toEqual({ kind: 'none' });
   });
 

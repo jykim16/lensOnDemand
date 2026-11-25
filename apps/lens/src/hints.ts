@@ -1,5 +1,5 @@
 import {
-  bodyRows, BRIGHTNESS, centre, fitWords, glyphFor, HINT_SEPARATOR, INNER_W,
+  bodyRows, BRIGHTNESS, centre, fitWords, glyphFor, HINT_SEPARATOR, INNER_W, LIFECYCLE_RESULT, NO_MATCH_RESULT,
   type Widget,
 } from '@lod/widget-spec';
 
@@ -26,6 +26,26 @@ export const HINTS = {
   heard: (text: string): Hint => ({ text: fit(`${glyphFor('thinking')} ${text}`), color: BRIGHTNESS.chrome }),
   offline: (): Hint => ({ text: fit(`offline${HINT_SEPARATOR}retrying`), color: BRIGHTNESS.chrome }),
   error: (reason: string): Hint => ({ text: fit(`${glyphFor('error')} ${reason}`), color: BRIGHTNESS.content }),
+  /**
+   * Save reports itself under the widget's own title: the glasses have no text
+   * input, so Save never asks for a name (glasses-interaction.md §3). A widget that
+   * is already saved re-saves and says so; it is never an error. The words are
+   * lens-style.ts's, so the band and the voice matcher cannot disagree.
+   */
+  saved: (name: string): Hint => ({ text: fit(LIFECYCLE_RESULT.saved(name)), color: BRIGHTNESS.chrome }),
+  savedAgain: (name: string): Hint => ({ text: fit(LIFECYCLE_RESULT.savedAgain(name)), color: BRIGHTNESS.chrome }),
+  /** Reset had nothing to put back. The row stays: the menu never moves between widgets. */
+  nothingToReset: (): Hint => ({ text: fit(LIFECYCLE_RESULT.nothingToReset), color: BRIGHTNESS.chrome }),
+  /**
+   * A refused Save says why in its own words ("can't save this · it's live view"): the
+   * route sends a code and SAVE_REFUSAL maps it to the line the band shows.
+   */
+  refusal: (line: string): Hint => ({ text: fit(line), color: BRIGHTNESS.content }),
+  /**
+   * A widget that is open heard something it has no action for. It stays as it is:
+   * a widget never silently becomes a different widget.
+   */
+  noMatch: (): Hint => ({ text: fit(NO_MATCH_RESULT), color: BRIGHTNESS.content }),
 };
 
 export const IDLE_TITLE = 'lens on demand';

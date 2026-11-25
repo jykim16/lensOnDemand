@@ -1,0 +1,49 @@
+import { menuRows, type Action, type Gesture, type MenuRow, type Widget } from '@lod/widget-spec';
+
+/**
+ * Exactly one UI is loaded at any time: the home page or one widget
+ * (glasses-interaction.md §1). There is no stack, so nothing here can go "back":
+ * a widget is what the backend says is current, and Close returns home.
+ *
+ * `null` is the home page, not the absence of a widget. Home has no menu, no
+ * bindings and its own hint, so a gesture or menu press there is answered by the
+ * screen rather than by a widget that happens to be missing.
+ */
+
+/** The menu of what is on glass; home has none, so a menu press there says nothing. */
+export function menuFor(w: Widget | null): MenuRow[] {
+  return w ? menuRows(w) : [];
+}
+
+/** The row a menu pick means, or null when the pick addresses nothing on this screen. */
+export function menuPick(w: Widget | null, itemId: number): MenuRow | null {
+  return menuFor(w)[itemId - 1] ?? null;
+}
+
+/**
+ * Where a row sits in the menu, 1-based, which is the itemID the page mints for it;
+ * 0 when the widget does not draw that row. Rows are compared by what they draw and
+ * do, because the voice matcher reads its own copy of the menu.
+ */
+export function menuId(w: Widget, row: MenuRow): number {
+  return menuRows(w).findIndex((r) => r.label === row.label && JSON.stringify(r.action) === JSON.stringify(row.action)) + 1;
+}
+
+/**
+ * The action a gesture runs on the widget that is on glass *now*. A gesture held while
+ * a widget change was on its way is delivered through this, so it always resolves
+ * against the page the wearer can see rather than the one being replaced.
+ */
+export function gestureAction(w: Widget, gesture: Gesture): Action | undefined {
+  return w.bindings[gesture];
+}
+
+/**
+ * Does a widget frame from the backend belong on glass? A frame for the widget the
+ * wearer just closed does not: Close is instant, and the home page appearing is its
+ * whole feedback, so a backend that has not cleared its current widget yet must not
+ * pull it back onto the lens.
+ */
+export function takesFrame(w: Widget | null, incoming: Widget | null, closedId: string | null): boolean {
+  return !(w == null && incoming != null && incoming.id === closedId);
+}
