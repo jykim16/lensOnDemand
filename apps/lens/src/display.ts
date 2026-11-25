@@ -1,7 +1,7 @@
 import {
-  AudioInputSource, CreateStartUpPageContainer, ListContainerProperty, ListItemContainerProperty,
-  MenuContainerProperty, MenuItemProperty, OsEventTypeList, RebuildPageContainer, StartUpPageCreateResult,
-  TextContainerProperty, TextContainerUpgrade, waitForEvenAppBridge,
+  AudioInputSource, CreateStartUpPageContainer, ImageContainerProperty, ImageRawDataUpdate, ImageRawDataUpdateResult,
+  ListContainerProperty, ListItemContainerProperty, MenuContainerProperty, MenuItemProperty, OsEventTypeList,
+  RebuildPageContainer, StartUpPageCreateResult, TextContainerProperty, TextContainerUpgrade, waitForEvenAppBridge,
   type EvenAppBridge, type EvenHubEvent,
 } from '@evenrealities/even_hub_sdk';
 import { drawLensPage, IDS, type LensPage } from '@lod/widget-spec';
@@ -17,10 +17,20 @@ export type LensInput =
   | { kind: 'foreground' };
 
 export interface Display {
-  /** Full page: first call creates the startup page, later calls rebuild (flickers). */
-  show(page: LensPage): Promise<void>;
+  /**
+   * Full page: first call creates the startup page, later calls rebuild (flickers).
+   * Resolves false when the page carried an image the glasses did not paint, which
+   * is how the lens learns to draw its timer as text instead.
+   */
+  show(page: LensPage): Promise<boolean>;
   /** Flicker-free text update for one container. */
   setText(containerId: number, content: string, textColor?: number): Promise<void>;
+  /**
+   * Replace one image container's pixels. Resolves false if it did not land
+   * within `budgetMs` (the glass needs about 800 ms per image), so a caller can
+   * fall back instead of waiting.
+   */
+  setImage(containerId: number, data: Uint8Array, budgetMs?: number): Promise<boolean>;
   onInput(cb: (i: LensInput) => void): void;
   /** Start or stop the mic; PCM frames (16 kHz s16le mono) go to onAudio. */
   mic(on: boolean): Promise<void>;
@@ -29,7 +39,24 @@ export interface Display {
   readonly typedAsk?: () => string | null;
 }
 
-const NAMES: Record<number, string> = { [IDS.title]: 'title', [IDS.body]: 'body', [IDS.hint]: 'hint' };
+const NAMES: Record<number, string> = {
+  [IDS.title]: 'title', [IDS.body]: 'body', [IDS.hint]: 'hint', [IDS.digits]: 'digits',
+};
+
+/** How long the glass gets to swallow one image before the lens stops waiting for it. */
+export const IMAGE_BUDGET_MS = 1600;
+
+/** `work`, or `fallback` once `ms` has passed: an image update must never block the ticker. */
+function withBudget<T>(work: Promise<T>, fallback: T, ms: number): Promise<T> {
+  if (!ms) return work;
+  return new Promise<T>((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    work.then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      () => { clearTimeout(timer); resolve(fallback); },
+    );
+  });
+}
 
 // ---------------- inside the Even app ----------------
 export class EvenDisplay implements Display {
@@ -50,13 +77,19 @@ export class EvenDisplay implements Display {
     return new EvenDisplay(await waitForEvenAppBridge());
   }
 
-  async show(page: LensPage) {
+  async show(page: LensPage): Promise<boolean> {
     // The SDK takes its own model classes; the renderer's plain objects have the same fields.
     const payload = {
       containerTotalNum: page.containerTotalNum,
       textObject: page.textObject.map((t) => new TextContainerProperty(t)),
       ...(page.listObject
         ? { listObject: page.listObject.map((l) => new ListContainerProperty({ ...l, itemContainer: new ListItemContainerProperty(l.itemContainer) })) }
+        : {}),
+      ...(page.imageObject
+        ? { imageObject: page.imageObject.map((i) => new ImageContainerProperty({
+          xPosition: i.xPosition, yPosition: i.yPosition, width: i.width, height: i.height,
+          containerID: i.containerID, containerName: i.containerName,
+        })) }
         : {}),
       ...(page.menuObject
         ? { menuObject: new MenuContainerProperty({ menuItems: page.menuObject.menuItems.map((m) => new MenuItemProperty(m)) }) }
@@ -70,6 +103,19 @@ export class EvenDisplay implements Display {
       const ok = await this.bridge.rebuildPageContainer(new RebuildPageContainer(payload));
       if (!ok) console.warn('rebuildPageContainer failed');
     }
+    // A container arrives empty and a rebuild clears it, so every page that has an
+    // image paints it here, whether it is new or a repeat of the last one.
+    const painted = await Promise.all(
+      (page.imageObject ?? []).map((i) => this.setImage(i.containerID, i.data, IMAGE_BUDGET_MS)),
+    );
+    return painted.every(Boolean);
+  }
+
+  async setImage(containerID: number, data: Uint8Array, budgetMs = 0): Promise<boolean> {
+    const push = this.bridge
+      .updateImageRawData(new ImageRawDataUpdate({ containerID, containerName: NAMES[containerID] ?? '', imageData: data }))
+      .then((r) => ImageRawDataUpdateResult.isSuccess(r), () => false);
+    return withBudget(push, false, budgetMs);
   }
 
   async setText(containerID: number, content: string, textColor?: number) {
@@ -180,10 +226,19 @@ export class PreviewDisplay implements Display {
 
   readonly typedAsk = () => prompt('What would you say to the lens?');
 
-  async show(page: LensPage) {
+  async show(page: LensPage): Promise<boolean> {
     this.page = structuredClone(page);
     this.selected = 0;
     this.draw();
+    return true;
+  }
+
+  async setImage(containerID: number, data: Uint8Array, _budgetMs = 0): Promise<boolean> {
+    const box = this.page?.imageObject?.find((i) => i.containerID === containerID);
+    if (!box) return false;
+    box.data = data;
+    this.draw();
+    return true;
   }
   async setText(id: number, content: string, textColor?: number) {
     const box = this.page?.textObject.find((t) => t.containerID === id);

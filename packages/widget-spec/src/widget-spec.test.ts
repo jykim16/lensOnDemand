@@ -71,7 +71,9 @@ describe('renderPage', () => {
       id: 'w', type: 'countdown', title: 'Tea', bindings: {},
       countdown: { endsAt: '2026-11-25T12:08:42Z', durationSec: 600 },
     });
-    expect(renderPage(w, now).textObject[1]?.content).toContain('08:42');
+    // The minutes are the image; the band under it carries the seconds.
+    expect(renderPage(w, now).textObject[1]?.content).toContain(':42');
+    expect(renderPage(w, now, 0, { digits: 'text' }).textObject[1]?.content).toContain('08:42');
   });
 });
 

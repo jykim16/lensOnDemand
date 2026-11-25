@@ -1,8 +1,9 @@
 import {
-  applyOp, bodyText, BRIGHTNESS, hintText, hintVerb, IDS, pulseBrightness, remainingSec, renderPage, rowToItem,
-  selectionRows, TIMES_UP_PULSE, titleStatus, titleText, usesListBody, type Action, type Widget,
+  applyOp, bodyText, BRIGHTNESS, digitMinutes, hintText, hintVerb, IDS, minuteFrame, pulseBrightness, remainingSec,
+  renderPage, rowToItem, selectionRows, TIMES_UP_PULSE, titleStatus, titleText, usesListBody, type Action,
+  type PageOptions, type Widget,
 } from '@lod/widget-spec';
-import { EvenDisplay, PreviewDisplay, type Display, type LensInput } from './display.js';
+import { EvenDisplay, IMAGE_BUDGET_MS, PreviewDisplay, type Display, type LensInput } from './display.js';
 import {
   ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, IDLE_ROTATE_MS, idleBody, idleWidget, IDLE_TITLE,
   type Hint,
@@ -38,12 +39,21 @@ let listening = false;
 let online = true;
 let idleIndex = 0;
 let pendingConfirm: { gesture?: 'press' | 'doublePress' | 'swipeUp' | 'swipeDown'; menuItemId?: number; label?: string } | null = null;
-let ticker: number | undefined;
+/** The countdown's hero digits are an image the glass paints slowly; `?digits=text` opts out. */
+let imageDigits = new URLSearchParams(location.search).get('digits') !== 'text';
+/** What the page on the glasses is: image digits, or the 27 px text timer. */
+let pageHasDigits = false;
+/** The minute currently painted in the image, so it is only pushed when it changes. */
+let shownMinute: number | null = null;
+let tickGeneration = 0;
 let pulses = 0;
 /** How long a +1m echo holds the status slot, so the press is visible on glass. */
 const ECHO_MS = 1500;
 let echo: { status: string; until: number } | null = null;
 let echoTimer: number | undefined;
+
+/** One tick: the seconds line, the minute image, and the time's-up pulse. */
+const TICK_MS = 500;
 
 /**
  * Idle carries its own status, because no widget is there to own the title band,
@@ -73,6 +83,15 @@ function onGlass(): number {
   return page ? rowToItem(page, row) : 0;
 }
 
+/** What the renderer is allowed to draw for the widget on screen right now. */
+function pageOptions(): PageOptions {
+  return {
+    status: liveEcho(),
+    ...(pendingConfirm?.label ? { confirm: pendingConfirm.label } : {}),
+    ...(imageDigits ? {} : { digits: 'text' as const }),
+  };
+}
+
 async function draw(w: Widget | null) {
   const previous = widget;
   widget = w;
@@ -85,19 +104,27 @@ async function draw(w: Widget | null) {
   if (!same) row = 0;
   selected = clampRow(same ? selected : shown.selected ?? 0, selectionRows(shown));
   page = { ...shown, selected };
-  // The status slot is part of the page's identity: a pause, a page turn or a +1m
-  // echo changes what the title says without changing the widget's shape.
-  const status = liveEcho();
+  const now = Date.now();
+  const opts = pageOptions();
+  const rendered = renderPage(page, now, clockOffset, opts);
+  const digits = !!rendered.imageObject?.length;
+  // The status slot and the timer's digits are part of the page's identity: a pause,
+  // a page turn or a +1m echo changes what the title says without changing the
+  // widget's shape, and a timer that starts or stops drawing digits (time's up, a
+  // fallback) needs a rebuild rather than a text upgrade.
   const key = `${shown.id}:${shown.type}:${shown.items?.length ?? 0}:${shown.page ?? 0}:${shown.menu?.length ?? 0}:`
-    + (status ?? titleStatus(page, Date.now(), clockOffset));
+    + `${opts.status ?? titleStatus(page, now, clockOffset)}:${digits ? 'img' : 'txt'}`;
   if (key !== shownKey || usesListBody(shown)) {
     shownKey = key;
-    await display.show(renderPage(page, Date.now(), clockOffset, { status, confirm: pendingConfirm?.label ?? null }));
+    const painted = await display.show(rendered);
+    if (!painted && digits) return fallBackToText();
+    pageHasDigits = digits;
+    shownMinute = digits ? digitMinutes(remainingSec(shown, now, clockOffset)) : null;
     // SDK 0.0.16 replaces list text only by rebuilding the page, and a rebuild puts
     // the firmware's border back on row 1, so that is the row the wearer is on again.
     if (usesListBody(shown)) row = 0;
   } else {
-    await display.setText(IDS.body, bodyText(page, Date.now(), clockOffset));
+    await display.setText(IDS.body, bodyText(page, now, clockOffset, opts));
   }
   hints.refresh();
   void paintIdle();
@@ -125,25 +152,65 @@ function clearEcho() {
   echo = null;
 }
 
+/** The glasses would not take an image, or took too long: draw the text timer from here on. */
+async function fallBackToText() {
+  if (!imageDigits) return;
+  imageDigits = false;
+  status('text timer: the glasses did not take the image digits');
+  await draw(widget);
+}
+
+/**
+ * The ticker is one async chain per draw: each step reschedules, and a new draw
+ * retires the old chain at its next step. That way a slow image update can hold
+ * the seconds back instead of racing them.
+ */
 function restartTicker() {
-  clearInterval(ticker);
+  tickGeneration++;
   pulses = 0;
   if (widget?.type !== 'countdown') return;
-  ticker = window.setInterval(async () => {
-    if (!widget || widget.type !== 'countdown') return clearInterval(ticker);
-    const left = remainingSec(widget, Date.now(), clockOffset);
-    if (left <= 0 && !widget.countdown?.paused) {
-      // No speaker or haptics on G2: pulse the digits at 1 Hz, never all the way off.
-      pulses++;
-      const elapsed = pulses * 500;
-      const pulsing = elapsed <= TIMES_UP_PULSE.durationMs;
-      const level = pulsing ? pulseBrightness(Math.floor(elapsed / TIMES_UP_PULSE.periodMs)) : TIMES_UP_PULSE.settle;
-      await display.setText(IDS.body, bodyText(widget, Date.now(), clockOffset), level);
-      if (!pulsing) { pulses = 0; clearInterval(ticker); }
-      return;
-    }
-    await display.setText(IDS.body, bodyText(widget, Date.now(), clockOffset));
-  }, 500);
+  void tickLoop(tickGeneration);
+}
+
+async function tickLoop(generation: number) {
+  while (generation === tickGeneration) {
+    await tick();
+    if (generation !== tickGeneration) return;
+    await new Promise<void>((resolve) => setTimeout(resolve, TICK_MS));
+  }
+}
+
+async function tick() {
+  const w = widget;
+  if (!w || w.type !== 'countdown') return;
+  const now = Date.now();
+  const left = remainingSec(w, now, clockOffset);
+  if (left <= 0 && !w.countdown?.paused) return pulseStep(w, now);
+  // Paused: what is on the glasses is already the remaining time, digits and all.
+  if (w.countdown?.paused) return;
+  if (!pageHasDigits) {
+    await display.setText(IDS.body, bodyText(w, now, clockOffset, pageOptions()));
+    return;
+  }
+  const minute = digitMinutes(left);
+  if (minute !== shownMinute) {
+    // An image takes about 800 ms on the glass. Push it and hold the seconds until
+    // it lands, so the big minutes and the seconds under them never disagree.
+    if (!(await display.setImage(IDS.digits, minuteFrame(minute), IMAGE_BUDGET_MS))) return fallBackToText();
+    shownMinute = minute;
+  }
+  await display.setText(IDS.body, bodyText(w, now, clockOffset, pageOptions()));
+}
+
+/** Time's up: no speaker or haptics on G2, so the digits pulse at 1 Hz, never all the way off. */
+async function pulseStep(w: Widget, now: number) {
+  if (pageHasDigits) return void draw(w); // the pulse needs text: rebuild, which restarts the ticker
+  pulses++;
+  const elapsed = pulses * TICK_MS;
+  const pulsing = elapsed <= TIMES_UP_PULSE.durationMs;
+  const level = pulsing ? pulseBrightness(Math.floor(elapsed / TIMES_UP_PULSE.periodMs)) : TIMES_UP_PULSE.settle;
+  await display.setText(IDS.body, bodyText(w, now, clockOffset, pageOptions()), level);
+  if (!pulsing) { pulses = 0; tickGeneration++; } // steady at full brightness; nothing left to tick
 }
 
 async function accept(r: WidgetResponse) {

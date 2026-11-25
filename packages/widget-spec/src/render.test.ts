@@ -1,9 +1,10 @@
 import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
 import { describe, expect, it } from 'vitest';
 import {
-  BRIGHTNESS, CANVAS, bodyRows, bodyText, confirmHint, fitRows, GLYPHS, glyphFor, hintText, hintVerb, INNER_W, itemRow,
-  listRows, MAX_BODY_ROWS, MAX_HINT_PAIRS, HINT_SEPARATOR, paginateText, progressRail, pulseBrightness, readerPages,
-  renderPage, rowToItem, titleStatus, titleText, withDefaults, WidgetSchema, type Widget,
+  BANDS, BRIGHTNESS, CANVAS, bodyRows, bodyText, confirmHint, DIGITS_BOX, DIGITS_FRAME, fitRows, GLYPHS, glyphFor,
+  hintText, hintVerb, IDS, INNER_W, itemRow, listRows, MAX_BODY_ROWS, MAX_HINT_PAIRS, HINT_SEPARATOR, minuteFrame,
+  paginateText, progressRail, pulseBrightness, readerPages, renderPage, rowToItem, titleStatus, titleText,
+  usesImageDigits, withDefaults, WidgetSchema, type Widget,
 } from './index.js';
 
 const now = Date.parse('2026-11-25T12:00:00Z');
@@ -159,7 +160,7 @@ describe('timer', () => {
   const timer = () => widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T12:06:00Z', durationSec: 720 } });
 
   it('puts a 24-cell rail under the digits', () => {
-    const body = bodyText(timer(), now);
+    const body = bodyText(timer(), now, 0, { digits: 'text' });
     const lines = body.split('\n');
     expect(lines[3]!.trim()).toContain('06:00');
     const rail = lines[4]!.trim();
@@ -168,6 +169,57 @@ describe('timer', () => {
     expect(rail).toContain(glyphFor('railOff'));
     expect(getTextWidth(rail)).toBeLessThanOrEqual(INNER_W);
     expect(body.split('\n')).toHaveLength(bodyRows() - 1);
+  });
+
+  it('moves the minutes into the image and leaves the seconds and rail beneath it', () => {
+    const w = timer();
+    const page = renderPage(w, now);
+    const image = page.imageObject?.[0];
+    expect(image).toBeDefined();
+    expect(image!.containerID).toBe(IDS.digits);
+    expect(image!.width).toBe(DIGITS_FRAME.width);
+    expect(image!.data).toHaveLength(image!.width * image!.height);
+    expect(page.containerTotalNum).toBe(4);
+
+    const body = bodyText(w, now);
+    const lines = body.split('\n');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]!.trim()).toBe(':00');
+    const rail = lines[1]!.trim();
+    expect([...rail]).toHaveLength(24);
+    expect(rail).toBe(progressRail(360, 720));
+    expect(getTextWidth(rail)).toBeLessThanOrEqual(INNER_W);
+    // The seconds line sits under the image, not under the title band.
+    const bodyBox = page.textObject[1]!;
+    expect(bodyBox.yPosition).toBeGreaterThanOrEqual(DIGITS_BOX.yPosition + DIGITS_BOX.height);
+    expect(bodyBox.yPosition + bodyBox.height).toBeLessThanOrEqual(BANDS.hint.y);
+  });
+
+  it('draws the text timer when the image is unavailable or the timer is out of range', () => {
+    const text = renderPage(timer(), now, 0, { digits: 'text' });
+    expect(text.imageObject).toBeUndefined();
+    expect(text.textObject[1]!.content).toContain('06:00');
+    const long = widget({ id: 'l', type: 'countdown', title: 'broth', countdown: { endsAt: '2026-11-25T13:30:00Z', durationSec: 7200 } });
+    expect(renderPage(long, now).imageObject).toBeUndefined();
+    expect(usesImageDigits(long, now)).toBe(false);
+  });
+
+  it("stops drawing digits at all once time is up: that state is the pulse", () => {
+    const up = widget({ id: 'u', type: 'countdown', title: 'tea', countdown: { endsAt: '2026-11-25T11:59:00Z', durationSec: 600 } });
+    expect(usesImageDigits(up, now)).toBe(false);
+    const page = renderPage(up, now);
+    expect(page.imageObject).toBeUndefined();
+    expect(page.textObject[1]!.content).toContain('00:00');
+    expect(titleStatus(up, now)).toBe("time's up");
+  });
+
+  it('keeps the digits while paused and names the state in the title status', () => {
+    const paused = widget({ id: 'p', type: 'countdown', title: 'tea', countdown: { endsAt: '2026-11-25T12:00:00Z', durationSec: 600, paused: { remainingSec: 394 } } });
+    expect(usesImageDigits(paused, now)).toBe(true);
+    expect(renderPage(paused, now).imageObject?.[0]?.data).toEqual(minuteFrame(6));
+    expect(titleStatus(paused, now)).toBe('paused');
+    expect(renderPage(paused, now).textObject[0]!.content).toMatch(/tea +paused$/);
+    expect(bodyText(paused, now).split('\n')[0]!.trim()).toBe(':34');
   });
 
   it('empties the rail as the time runs out', () => {
