@@ -34,6 +34,7 @@ export const ActionSchema = z.discriminatedUnion('op', [
   z.object({ op: z.enum(['timer.pause', 'timer.resume', 'timer.cancel']) }),
   z.object({ op: z.literal('timer.add'), seconds: z.number().int() }),
   z.object({ op: z.enum(['item.toggle', 'item.open']) }),
+  z.object({ op: z.literal('item.add'), delta: z.number().int() }),
   z.object({ op: z.literal('counter.add'), counterId: z.string(), delta: z.number().int() }),
   z.object({ op: z.literal('counter.undo') }),
   z.object({ op: z.enum(['page.next', 'page.prev']) }),
@@ -52,6 +53,7 @@ export const ItemSchema = z.object({
   label: z.string().max(63), // simulator caps list item text at 63 bytes
   done: z.boolean().optional(),
   ref: z.string().optional(), // the plugin's own id, e.g. a Gmail message id
+  value: z.number().int().optional(), // a score the item keeps; item.add moves it
 });
 export type Item = z.infer<typeof ItemSchema>;
 
@@ -66,6 +68,17 @@ export const CountdownSchema = z.object({
   durationSec: z.number().int().positive(),
   paused: z.object({ remainingSec: z.number().int().nonnegative() }).optional(),
 });
+
+/**
+ * One step on the undo ring. Counters and scored items share it, so counter.undo
+ * reverses whichever came last; an entry carries the id of the thing it moved.
+ * Old stored widgets only ever hold counter entries, which still parse.
+ */
+export const UndoEntry = z.union([
+  z.object({ counterId: z.string(), delta: z.number().int() }),
+  z.object({ itemId: z.string(), delta: z.number().int() }),
+]);
+export type UndoEntry = z.infer<typeof UndoEntry>;
 
 export const MenuItemSchema = z.object({
   label: z.string().refine((s) => utf8Bytes(s) <= LIMITS.menuLabelBytes, 'menu label over 32 bytes'),
@@ -90,7 +103,7 @@ export const WidgetSchema = z
       .object({ plugin: z.string(), tool: z.string(), args: z.record(z.string(), z.unknown()) })
       .optional(),
     savedFrom: z.string().optional(), // saved widget id when it came from the studio library
-    undo: z.array(z.object({ counterId: z.string(), delta: z.number().int() })).max(50).optional(),
+    undo: z.array(UndoEntry).max(50).optional(),
   })
   .superRefine((w, ctx) => {
     const need = (cond: boolean, msg: string) => {

@@ -62,6 +62,16 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
       if (it) it.done = !it.done;
       return { widget: w };
     }
+    case 'item.add': {
+      // The selected row, not a fixed id: the firmware moves the list selection and
+      // the lens sends it with every action, so "the player I'm on" is targetable.
+      const it = w.items?.[w.selected ?? 0];
+      if (it) {
+        it.value = (it.value ?? 0) + action.delta;
+        w.undo = [...(w.undo ?? []), { itemId: it.id, delta: action.delta }].slice(-50);
+      }
+      return { widget: w };
+    }
     case 'counter.add': {
       const at = counterIndex(w, action.counterId);
       const c = w.counters?.[at];
@@ -76,8 +86,14 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
     }
     case 'counter.undo': {
       const last = w.undo?.pop();
-      const c = last && w.counters?.find((x) => x.id === last.counterId);
-      if (c && last) c.value -= last.delta;
+      if (!last) return { widget: w };
+      if ('counterId' in last) {
+        const c = w.counters?.find((x) => x.id === last.counterId);
+        if (c) c.value -= last.delta;
+      } else {
+        const it = w.items?.find((x) => x.id === last.itemId);
+        if (it) it.value = (it.value ?? 0) - last.delta;
+      }
       return { widget: w };
     }
     case 'page.next':

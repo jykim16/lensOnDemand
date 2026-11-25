@@ -85,6 +85,7 @@ export function hintVerb(action: Action, w?: Widget): string {
     }
     case 'item.toggle': return w?.items?.[w.selected ?? 0]?.done ? 'uncheck' : 'check';
     case 'item.open': return 'open';
+    case 'item.add': return action.delta < 0 ? String(action.delta) : `+${action.delta}`;
     case 'counter.add': {
       const base = action.delta < 0 ? String(action.delta) : `+${action.delta}`;
       // Name the player the point goes to, when the action names one: "+1 priya".

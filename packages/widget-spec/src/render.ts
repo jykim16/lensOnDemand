@@ -4,7 +4,7 @@ import {
   BRIGHTNESS, GLYPHS, HINT_ORDER, HINT_SEPARATOR, MAX_BODY_ROWS, MAX_HINT_PAIRS, TIMES_UP_PULSE,
   glyph, hintVerb, type GlyphName,
 } from './lens-style.js';
-import { COUNTER_LIST_MIN, type Action, type Gesture, type Widget } from './schema.js';
+import { COUNTER_LIST_MIN, type Action, type Gesture, type Item, type Widget } from './schema.js';
 
 /**
  * Pure renderer: widget -> one lens page. It returns plain objects in the same
@@ -393,16 +393,67 @@ export function hintText(w: Widget, opts: PageOptions = {}): string {
   return pairs.join(HINT_SEPARATOR);
 }
 
+/** Width one list row gives its text: the container inset plus the firmware's row inset. */
+const ROW_W = INNER_W - 16;
+/** A firmware list row holds 63 bytes, the same cap the schema puts on an item label. */
+const ROW_BYTES = 63;
+
+const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
+
+/** Cut to a byte budget on the last whole word, ending with the measured ellipsis. */
+function fitBytes(text: string, maxBytes: number): string {
+  if (utf8Bytes(text) <= maxBytes) return text;
+  const ell = glyphFor('ellipsis');
+  const budget = maxBytes - utf8Bytes(ell);
+  if (budget <= 0) return '';
+  const words = text.replace(/\s+/g, ' ').split(' ');
+  let out = '';
+  for (const word of words) {
+    const next = out ? `${out} ${word}` : word;
+    if (utf8Bytes(next) > budget) break;
+    out = next;
+  }
+  if (out) return out + ell;
+  const chars = [...text];
+  let n = 0;
+  while (n < chars.length && utf8Bytes(chars.slice(0, n + 1).join('')) <= budget) n++;
+  return chars.slice(0, n).join('') + ell;
+}
+
+/**
+ * One row: the label and, for a scored item, its value. The value's right edge
+ * sits on the list's single `column`, one gap past the longest name, so scores
+ * line up down the list the way the scoreboard's do and a four-player board still
+ * reads at a glance. The label is fitted to the space left before the column and
+ * to the row's 63-byte cap, so the score never falls off the row.
+ */
+function listRow(w: Widget, it: Item | undefined, score: string, column: number): string {
+  if (!it) return '';
+  const mark = w.type === 'checklist' ? `${glyphFor(it.done ? 'done' : 'open')} ` : '';
+  const markPx = getTextWidth(mark);
+  if (!score) return mark + fitWords(it.label, ROW_W - markPx);
+  const scorePx = getTextWidth(score);
+  const room = ROW_BYTES - utf8Bytes(mark) - utf8Bytes(score) - 2;
+  const label = fitBytes(fitWords(it.label, Math.max(0, column - markPx - scorePx - 2 * SPACE_PX)), room);
+  const fill = Math.round((column - markPx - getTextWidth(label) - scorePx) / SPACE_PX);
+  const fits = ROW_BYTES - utf8Bytes(mark) - utf8Bytes(label) - utf8Bytes(score);
+  return mark + label + ' '.repeat(Math.max(2, Math.min(fill, fits))) + score;
+}
+
+/**
+ * The one score column a list body uses, measured over every scored item so the
+ * numbers line up and no row spends its byte cap padding out to the screen edge.
+ */
 function listLabels(w: Widget): string[] {
   if (w.type === 'counter') return counterListRows(w);
   const items = w.items ?? [];
   const order = itemOrder(w);
-  return order.map((i) => {
-    const it = items[i];
-    if (!it) return '';
-    const mark = w.type === 'checklist' ? `${glyphFor(it.done ? 'done' : 'open')} ` : '';
-    return mark + fitWords(it.label, INNER_W - 16 - getTextWidth(mark));
-  });
+  const scores = items.map((it) => (it.value == null ? '' : String(it.value)));
+  if (!scores.some(Boolean)) return order.map((i) => listRow(w, items[i], '', 0));
+  const labelPx = Math.max(...items.map((it) => getTextWidth(it.label)));
+  const valuePx = Math.max(...scores.map((s) => getTextWidth(s)));
+  const column = Math.min(ROW_W, labelPx + 2 * SPACE_PX + valuePx);
+  return order.map((i) => listRow(w, items[i], scores[i] ?? '', column));
 }
 
 export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts: PageOptions = {}): LensPage {
