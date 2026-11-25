@@ -33,18 +33,22 @@ export function ownerForTelegram(id: number | string, legacyTelegramId: string |
 }
 
 /**
- * Who may open the studio: TELEGRAM_ALLOWED_IDS (comma separated) when it is set,
- * else TELEGRAM_OWNER_ID alone, which is exactly the behaviour before multi-user.
- * This is a demo with real Gmail access behind it, so it is an allowlist, never open
- * registration: an id that is not listed gets a 403 and touches no object.
+ * The accounts the deployment seeds into the control object's users table when it
+ * starts, so TELEGRAM_OWNER_ID never has to be invited to its own studio.
+ *
+ * TELEGRAM_OWNER_ID is the admin (it may mint invite codes); an id in
+ * TELEGRAM_ALLOWED_IDS is an ordinary user row with `admin` false. Neither is a
+ * bypass at request time: the gate reads the users table, and an id in these vars is
+ * admitted because a row was seeded for it, not because the var names it. Invitees get
+ * rows the same way and are then indistinguishable from an allowlisted id except in
+ * `source`.
  */
-export function studioAllowed(
+export function operatorAccounts(
   env: { TELEGRAM_ALLOWED_IDS?: string; TELEGRAM_OWNER_ID?: string },
-  telegramId: number | string,
-): boolean {
-  const raw = (env.TELEGRAM_ALLOWED_IDS ?? '').trim() || (env.TELEGRAM_OWNER_ID ?? '');
-  const id = String(telegramId);
-  return raw.split(',').map((s) => s.trim()).filter(Boolean).some((s) => s === id);
+): { telegramId: string; admin: boolean }[] {
+  const owner = (env.TELEGRAM_OWNER_ID ?? '').trim();
+  const ids = [owner, ...(env.TELEGRAM_ALLOWED_IDS ?? '').split(',')].map((s) => s.trim()).filter(Boolean);
+  return [...new Set(ids)].map((telegramId) => ({ telegramId, admin: telegramId === owner }));
 }
 
 const b64url = (s: string) => btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

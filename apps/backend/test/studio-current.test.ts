@@ -1,5 +1,8 @@
+import { DatabaseSync } from 'node:sqlite';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { DeviceRegistry } from '../src/registry.js';
 import { signInitData } from '../src/telegram.js';
+import { sqlStorage } from './sql.js';
 
 // index.ts re-exports the DO class, which imports `cloudflare:workers`; this test
 // runs the Hono app with a stubbed DEVICE binding, so that module is never loaded.
@@ -14,10 +17,16 @@ type Stub = { getCurrent: () => Promise<unknown> };
 
 function env(getCurrent: Stub['getCurrent']) {
   const stub: Stub = { getCurrent: vi.fn(getCurrent) };
+  // The studio's door is the control object's users table now, so each env gets a real one.
+  const registry = new DeviceRegistry(
+    { storage: { sql: sqlStorage(new DatabaseSync(':memory:')) } } as never,
+    { TELEGRAM_OWNER_ID: OWNER_ID } as never,
+  );
   return {
     TELEGRAM_BOT_TOKEN: BOT,
     TELEGRAM_OWNER_ID: OWNER_ID,
     DEVICE: { idFromName: (n: string) => n, get: () => stub },
+    CONTROL: { idFromName: (n: string) => n, get: () => registry },
     stub,
   };
 }

@@ -50,9 +50,11 @@ DEEPGRAM_MODEL = "nova-3"
 # Local dev keeps working because .dev.vars sets PUBLIC_BASE_URL=http://localhost:8787,
 # and .dev.vars overrides [vars] under `wrangler dev`.
 PUBLIC_BASE_URL = "https://lens-on-demand.jykim16.workers.dev"
-# Not a secret. Who may open the studio: comma separated Telegram ids. Empty falls back
-# to TELEGRAM_OWNER_ID, which is the behaviour before multi-user; adding a person is
-# adding their id here. The legacy owner must stay in the list whenever this is set.
+# Not a secret. Operator accounts the control object seeds into its users table on
+# startup: comma separated Telegram ids. It is not a request-time allowlist — everyone
+# else registers by redeeming an invite code from POST /studio/api/invites, and the
+# studio's door reads the users table for both. TELEGRAM_OWNER_ID is seeded admin (mints
+# invites); an id here is seeded as an ordinary user.
 TELEGRAM_ALLOWED_IDS = ""
 
 [observability]

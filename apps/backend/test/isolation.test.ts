@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Widget } from '@lod/widget-spec';
 import { DeviceObject } from '../src/device.js';
 import { DeviceRegistry } from '../src/registry.js';
-import { LEGACY_OWNER, encodeOwnerState, ownerForTelegram, ownerFromState, studioAllowed } from '../src/owner.js';
+import { LEGACY_OWNER, encodeOwnerState, operatorAccounts, ownerForTelegram, ownerFromState } from '../src/owner.js';
 import { signInitData } from '../src/telegram.js';
 import { sqlStorage, type TestSql } from './sql.js';
 
@@ -122,11 +122,15 @@ describe('owner ids', () => {
     expect(ownerFromState('nope')).toBeNull();
   });
 
-  it('allows TELEGRAM_ALLOWED_IDS, and nothing but TELEGRAM_OWNER_ID when it is unset', () => {
-    expect(studioAllowed({ TELEGRAM_ALLOWED_IDS: '1, 2', TELEGRAM_OWNER_ID: '1' }, A)).toBe(true);
-    expect(studioAllowed({ TELEGRAM_ALLOWED_IDS: '1,2', TELEGRAM_OWNER_ID: '1' }, C)).toBe(false);
-    expect(studioAllowed({ TELEGRAM_ALLOWED_IDS: '  ', TELEGRAM_OWNER_ID: '1' }, A)).toBe(true);
-    expect(studioAllowed({ TELEGRAM_ALLOWED_IDS: '  ', TELEGRAM_OWNER_ID: '1' }, B)).toBe(false);
+  it('seeds TELEGRAM_OWNER_ID as the admin and TELEGRAM_ALLOWED_IDS as ordinary users', () => {
+    expect(operatorAccounts({ TELEGRAM_ALLOWED_IDS: '1, 2', TELEGRAM_OWNER_ID: '1' }))
+      .toEqual([{ telegramId: '1', admin: true }, { telegramId: '2', admin: false }]);
+    // Unset or blank means the owner alone, which is the behaviour before multi-user.
+    expect(operatorAccounts({ TELEGRAM_ALLOWED_IDS: '  ', TELEGRAM_OWNER_ID: '1' }))
+      .toEqual([{ telegramId: '1', admin: true }]);
+    // The owner is an admin once, however often the var lists it.
+    expect(operatorAccounts({ TELEGRAM_ALLOWED_IDS: '1,2', TELEGRAM_OWNER_ID: '1' }))
+      .toEqual([{ telegramId: '1', admin: true }, { telegramId: '2', admin: false }]);
   });
 });
 

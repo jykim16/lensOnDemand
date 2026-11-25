@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createWidget, SAVE_REFUSAL, WidgetSchema, withDefaults, type Widget } from '@lod/widget-spec';
 import { signInitData } from '../src/telegram.js';
 import { DeviceObject } from '../src/device.js';
+import { DeviceRegistry } from '../src/registry.js';
 import { sqlStorage } from './sql.js';
 
 /**
@@ -37,7 +38,15 @@ type Device = {
 function harness() {
   const sql = sqlStorage(new DatabaseSync(':memory:'));
   const device = new DeviceObject({ storage: { sql } } as never, ENV as never) as unknown as Device;
-  const env = { ...ENV, DEVICE: { idFromName: (n: string) => n, get: () => device } };
+  // One control object for the whole harness: the studio's door reads its users table.
+  const registry = new DeviceRegistry(
+    { storage: { sql: sqlStorage(new DatabaseSync(':memory:')) } } as never, ENV as never);
+
+  const env = {
+    ...ENV,
+    DEVICE: { idFromName: (n: string) => n, get: () => device },
+    CONTROL: { idFromName: (n: string) => n, get: () => registry },
+  };
   return {
     device,
     sql,
