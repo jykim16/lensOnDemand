@@ -10,7 +10,7 @@
     {
       "name": "network",
       "desc": "Talks to the Lens on Demand backend to build widgets from your requests.",
-      "whitelist": ["https://lens-on-demand.YOUR-SUBDOMAIN.workers.dev"]
+      "whitelist": ["https://lens-on-demand.jykim16.workers.dev"]
     },
     {
       "name": "g2-microphone",
