@@ -138,16 +138,23 @@ export function withDefaults(w: Widget): Widget {
   const { doublePress, ...rest } = bindings;
   if (!w.sidebar) return { ...w, bindings };
   // The sidebar owns the double click, both ways (glasses-interaction.md section 2),
-  // so no default fills it on a widget that has one. The default action moves onto
-  // the sidebar's first row instead of disappearing: a counter keeps "undo", a scored
-  // list keeps "-1", and only its address changes, which is what keeps a gesture the
-  // wearer already learned from vanishing when a sidebar appears.
+  // so no default fills it on a widget that has one. The action moves onto the sidebar's
+  // first row only when the panel is the only place left that reaches it: a counter keeps
+  // "undo", a scored list keeps "-1", and only the address changes, which is what keeps a
+  // capability the wearer has from vanishing when a sidebar appears.
   //
-  // Save, Reset and Close are the exception, because they are never sidebar rows: the
-  // menu already carries them, in its own constant order, so a countdown's Reset loses
-  // its gesture and keeps its home rather than becoming a row the schema refuses.
+  // It moves only then. When another gesture still performs the same action the gesture was
+  // never the double click's alone, and a row repeating it would hand the wearer a second
+  // way to do what they already do — §4.7's own rule. A reader is the case that matters: its
+  // double click is `page.prev` and its swipe up is `page.prev` too, so the sidebar takes the
+  // double click and leaves `prev` on the swipe, with no row spent on repeating it.
+  //
+  // Save, Reset and Close are the other exception, because they are never sidebar rows: the
+  // menu already carries them, in its own constant order, so a countdown's Reset loses its
+  // gesture and keeps its home rather than becoming a row the schema refuses.
   const rows = w.sidebar.rows;
-  const keepable = doublePress && !LIFECYCLE_OPS.includes(doublePress.op);
+  const reached = Object.values(rest).some((action) => canonical(action) === canonical(doublePress));
+  const keepable = !!doublePress && !reached && !LIFECYCLE_OPS.includes(doublePress.op);
   const moved = keepable && !rows.some((r) => canonical(r.action) === canonical(doublePress))
     ? [{ label: hintVerb(doublePress, w), action: doublePress }, ...rows]
     : rows;
