@@ -1,10 +1,10 @@
 import {
   CANVAS, drawLensPage, fitWords, glyph, hintVerb, HINT_ORDER, INNER_W, LENS_TYPE, LIFECYCLE_REPORT_MS,
-  renderPage, withDefaults, type Gesture, type GlyphName, type Widget,
+  LIFECYCLE_RESULT, renderPage, withDefaults, type Gesture, type GlyphName, type Widget,
 } from '@lod/widget-spec';
 import {
-  addPhrase, BAND, collisionFor, fitsTitle, homeWidget, refine as refineDraft, replacePhrase,
-  rehearsalMenu, seedTriggers, selectRow, walk,
+  addPhrase, collisionFor, fitsTitle, refine as refineDraft, replacePhrase,
+  seedTriggers, selectRow, walk, widgetActions,
   type ActionAnswer, type DraftAnswer, type LibraryItem, type MenuRow, type RefineAnswer, type SendAction,
   type WalkInput, type WalkState,
 } from './draft.js';
@@ -125,14 +125,14 @@ export function create(deps: CreateDeps): CreateScreen {
   function draw() {
     const host = el<HTMLDivElement>('lens-host');
     if (!host || !state) return;
-    const w = state.widget ?? homeWidget();
+    const w = state.widget;
     const page = renderPage(w, Date.now(), 0, state.pending ? { confirm: state.pending.label } : {});
     const hint = page.textObject.find((t) => t.containerName === 'hint');
     if (line && hint && !state.pending) {
       // The band is where the lens shows a transient line, so the rehearsal puts it there.
       hint.content = fitWords(line, INNER_W);
     }
-    drawLensPage(page, host, host.clientWidth / CANVAS.width, state.widget ? (w.selected ?? 0) : 0);
+    drawLensPage(page, host, host.clientWidth / CANVAS.width, w.selected ?? 0);
     // The frame is a picture; its label is what the band and title actually say, for
     // anyone reading the screen without seeing it.
     host.closest('.lens-frame')?.setAttribute('aria-label', `${w.title} on the glasses. Band: ${hint?.content.trim() ?? ''}`);
@@ -157,25 +157,24 @@ export function create(deps: CreateDeps): CreateScreen {
   }
 
   function menuRows(w: Widget): string {
-    return rehearsalMenu(w)
-      .map((r) => `<button class="menu-row" type="button" data-menu="${r.kind}" data-id="${r.menuItemId ?? ''}">${esc(r.label)}</button>`)
+    return widgetActions(w)
+      .map((r) => `<button class="menu-row" type="button" data-menu="${r.menuItemId}">${esc(r.label)}</button>`)
       .join('');
   }
 
-  /** The rehearsal furniture under the frame: the same keys and rows the glasses have. */
+  /** The rehearsal's controls: the gestures the widget binds and its own rows, nothing else. */
   function renderWalk() {
     const keys = el<HTMLElement>('gestures');
     const menu = el<HTMLElement>('menu');
     const back = el<HTMLButtonElement>('step-back');
-    const home = el<HTMLButtonElement>('home-back');
     if (!keys || !menu || !state) return;
     const w = state.widget;
-    keys.innerHTML = w ? gestureKeys(w) : '';
-    keys.hidden = !w || !keys.innerHTML;
-    menu.innerHTML = w ? menuRows(w) : '';
-    menu.closest<HTMLElement>('.menu-block')!.hidden = !w;
+    const actions = widgetActions(w);
+    keys.innerHTML = gestureKeys(w);
+    keys.hidden = !keys.innerHTML;
+    menu.innerHTML = menuRows(w);
+    menu.closest<HTMLElement>('.menu-block')!.hidden = actions.length === 0;
     if (back) back.hidden = history.length === 0;
-    if (home) home.hidden = w !== null;
     draw();
   }
 
@@ -304,7 +303,7 @@ export function create(deps: CreateDeps): CreateScreen {
 
   function showResult(drafted: Widget, answer: Pick<DraftAnswer, 'triggers' | 'description'>, text: string) {
     const widget = withDefaults(drafted);
-    state = { widget, start: widget, pending: null };
+    state = { widget, pending: null };
     // The drafter's own sentence where it wrote one; the person's words otherwise.
     sentence = answer.description?.trim() || text;
     // The widget's title is already a name; the person's own words stand in when it
@@ -325,16 +324,13 @@ export function create(deps: CreateDeps): CreateScreen {
         <div class="lens-frame" role="img" aria-label="How this looks on your glasses"><div id="lens-host"></div></div>
         <div class="gestures" id="gestures"></div>
         <div class="menu-block">
-          <span class="field-label">Menu</span>
+          <span class="field-label">Its own actions</span>
           <div class="menu-rows" id="menu"></div>
-          <p class="hint">The glasses' menu, in their order. Everything here is a rehearsal except Save.</p>
+          <p class="hint">The widget's menu rows, in the glasses' order. Pressing one is a rehearsal.</p>
         </div>
         <p class="notice" id="notice" hidden></p>
         <p class="err" id="walk-err" hidden></p>
-        <div class="actions">
-          <button class="btn" type="button" id="step-back" hidden>Step back</button>
-          <button class="btn" type="button" id="home-back" hidden>Back to the draft</button>
-        </div>
+        <div class="actions"><button class="btn" type="button" id="step-back" hidden>Step back</button></div>
       </div>
       <div class="card form">
         <label class="field" for="name">
@@ -477,10 +473,6 @@ export function create(deps: CreateDeps): CreateScreen {
       setWalkError(step.unsupported ? `${step.error} The preview still works; only the rehearsal needs it.` : step.error);
       return;
     }
-    if (step.save) {
-      await save();
-      return;
-    }
     history.push({ state: before, notice: step.notice ?? '' });
     if (history.length > 8) history.shift();
     state = step.state;
@@ -541,7 +533,7 @@ export function create(deps: CreateDeps): CreateScreen {
     const before = sentence;
     const widget = withDefaults(outcome.widget);
     sentence = outcome.sentence;
-    state = { widget, start: widget, pending: null };
+    state = { widget, pending: null };
     history.length = 0;
     if (!triggersEdited && Array.isArray(outcome.triggers)) {
       const reseeded = seedTriggers(outcome, widget, name);
@@ -593,7 +585,7 @@ export function create(deps: CreateDeps): CreateScreen {
         body: JSON.stringify({ name, triggers, description: sentence, params: [], spec }),
       });
       deps.haptic.success();
-      flash(BAND.saved(name));
+      flash(LIFECYCLE_RESULT.saved(name));
       const note = el<HTMLElement>('saved');
       if (note) {
         note.textContent = 'Saved. Opening your widgets…';
@@ -633,23 +625,12 @@ export function create(deps: CreateDeps): CreateScreen {
     }
     const row = target.closest<HTMLButtonElement>('[data-menu]');
     if (row) {
-      const label = row.textContent ?? '';
-      const menuRow: MenuRow = {
-        label,
-        kind: row.dataset.menu as MenuRow['kind'],
-        menuItemId: row.dataset.id ? Number(row.dataset.id) : undefined,
-      };
+      const menuRow: MenuRow = { label: row.textContent ?? '', menuItemId: Number(row.dataset.menu) };
       void onWalk({ kind: 'menu', row: menuRow });
       return;
     }
     if (target.closest('#step-back')) {
       stepBack();
-      return;
-    }
-    if (target.closest('#home-back') && state) {
-      state = { ...state, widget: state.start };
-      setNotice(undefined);
-      renderWalk();
       return;
     }
     if (target.closest('[data-refine]')) {

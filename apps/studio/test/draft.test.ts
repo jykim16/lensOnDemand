@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  addPhrase, collisionFor, fallbackTriggers, fitsTitle, homeWidget, MAX_TRIGGERS, refine, rehearsalMenu, replacePhrase,
-  seedTriggers, selectRow, spokenPhrase, walk,
+  addPhrase, collisionFor, fallbackTriggers, fitsTitle, MAX_TRIGGERS, refine, replacePhrase,
+  seedTriggers, selectRow, spokenPhrase, walk, widgetActions,
   type ActionBody, type ActionAnswer, type LibraryItem, type WalkState,
 } from '../src/draft.js';
 import { HttpError } from '../src/live.js';
@@ -43,7 +43,7 @@ const checklist: Widget = {
 
 const savedMail: LibraryItem = { id: 'saved-mail', name: 'Priya mail', triggers: ['read priya', 'her emails'] };
 
-const start = (w: Widget): WalkState => ({ widget: w, start: w, pending: null });
+const start = (w: Widget): WalkState => ({ widget: w, pending: null });
 
 describe('phrases as the lens hears them', () => {
   it('lowercases, drops punctuation and collapses spaces', () => {
@@ -136,11 +136,10 @@ describe('a name the title band can draw', () => {
   });
 });
 
-describe('the menu in the lens’s order', () => {
-  it('puts the widget’s own rows first, then Save, Reset, Close', () => {
-    expect(rehearsalMenu(mail).map((r) => r.label)).toEqual(['Archive', 'Save', 'Reset', 'Close']);
-    expect(rehearsalMenu(groceries).map((r) => r.kind)).toEqual(['save', 'reset', 'close']);
-    expect(rehearsalMenu(mail)[0]).toEqual({ label: 'Archive', kind: 'plugin', menuItemId: 1 });
+describe('the widget’s own actions', () => {
+  it('lists the widget’s own rows and nothing else', () => {
+    expect(widgetActions(mail)).toEqual([{ label: 'Archive', menuItemId: 1 }]);
+    expect(widgetActions(groceries)).toEqual([]);
   });
 });
 
@@ -154,13 +153,13 @@ describe('the rehearsal of a draft', () => {
 
     expect(send).toHaveBeenCalledWith({ widget: selectRow(checklist, 0), selected: 0, gesture: 'press', confirmed: false });
     expect(step.error).toBeUndefined();
-    expect(step.state.widget?.items?.[0]?.done).toBe(true);
+    expect(step.state.widget.items?.[0]?.done).toBe(true);
     expect(step.state.pending).toBeNull();
   });
 
-  it('sends a menu row by its lens item id', async () => {
+  it('sends a row by the id the lens gives it, and reports the dry run', async () => {
     const send = vi.fn(async (): Promise<ActionAnswer> => ({ widget: mail, dryRun: true, wouldCall: { plugin: 'gmail', tool: 'archive', args: {} } }));
-    const row = rehearsalMenu(mail)[0]!;
+    const row = widgetActions(mail)[0]!;
     const step = await walk(start(mail), { kind: 'menu', row }, send);
 
     expect(send).toHaveBeenCalledWith({ widget: mail, selected: 0, menuItemId: 1, confirmed: false });
@@ -172,20 +171,20 @@ describe('the rehearsal of a draft', () => {
     const send = vi.fn(async (body: ActionBody): Promise<ActionAnswer> =>
       body.confirmed ? { widget: { ...mail, items: mail.items?.slice(1) } } : { widget: mail, needsConfirm: true });
 
-    const asked = await walk(start(mail), { kind: 'menu', row: rehearsalMenu(mail)[0]! }, send);
+    const asked = await walk(start(mail), { kind: 'menu', row: widgetActions(mail)[0]! }, send);
     expect(asked.confirm).toBe('Archive');
-    expect(asked.state.pending).toEqual({ label: 'Archive', again: { kind: 'menu', row: rehearsalMenu(mail)[0]! } });
+    expect(asked.state.pending).toEqual({ label: 'Archive', again: { kind: 'menu', row: widgetActions(mail)[0]! } });
     expect(asked.state.widget).toEqual(mail);
 
     const answered = await walk(asked.state, { kind: 'gesture', gesture: 'press' }, send);
     expect(send).toHaveBeenLastCalledWith({ widget: mail, selected: 0, menuItemId: 1, confirmed: true });
     expect(answered.state.pending).toBeNull();
-    expect(answered.state.widget?.items).toHaveLength(1);
+    expect(answered.state.widget.items).toHaveLength(1);
   });
 
   it('cancels a confirm on a double press without calling the backend', async () => {
     const send = vi.fn(async (): Promise<ActionAnswer> => ({ widget: mail, needsConfirm: true }));
-    const asked = await walk(start(mail), { kind: 'menu', row: rehearsalMenu(mail)[0]! }, send);
+    const asked = await walk(start(mail), { kind: 'menu', row: widgetActions(mail)[0]! }, send);
     const cancelled = await walk(asked.state, { kind: 'gesture', gesture: 'doublePress' }, send);
 
     expect(send).toHaveBeenCalledTimes(1);
@@ -204,46 +203,12 @@ describe('the rehearsal of a draft', () => {
     expect(step.error).toContain('does not have this part');
   });
 
-  it('resets to the draft as it was built, confirming first, even when nothing moved', async () => {
-    const send = vi.fn(async (): Promise<ActionAnswer> => ({ widget: groceries }));
-    const moved = { ...start(groceries), widget: { ...groceries, items: groceries.items?.slice(1) } };
-    const resetRow = rehearsalMenu(groceries).find((r) => r.kind === 'reset')!;
+  it('ends at the draft when the action would close the widget', async () => {
+    const send = vi.fn(async (): Promise<ActionAnswer> => ({ widget: checklist, closed: true }));
+    const step = await walk(start(checklist), { kind: 'gesture', gesture: 'doublePress' }, send);
 
-    const asked = await walk(moved, { kind: 'menu', row: resetRow }, send);
-    expect(asked.confirm).toBe('Reset');
-    expect(asked.state.pending?.again).toBe('reset');
-
-    const restored = await walk(asked.state, { kind: 'gesture', gesture: 'press' }, send);
-    expect(restored.state.widget).toEqual(groceries);
-
-    // Reset never refuses: the same row on an untouched draft asks, and puts the draft back.
-    const again = await walk(start(groceries), { kind: 'menu', row: resetRow }, send);
-    expect(again.confirm).toBe('Reset');
-    expect(again.line).toBeUndefined();
-    const unchanged = await walk(again.state, { kind: 'gesture', gesture: 'press' }, send);
-    expect(unchanged.state.widget).toEqual(groceries);
-  });
-
-  it('closes to the home page and can come back to the draft', async () => {
-    const send = vi.fn(async (): Promise<ActionAnswer> => ({ widget: groceries }));
-    const closeRow = rehearsalMenu(groceries).find((r) => r.kind === 'close')!;
-    const closed = await walk(start(groceries), { kind: 'menu', row: closeRow }, send);
-
-    expect(send).not.toHaveBeenCalled();
-    expect(closed.state.widget).toBeNull();
-    expect(closed.notice).toBe('Close puts the home page on the glasses. Your draft is still here.');
-    expect(closed.state.start).toEqual(groceries);
-    expect(homeWidget().title).toBe('lens on demand');
-  });
-
-  it('hands Save to the studio rather than rehearsing it as done', async () => {
-    const send = vi.fn(async (): Promise<ActionAnswer> => ({ widget: groceries }));
-    const saveRow = rehearsalMenu(groceries).find((r) => r.kind === 'save')!;
-    const step = await walk(start(groceries), { kind: 'menu', row: saveRow }, send);
-
-    expect(step.save).toBe(true);
-    expect(send).not.toHaveBeenCalled();
-    expect(step.state.widget).toEqual(groceries);
+    expect(step.notice).toBe('On the glasses that closes the widget. Your draft is still here.');
+    expect(step.state.widget).toEqual(checklist);
   });
 });
 
@@ -299,21 +264,13 @@ describe('what the draft-action route can answer besides a new widget', () => {
     expect(step.state.widget).toEqual(groceries);
   });
 
-  it('lands on the home page when the action closed the widget', async () => {
-    const send = vi.fn(async (): Promise<ActionAnswer> => ({ widget: checklist, closed: true }));
-    const step = await walk(start(checklist), { kind: 'gesture', gesture: 'doublePress' }, send);
-
-    expect(step.state.widget).toBeNull();
-    expect(step.state.start).toEqual(checklist);
-  });
-
   it('names the argument error a rehearsal caught', async () => {
     const send = vi.fn(async (): Promise<ActionAnswer> => ({
       widget: mail,
       dryRun: true,
       wouldCall: { plugin: 'gmail', tool: 'archive', args: {}, issue: 'id: expected a string' },
     }));
-    const step = await walk(start(mail), { kind: 'menu', row: rehearsalMenu(mail)[0]! }, send);
+    const step = await walk(start(mail), { kind: 'menu', row: widgetActions(mail)[0]! }, send);
 
     expect(step.notice).toBe('Dry run: Archive was rehearsed, nothing ran. The tool would reject these arguments: id: expected a string.');
   });
