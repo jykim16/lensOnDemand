@@ -13,9 +13,10 @@ import type { Widget } from '@lod/widget-spec';
 
 export type LiveFrame = { widget: Widget | null; serverNow: number };
 
-/** A failed poll, carrying the HTTP status the Worker answered with. */
+/** A failed poll, carrying the HTTP status the Worker answered with, and its `reason`
+ * when the Worker sent one (the 403s that mean different things share a status). */
 export class HttpError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(readonly status: number, message: string, readonly reason?: string) {
     super(message);
     this.name = 'HttpError';
   }

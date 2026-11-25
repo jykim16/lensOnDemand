@@ -3,7 +3,14 @@ import {
 } from '@lod/widget-spec';
 import { create, type CreateScreen } from './create.js';
 import { editSavedWidget, type EditScreen } from './edit.js';
-import { HttpError, LivePoll, type LiveState } from './live.js';
+import { needsInvite, why } from './copy.js';
+import {
+  codeState, lensHtml, lensViews, newPairing, pairingHtml, revokeLens, type DeviceRow, type LensView, type Pairing,
+} from './devices.js';
+import {
+  canMint, inviteExpiry, inviteFailure, joinWithInvite, readableInvite, type Invite, type Me,
+} from './invites.js';
+import { HttpError, LivePoll } from './live.js';
 
 /**
  * Telegram Mini App studio: Library, Create and Connections. Every request
@@ -59,21 +66,18 @@ const haptic = {
   error: () => tg?.HapticFeedback.notificationOccurred('error'),
 };
 
-/** What to tell the user when a request fails: what happened and what to do. */
-function why(e: unknown, action: string): string {
-  const text = e instanceof Error ? e.message : String(e);
-  if (/initData|open the studio/i.test(text)) return 'Sign in from the Telegram bot, then try again.';
-  if (/not the owner/i.test(text)) return 'This studio belongs to another Telegram account.';
-  return `Couldn't ${action}. Try again in a moment.`;
-}
-
 async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`/studio/api${path}`, {
     ...init,
     headers: { authorization: `tma ${tg?.initData ?? ''}`, 'content-type': 'application/json', ...init.headers },
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new HttpError(res.status, (body as { error?: string }).error ?? `HTTP ${res.status}`);
+  const { error, reason } = body as { error?: string; reason?: string };
+  if (!res.ok) {
+    const failure = new HttpError(res.status, error ?? `HTTP ${res.status}`, reason);
+    if (needsInvite(failure)) showInvite();
+    throw failure;
+  }
   return body as T;
 }
 
@@ -85,6 +89,9 @@ function confirmInTelegram(message: string): Promise<boolean> {
 
 // One MainButton handler at a time; every screen change clears the last one.
 let mainHandler: (() => void) | null = null;
+
+/** True while the invite box is up in place of a screen: the door, not a broken screen. */
+let inviteShowing = false;
 
 function showMain(text: string, onClick: () => void, active = true) {
   const mb = tg?.MainButton;
@@ -107,6 +114,8 @@ const skeleton = (cards = 2) =>
   Array.from({ length: cards }, () => '<div class="card skeleton"><span></span><span></span></div>').join('');
 
 function errorCard(message: string, retry: () => void) {
+  // An account the door turned away is seeing the invite box, not a failed screen.
+  if (inviteShowing) return;
   app.innerHTML = `<div class="card"><h2>Something went wrong</h2><p class="meta">${esc(message)}</p>
     <div class="actions"><button class="btn primary" data-retry>Try again</button></div></div>`;
   app.querySelector('[data-retry]')!.addEventListener('click', retry);
@@ -339,6 +348,83 @@ function openCreate(example: string) {
   if (box) { box.value = example; box.focus(); }
 }
 
+// ---------- The door ----------
+/**
+ * An account the studio does not know yet. The Worker answers every studio request with
+ * 403 `invite_required` until a code is redeemed, which is why this replaces the screen
+ * instead of sitting inside one: there is nothing to show behind it. One field, one
+ * button, and the four ways a code can be refused each said in its own words.
+ */
+function showInvite() {
+  if (inviteShowing) return;
+  inviteShowing = true;
+  pauseLive();
+  hideMain();
+  window.scrollTo(0, 0);
+  titleEl.textContent = 'Invite code';
+  // No screen behind the door, so no screens to switch to. The class sets its own
+  // display, so hiding the bar means the inline style, not the hidden attribute.
+  tabsEl.style.display = 'none';
+  app.innerHTML = `
+    <div class="card">
+      <h2>This studio needs an invite code</h2>
+      <p class="meta">It opens for the accounts it knows about. Paste the code you were given, or ask whoever set it up for one.</p>
+      <label class="field" for="invite-code">
+        <span class="field-label">Invite code</span>
+        <input id="invite-code" autocomplete="off" autocapitalize="characters" spellcheck="false"
+          placeholder="XXXX-XXXX-XXXX-XXXX" />
+      </label>
+      <div class="actions"><button class="btn primary" type="button" data-redeem>Let me in</button></div>
+      <p class="err" id="invite-err" hidden></p>
+    </div>`;
+  (document.getElementById('invite-code') as HTMLInputElement | null)?.focus();
+}
+
+async function redeemInviteCode() {
+  const input = document.getElementById('invite-code') as HTMLInputElement | null;
+  const err = document.getElementById('invite-err');
+  const button = app.querySelector<HTMLButtonElement>('[data-redeem]');
+  if (!input || !err) return;
+  if (!input.value.trim()) {
+    err.textContent = 'Paste the code first.';
+    err.hidden = false;
+    return;
+  }
+  if (button) button.disabled = true;
+  try {
+    await joinWithInvite(input.value, (code) =>
+      api('/invite/redeem', { method: 'POST', body: JSON.stringify({ code }) }));
+    haptic.success();
+    inviteShowing = false;
+    reopen();
+  } catch (e) {
+    haptic.error();
+    if (button) button.disabled = false;
+    // A code the Worker refused is a code problem; a 401 is the session, which no code fixes.
+    err.textContent = e instanceof HttpError && e.status === 401
+      ? why(e, 'join')
+      : inviteFailure(e instanceof HttpError ? e.reason : undefined);
+    err.hidden = false;
+  }
+}
+
+/** Put the screen the person was on back up, now that the door has let them in. */
+function reopen() {
+  const id = current ?? 'live';
+  current = null;
+  show(id);
+}
+
+async function boot() {
+  try {
+    await api<Me>('/me');
+  } catch (e) {
+    // A stale session still gets the app: Live says to reopen, which is the only fix.
+    if (needsInvite(e)) return;
+  }
+  show('live');
+}
+
 // ---------- Connections ----------
 type ConnStatus = 'connected' | 'not_connected' | 'needs_reconnecting';
 type Conn = { plugin: string; title: string; kind: 'oauth' | 'apiKey'; status: ConnStatus; last4?: string };
@@ -399,18 +485,185 @@ function keyCard(c: Conn): string {
     </div>`;
 }
 
-async function connections() {
-  app.innerHTML = skeleton(1);
-  try {
-    const list = await api<Conn[]>('/connections');
-    if (!list.length) {
-      app.innerHTML = '<div class="card empty"><h2>Nothing to connect yet</h2><p class="meta">Widgets that read your mail or tasks ask for it here.</p></div>';
-      return;
-    }
-    const google = list.filter((c) => c.kind === 'oauth');
-    const keys = list.filter((c) => c.kind === 'apiKey');
-    app.innerHTML = [google.length ? googleCard(google) : '', ...keys.map(keyCard)].join('');
+/**
+ * The account this studio is signed in as. Quiet, at the bottom: it is here so a person
+ * who opened the studio from the wrong Telegram account sees whose widgets these are
+ * instead of reading a permissions problem into an empty library.
+ */
+function whoLine(userId: number): string {
+  return `<p class="who">Signed in with Telegram account <span class="who-id">${esc(String(userId))}</span>.</p>`;
+}
 
+/**
+ * The glasses card: the lenses paired to this account, and the code that pairs another.
+ *
+ * A code lives on this screen while it lasts and is never replaced behind the person's
+ * back — a code that changes while it is being typed on the glasses is worse than one
+ * that ran out — so expiry turns the block into the sentence and a button for a new one.
+ */
+let pairing: Pairing | null = null;
+let pairClock: number | undefined;
+/** The rows as last drawn, so a Revoke tap has the label its confirm names. */
+let lensList: LensView[] = [];
+
+function glassesCard(rows: DeviceRow[] | null, loadError: string | null): string {
+  const body = rows === null
+    ? `<p class="err">${esc(loadError ?? 'Couldn’t load your glasses.')}</p>`
+    : lensList.length
+      ? lensList.map(lensHtml).join('')
+      : '<p class="meta">No glasses paired yet. Pair them and anything you build here can open on them.</p>';
+  return `
+    <div class="card" id="glasses">
+      <div class="card-head">
+        <h2>Your glasses</h2>
+        ${pairing ? '' : '<button class="btn primary" type="button" data-pair>Pair glasses</button>'}
+      </div>
+      ${pairing ? `<div id="pair-block">${pairingHtml(pairing, Date.now())}</div>` : ''}
+      ${body}
+      <p class="err" id="glasses-err" hidden></p>
+    </div>`;
+}
+
+/** Tick the countdown in place; the code itself is only redrawn when it expires. */
+function paintPairClock() {
+  if (pairClock !== undefined) window.clearInterval(pairClock);
+  pairClock = undefined;
+  if (!pairing || !codeState(pairing.expiresAt, Date.now()).live) return;
+  pairClock = window.setInterval(() => {
+    if (!pairing) return;
+    const state = codeState(pairing.expiresAt, Date.now());
+    if (!state.live) { paintPairing(); return; }
+    const el = document.getElementById('pair-time');
+    if (el) el.textContent = state.label;
+  }, 1000);
+}
+
+function paintPairing() {
+  const block = document.getElementById('pair-block');
+  if (!block || !pairing) return;
+  block.innerHTML = pairingHtml(pairing, Date.now());
+  paintPairClock();
+}
+
+async function startPairing() {
+  const err = document.getElementById('glasses-err');
+  if (err) err.hidden = true;
+  try {
+    pairing = await newPairing(() => api<Pairing>('/devices/pairing', { method: 'POST' }));
+    const head = document.getElementById('glasses')?.querySelector('.card-head');
+    head?.querySelector('[data-pair]')?.remove();
+    if (!document.getElementById('pair-block')) head?.insertAdjacentHTML('afterend', '<div id="pair-block"></div>');
+    paintPairing();
+  } catch (e) {
+    haptic.error();
+    if (err) { err.textContent = why(e, 'get a code'); err.hidden = false; }
+  }
+}
+
+async function revokeById(id: string) {
+  const lens = lensList.find((l) => l.id === id);
+  if (!lens) return;
+  try {
+    const outcome = await revokeLens(lens, {
+      confirm: confirmInTelegram,
+      revoke: async (lensId) => { await api(`/devices/${encodeURIComponent(lensId)}`, { method: 'DELETE' }); },
+    });
+    if (outcome === 'cancelled') return;
+    haptic.success();
+    void connections();
+  } catch (e) {
+    haptic.error();
+    const err = document.getElementById('glasses-err');
+    if (err) { err.textContent = why(e, 'revoke it'); err.hidden = false; }
+  }
+}
+
+/** The minting affordance, on one quiet line under the account, and the card it fills. */
+function mintRow(): string {
+  return `<button class="btn quiet" type="button" data-mint>Invite someone to this studio</button>
+    <div class="card" id="invite-out" hidden></div>`;
+}
+
+/** The code just minted, so Copy has something to put on the clipboard. */
+let minted: Invite | null = null;
+
+async function mintInvite() {
+  const out = document.getElementById('invite-out');
+  const button = app.querySelector<HTMLButtonElement>('[data-mint]');
+  if (button) button.disabled = true;
+  try {
+    minted = await api<Invite>('/invites', { method: 'POST' });
+    haptic.success();
+    if (!out) return;
+    const shown = readableInvite(minted.code);
+    out.hidden = false;
+    out.innerHTML = `
+      <div class="card-head"><h2>Invite code</h2></div>
+      <p class="code invite" aria-label="Invite code ${esc(shown.replace(/-/g, ' '))}">${esc(shown)}</p>
+      <p class="pair-timer">${esc(inviteExpiry(minted.expiresAt, Date.now()))}</p>
+      <div class="actions"><button class="btn" type="button" data-copy>Copy code</button></div>`;
+    out.scrollIntoView({ block: 'nearest' });
+  } catch (e) {
+    haptic.error();
+    const err = document.getElementById('glasses-err');
+    if (err) {
+      err.textContent = e instanceof HttpError && e.status === 403
+        ? 'Only the account that set this studio up can invite someone.'
+        : why(e, 'make an invite code');
+      err.hidden = false;
+    }
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function copyInvite() {
+  if (!minted) return;
+  const button = app.querySelector<HTMLButtonElement>('[data-copy]');
+  try {
+    await navigator.clipboard.writeText(minted.code);
+    haptic.success();
+    if (button) button.textContent = 'Copied';
+  } catch {
+    if (button) button.textContent = 'Press and hold the code to copy it';
+  }
+}
+
+/** Leaving Connections drops the code: coming back is a fresh decision, never a stale one. */
+function stopPairing() {
+  if (pairClock !== undefined) window.clearInterval(pairClock);
+  pairClock = undefined;
+  pairing = null;
+}
+
+async function connections() {
+  if (inviteShowing) return;
+  app.innerHTML = skeleton(2);
+  const [list, devices, me] = await Promise.allSettled([
+    api<Conn[]>('/connections'),
+    api<DeviceRow[]>('/devices'),
+    api<Me>('/me'),
+  ]);
+  if (list.status === 'rejected') {
+    errorCard(why(list.reason, 'load your connections'), () => void connections());
+    return;
+  }
+  const lensRows = devices.status === 'fulfilled' ? devices.value : null;
+  lensList = lensViews(lensRows ?? []);
+  const google = list.value.filter((c) => c.kind === 'oauth');
+  const keys = list.value.filter((c) => c.kind === 'apiKey');
+  const services = list.value.length
+    ? [google.length ? googleCard(google) : '', ...keys.map(keyCard)].join('')
+    : '<div class="card empty"><h2>Nothing to connect yet</h2><p class="meta">Widgets that read your mail or tasks ask for it here.</p></div>';
+  const account = me.status === 'fulfilled' ? me.value : null;
+  app.innerHTML = [
+    glassesCard(lensRows, devices.status === 'rejected' ? why(devices.reason, 'load your glasses') : null),
+    services,
+    account ? whoLine(account.userId) : '',
+    account && canMint(account) ? mintRow() : '',
+  ].join('');
+  paintPairClock();
+  try {
     app.querySelectorAll<HTMLButtonElement>('[data-google]').forEach((b) => b.addEventListener('click', async () => {
       try {
         const { url } = await api<{ url: string }>('/connections/google/start', { method: 'POST' });
@@ -491,6 +744,7 @@ function show(id: TabId) {
   current = id;
   const index = ORDER.indexOf(id);
   titleEl.textContent = TABS[id].title;
+  tabsEl.style.display = '';
   pill.style.transform = `translateX(${index * 100}%)`;
   for (const b of tabsEl.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
     const on = b.dataset.tab === id;
@@ -508,6 +762,7 @@ function show(id: TabId) {
   }
   hideMain();
   pauseLive();
+  if (id !== 'connections') stopPairing();
   window.scrollTo(0, 0);
   void TABS[id].render();
   if (id === 'live' && document.visibilityState === 'visible') resumeLive();
@@ -538,6 +793,26 @@ app.addEventListener('click', (e) => {
   closeMenus();
   menu.hidden = !opening;
 });
+// The glasses card's own taps are delegated: the pairing block is redrawn in place when
+// a code expires, so its button cannot carry a listener bound at render time.
+app.addEventListener('click', (e) => {
+  const target = e.target as HTMLElement;
+  if (target.closest('[data-pair]') || target.closest('[data-newpair]')) { void startPairing(); return; }
+  if (target.closest('[data-redeem]')) { void redeemInviteCode(); return; }
+  if (target.closest('[data-mint]')) { void mintInvite(); return; }
+  if (target.closest('[data-copy]')) { void copyInvite(); return; }
+  const revoke = target.closest<HTMLButtonElement>('[data-revoke]');
+  if (revoke) void revokeById(revoke.dataset.revoke!);
+});
+
+// Enter in the invite field is the button: a code is pasted and sent, not retyped.
+app.addEventListener('keydown', (e) => {
+  if ((e as KeyboardEvent).key === 'Enter' && (e.target as HTMLElement).id === 'invite-code') {
+    e.preventDefault();
+    void redeemInviteCode();
+  }
+});
+
 // A tap anywhere else, including one that scrolls the page, dismisses the menu.
 window.addEventListener('scroll', closeMenus, { passive: true });
 
@@ -550,4 +825,4 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('resize', drawMirror);
 
-show('live');
+void boot();

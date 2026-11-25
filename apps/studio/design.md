@@ -211,8 +211,13 @@ Screens, per the design doc:
   press and swipes. Built for Create: the shared renderer draws the page at the width
   of the card, and the keys run `applyOp` locally, so the draft is playable before it
   is saved.
-- **Connections:** every plugin with its status and Connect or Disconnect, drawn from
-  the plugin manifests so a new plugin needs no studio code. Built.
+- **Connections:** this account's glasses — the lenses it has paired, and the pairing
+  code that adds another — then every plugin with its status and Connect or Disconnect,
+  drawn from the plugin manifests so a new plugin needs no studio code, and the signed-in
+  Telegram account in one quiet line at the bottom. For the owner's own account that line
+  is followed by a quiet way to mint an invite. Built.
+- **The door:** an account the studio does not know yet sees one card with an invite-code
+  field instead of any screen, and lands in the app once the code is accepted. Built.
 
 ### Create: the draft, its phrases, and the rehearsal
 
@@ -246,6 +251,34 @@ transport. `src/create.ts` draws it; `main.ts` only mounts it.
   survive a revision; a failed revision keeps the draft exactly as it was.
 - **The spec is behind a closed `<details>`**, so the JSON is there for debugging and
   not on screen.
+
+### The door: who is allowed in, and the two kinds of code
+
+The studio's own auth is unchanged (Telegram `initData`, verified by the Worker), but the
+Worker now keeps a users table and answers every studio request from an account that is
+not in it with `403 { reason: 'invite_required' }`. Two codes exist in the product and the
+studio keeps them apart on purpose: a **pairing code** joins a pair of glasses to an
+account, an **invite code** joins a person to the studio.
+
+- `src/copy.ts` branches on the Worker's stable `reason`, never on its prose. A 401 (or an
+  `initdata_*` reason) is the session and says to reopen from the bot; `invite_required` is
+  the door and is a prompt, not an error; any other 403 is this account not being allowed
+  that one action. The old `/not the owner/` match outlived its message, so it is gone.
+- `api()` raises the invite card the moment a refusal carries `invite_required`, and
+  `errorCard()` refuses to paint over it, so a screen that was loading when the door
+  answered cannot replace the way in with an error.
+- Boot asks `GET /me` first. That single call is the gate: it either identifies the account
+  (and the app opens) or raises the invite card.
+- The invite card takes the code as typed — the Worker is lenient about case and dashes —
+  and gives each refusal its own sentence: not a code of ours, already used, expired, and
+  the lockout after too many tries. A 401 while redeeming keeps the session sentence, since
+  no code fixes a stale session.
+- Minting looks only at `admin` from `GET /me`, and only the owner's seeded row has it. The
+  affordance is one quiet line under the account line, so a person who never invites anyone
+  barely sees it; the card it fills shows the code as minted (four groups of four), when it
+  stops working, and a Copy button.
+- Nobody else is treated specially: the owner's row and an invitee's row are the same row
+  with the same request-time check, and only the minting affordance reads `admin`.
 
 ### Live: the mirror of the glasses
 
@@ -291,7 +324,9 @@ Full contract in `../backend/design.md`. In short (all under `/studio/api`, all 
 
 | Call | Body | Answer |
 | --- | --- | --- |
-| `GET /me` | | `{ userId }` (unused by the UI today) |
+| `GET /me` | | `{ userId, owner, admin, source }`: the account line, and whether to offer minting |
+| `POST /invites` | | `{ code, expiresAt }`, admin only (403 `not_admin`); 16 Crockford characters, 24 hours |
+| `POST /invite/redeem` | `{ code }` | `{ userId, registered, alreadyRegistered }`, or 404 `invite_unknown` / 409 `invite_used` / 410 `invite_expired` / 429 `invite_rate_limited` |
 | `GET /current` | | `{ widget, serverNow }`: the glasses' widget (or `null`) and the Worker's clock; `no-store`; 503 when the Durable Object fails |
 | `GET /saved` | | `SavedWidget[]` |
 | `POST /saved` | `{ id?, name, triggers[], description, params: Param[], spec }` | `SavedWidget` or 400 `{ error }` |
@@ -300,6 +335,9 @@ Full contract in `../backend/design.md`. In short (all under `/studio/api`, all 
 | `POST /draft` | `{ description }` | `{ widget, triggers?, description?, error? }` — `triggers` is absent on a Worker too old to send it, which is the only case the studio seeds its fallback table |
 | `POST /draft/refine` | `{ widget, instruction }` | `{ widget, triggers?, description?, error? }` — stateless; a failure returns the original widget plus `error` |
 | `POST /draft/action` | `{ widget, gesture?, menuItemId?, selected?, confirmed?, dryRun? }` | `{ widget, needsConfirm?, dryRun?, closed?, wouldCall?, error? }` — stateless; a `plugin.call` is a dry run unless the caller sends `dryRun: false` |
+| `POST /devices/pairing` | | `{ code, expiresAt }` — eight Crockford base-32 characters, single use, five minutes |
+| `GET /devices` | | `[{ id, createdAt, revokedAt }]`, newest first; a token is never returned |
+| `DELETE /devices/:id` | | `{ ok }`, or 404 `{ error }`; the lens's token stops resolving on its next request |
 | `GET /connections` | | `[{ plugin, title, kind, status, last4? }]` |
 | `POST /connections/google/start` | | `{ url }` |
 | `POST /connections/:plugin/key` | `{ key }` | `{ ok, reason? }` |
@@ -319,7 +357,13 @@ the lens. Saving with an existing `id` updates it and bumps `version`.
 | File | What it does |
 | --- | --- |
 | `index.html` | Loads Telegram's script, inline styles using Telegram theme variables, nav (Library, Create, Connections), `#app` mount. |
-| `src/main.ts` | The shell and the screens that are not Create: `api()` helper, Live, Library, Connections, tab switching, `visibilitychange` refresh after Google sign-in. |
+| `src/main.ts` | The shell and the screens that are not Create: `api()` helper, Live, Library, Connections (glasses card, pairing code, services, account line), tab switching, `visibilitychange` refresh after Google sign-in. |
+| `src/devices.ts` | Pairing and the device list with no DOM: the code as it is shown, its countdown and what replaces it at expiry, the rows, the revoke confirm. |
+| `src/copy.ts` | `why()`: the session (401 / `initdata_*`), the door (`invite_required`), a plain 403, and the retry line — branched on the Worker's `reason`, not its prose. `needsInvite()` is the one test for the door. |
+| `src/invites.ts` | The invite half with no DOM: who may mint, the code as shown, its expiry line, the four refusal sentences, and redeeming a typed code. |
+| `test/invites.test.ts` | 6 tests: `admin` alone permits minting, the code shown as minted, the four refusals distinct, and the typed code sent unchanged. |
+| `test/devices.test.ts` | 11 tests: the code shown grouped with its countdown, the expired state offering a new one, the rows, and revoke behind a confirm. |
+| `test/copy.test.ts` | 6 tests: the session, the door and a plain 403 stay three sentences, and the retired wording matches nothing. |
 | `src/create.ts` | The Create screen: the draft frame, the phrase chips and their editor, the refine box, the rehearsal's keys and menu, the debug JSON. |
 | `src/draft.ts` | Create's logic with no DOM: phrase normalisation and collisions, the fallback table, name limits, the widget's own actions, the rehearsal and the refine call. |
 | `test/draft.test.ts` | 27 tests: phrases, collisions, the fallback, the name limit, the widget's own rows, every rehearsal path (gesture, row, confirm, cancel, dry run, action error, closed) and refine keeping the draft on failure. |
@@ -332,8 +376,10 @@ the lens. Saving with an existing `id` updates it and bumps `version`.
 Built and typechecked: Live (mirror, poll lifecycle, empty, reconnecting and stale
 states), Library (with a lens thumbnail per card), Create (draft, the drafter's phrases
 edited by hand, refine in plain words, a walked-through rehearsal, name, Save), Send to
-lens, Delete, Connections (Google start, API key form,
-Disconnect, refresh on return).
+lens, Delete, Connections (pairing code, paired lenses with revoke behind a confirm,
+the signed-in account, minting an invite for the owner's account, Google start, API key
+form, Disconnect, refresh on return), and the door (the invite card, and landing in the app
+once a code is accepted).
 Backend side verified against `wrangler dev` with test values: tampered initData is
 refused, saving a bad spec gives 400, Send to lens works.
 
@@ -358,7 +404,11 @@ still needs one open of the studio from Telegram.
 - A failed draft shows the reason and a rephrasing hint and offers no Save at all; the
   backend's "Couldn't build that" placeholder can never be saved.
 - No Edit screen; to change a saved widget today you delete and recreate it.
-- `/studio/api/me` exists but the UI doesn't call it.
+- The revocation copy says a lens stops right away; the Worker enforces it on the next
+  request, which is what the design means by "immediately" (there is no push to a lens).
+- The invite half was built against LENS-48's routes before they merged, so the studio and
+  its copy landed with them: pairing and invites cannot both work on a Worker that has only
+  the pairing routes.
 
 ## Implementation checklist, in order
 
