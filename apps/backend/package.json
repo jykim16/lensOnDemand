@@ -1,0 +1,25 @@
+{
+  "name": "@lod/backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "build": "node ../../scripts/copy-static.mjs && wrangler deploy --dry-run --outdir dist",
+    "deploy": "wrangler deploy",
+    "types": "wrangler types",
+    "typecheck": "wrangler types >/dev/null && tsc -p ."
+  },
+  "dependencies": {
+    "@lod/plugin-gmail": "workspace:*",
+    "@lod/plugin-kit": "workspace:*",
+    "@lod/plugin-tasks": "workspace:*",
+    "@lod/widget-spec": "workspace:*",
+    "@openai/agents": "0.22.0",
+    "hono": "4.13.22",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "wrangler": "4.168.0"
+  }
+}

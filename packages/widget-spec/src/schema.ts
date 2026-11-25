@@ -1,0 +1,123 @@
+import { z } from 'zod';
+
+/**
+ * The widget spec: the one shape the agent fills, the backend stores and the
+ * lens renders. Limits come from the design doc's SDK table.
+ */
+
+export const WIDGET_TYPES = ['text', 'countdown', 'checklist', 'counter', 'list', 'reader'] as const;
+export const GESTURES = ['press', 'doublePress', 'swipeUp', 'swipeDown'] as const;
+
+export const LIMITS = {
+  titleChars: 40,
+  bodyChars: 600,
+  items: 20,
+  countersMin: 2,
+  countersMax: 4,
+  menuItems: 9, // the lens adds Close as the 10th
+  menuLabelBytes: 32,
+} as const;
+
+const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
+
+export const ActionSchema = z.discriminatedUnion('op', [
+  z.object({ op: z.enum(['timer.pause', 'timer.resume', 'timer.cancel']) }),
+  z.object({ op: z.literal('timer.add'), seconds: z.number().int() }),
+  z.object({ op: z.enum(['item.toggle', 'item.open']) }),
+  z.object({ op: z.literal('counter.add'), counterId: z.string(), delta: z.number().int() }),
+  z.object({ op: z.literal('counter.undo') }),
+  z.object({ op: z.enum(['page.next', 'page.prev']) }),
+  z.object({
+    op: z.literal('plugin.call'),
+    plugin: z.string(),
+    tool: z.string(),
+    args: z.record(z.string(), z.unknown()),
+    confirm: z.boolean(),
+  }),
+]);
+export type Action = z.infer<typeof ActionSchema>;
+
+export const ItemSchema = z.object({
+  id: z.string(),
+  label: z.string().max(63), // simulator caps list item text at 63 bytes
+  done: z.boolean().optional(),
+  ref: z.string().optional(), // the plugin's own id, e.g. a Gmail message id
+});
+export type Item = z.infer<typeof ItemSchema>;
+
+export const CounterSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  value: z.number().int(),
+});
+
+export const CountdownSchema = z.object({
+  endsAt: z.string(), // ISO time from the server clock
+  durationSec: z.number().int().positive(),
+  paused: z.object({ remainingSec: z.number().int().nonnegative() }).optional(),
+});
+
+export const MenuItemSchema = z.object({
+  label: z.string().refine((s) => utf8Bytes(s) <= LIMITS.menuLabelBytes, 'menu label over 32 bytes'),
+  action: ActionSchema,
+});
+
+export const WidgetSchema = z
+  .object({
+    id: z.string(),
+    type: z.enum(WIDGET_TYPES),
+    title: z.string().max(LIMITS.titleChars),
+    body: z.string().max(LIMITS.bodyChars).optional(),
+    pages: z.array(z.string().max(LIMITS.bodyChars)).optional(), // reader only
+    page: z.number().int().nonnegative().optional(),
+    countdown: CountdownSchema.optional(),
+    items: z.array(ItemSchema).max(LIMITS.items).optional(),
+    selected: z.number().int().nonnegative().optional(),
+    counters: z.array(CounterSchema).max(LIMITS.countersMax).optional(),
+    bindings: z.partialRecord(z.enum(GESTURES), ActionSchema),
+    menu: z.array(MenuItemSchema).max(LIMITS.menuItems).optional(),
+    source: z
+      .object({ plugin: z.string(), tool: z.string(), args: z.record(z.string(), z.unknown()) })
+      .optional(),
+    savedFrom: z.string().optional(), // saved widget id when it came from the studio library
+    undo: z.array(z.object({ counterId: z.string(), delta: z.number().int() })).max(50).optional(),
+  })
+  .superRefine((w, ctx) => {
+    const need = (cond: boolean, msg: string) => {
+      if (!cond) ctx.addIssue({ code: 'custom', message: msg });
+    };
+    switch (w.type) {
+      case 'countdown':
+        need(!!w.countdown, 'countdown widget needs countdown');
+        break;
+      case 'checklist':
+      case 'list':
+        need(!!w.items && w.items.length > 0, `${w.type} widget needs items`);
+        break;
+      case 'counter':
+        need(
+          !!w.counters && w.counters.length >= LIMITS.countersMin,
+          `counter widget needs ${LIMITS.countersMin} to ${LIMITS.countersMax} counters`,
+        );
+        break;
+      case 'reader':
+        need(!!w.body || (!!w.pages && w.pages.length > 0), 'reader widget needs body or pages');
+        break;
+      case 'text':
+        break;
+    }
+  });
+export type Widget = z.infer<typeof WidgetSchema>;
+export type WidgetType = Widget['type'];
+export type Gesture = (typeof GESTURES)[number];
+
+/** Fallback the backend shows when the agent fails or returns something invalid. */
+export function fallbackWidget(id: string, request: string): Widget {
+  return {
+    id,
+    type: 'text',
+    title: "Couldn't build that",
+    body: request.slice(0, LIMITS.bodyChars),
+    bindings: {},
+  };
+}

@@ -1,0 +1,425 @@
+import { DurableObject } from 'cloudflare:workers';
+import {
+  applyOp, fillParams, matchSaved, paginate, SavedWidgetSchema, WidgetSchema, withDefaults,
+  type Action, type Gesture, type SavedWidget, type Widget,
+} from '@lod/widget-spec';
+import { PluginHttpError, type LensHint, type PluginManifest, type ToolContext } from '@lod/plugin-kit';
+import type { AppEnv } from './env.js';
+import { requestWidget } from './agent.js';
+import { PLUGINS, bindSelected, findTool } from './plugins.js';
+import { open, seal } from './crypto.js';
+import { exchangeCode, refreshAccess, revoke, startLink } from './google.js';
+import { openDeepgram, type SttSession } from './deepgram.js';
+
+/**
+ * One Durable Object per pair of glasses (one owner for the hackathon). It holds
+ * the lens WebSocket, the Deepgram stream, the agent run, the current widget and
+ * its back stack, the saved library and plugin connections, all in its SQLite.
+ */
+
+export type ActionInput = {
+  gesture?: Gesture;
+  menuItemId?: number;
+  selected?: number;
+  confirmed?: boolean;
+};
+
+export type ConnectionStatus = {
+  plugin: string; title: string; kind: 'oauth' | 'apiKey';
+  status: 'connected' | 'not_connected' | 'needs_reconnecting'; last4?: string;
+};
+
+type Down =
+  | { type: 'state'; text: string }
+  | { type: 'transcript'; text: string }
+  | { type: 'widget'; widget: Widget | null; serverNow: number }
+  | { type: 'error'; message: string };
+
+const authKey = (m: PluginManifest) => (m.auth.kind === 'oauth' ? m.auth.provider : m.name);
+
+export class DeviceObject extends DurableObject<AppEnv> {
+  private sql: SqlStorage;
+  private sockets = new Set<WebSocket>();
+  private stt: SttSession | null = null;
+  private accessCache = new Map<string, { token: string; until: number }>();
+
+  constructor(ctx: DurableObjectState, env: AppEnv) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS widgets (id TEXT PRIMARY KEY, json TEXT NOT NULL, created INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS saved_widgets (
+        id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL, triggers TEXT NOT NULL,
+        description TEXT NOT NULL, params TEXT NOT NULL, spec TEXT NOT NULL, version INTEGER NOT NULL,
+        created INTEGER NOT NULL, updated INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS connections (
+        key TEXT PRIMARY KEY, kind TEXT NOT NULL, scopes TEXT NOT NULL, secret TEXT NOT NULL,
+        status TEXT NOT NULL, last_ok INTEGER, updated INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS oauth_states (state TEXT PRIMARY KEY, verifier TEXT NOT NULL, expires INTEGER NOT NULL);
+    `);
+  }
+
+  // ---------- small storage helpers ----------
+  private kvGet<T>(k: string): T | null {
+    const row = this.sql.exec<{ v: string }>('SELECT v FROM kv WHERE k = ?', k).toArray()[0];
+    return row ? (JSON.parse(row.v) as T) : null;
+  }
+  private kvSet(k: string, v: unknown) {
+    this.sql.exec('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v', k, JSON.stringify(v));
+  }
+  private newId = () => crypto.randomUUID().slice(0, 8);
+
+  private current(): Widget | null {
+    return this.kvGet<Widget>('current');
+  }
+  private setCurrent(w: Widget | null, opts: { push?: boolean } = {}) {
+    const prev = this.current();
+    if (opts.push && prev) this.kvSet('stack', [...(this.kvGet<Widget[]>('stack') ?? []), prev].slice(-10));
+    if (w) this.sql.exec('INSERT OR REPLACE INTO widgets (id, json, created) VALUES (?, ?, ?)', w.id, JSON.stringify(w), Date.now());
+    this.kvSet('current', w);
+    this.broadcast({ type: 'widget', widget: w, serverNow: Date.now() });
+    return w;
+  }
+  private back(): Widget | null {
+    const stack = this.kvGet<Widget[]>('stack') ?? [];
+    const prev = stack.pop() ?? null;
+    this.kvSet('stack', stack);
+    return this.setCurrent(prev);
+  }
+
+  // ---------- lens API (called over RPC from the Worker) ----------
+  async getCurrent() {
+    return { widget: this.current(), serverNow: Date.now() };
+  }
+
+  /** A request from the lens transcript or the typed box: fast path first, then the agent. */
+  async request(text: string): Promise<Widget> {
+    this.broadcast({ type: 'transcript', text });
+    const library = this.listSaved();
+    const hit = matchSaved(text, library);
+    if (hit) return this.setCurrent(this.stamp(withDefaults(fillParams(hit.saved, this.newId(), hit.params))))!;
+
+    this.broadcast({ type: 'state', text: 'thinking...' });
+    const { widget, error } = await requestWidget(text, await this.agentDeps('lens', library), this.newId);
+    if (error) console.warn('agent fallback:', error);
+    return this.setCurrent(this.stamp(widget))!;
+  }
+
+  async action(widgetId: string, input: ActionInput): Promise<{ widget: Widget | null; needsConfirm?: boolean }> {
+    let w = this.current();
+    if (!w || w.id !== widgetId) return { widget: w };
+    if (input.selected != null && w.items) w = { ...w, selected: Math.min(input.selected, w.items.length - 1) };
+
+    let action: Action | undefined;
+    if (input.menuItemId != null) {
+      if (input.menuItemId === 99) return { widget: this.back() };
+      action = w.menu?.[input.menuItemId - 1]?.action;
+    } else if (input.gesture) {
+      action = w.bindings[input.gesture];
+      if (!action && input.gesture === 'doublePress') return { widget: this.back() };
+    }
+    if (!action) return { widget: w };
+
+    switch (action.op) {
+      case 'item.open':
+        return { widget: await this.openItem(w) };
+      case 'item.toggle': {
+        const next = applyOp(w, action).widget!;
+        this.setCurrent(next);
+        await this.writeBackToggle(next);
+        return { widget: this.current() };
+      }
+      case 'plugin.call': {
+        const found = findTool(action.plugin, action.tool);
+        if (!found) return { widget: w };
+        if ((action.confirm || found.tool.destructive) && !input.confirmed) return { widget: w, needsConfirm: true };
+        const ref = w.items?.[w.selected ?? 0]?.ref;
+        await this.callTool(found.manifest, found.tool.name, bindSelected(action.args, ref));
+        const stack = this.kvGet<Widget[]>('stack') ?? [];
+        return { widget: stack.length ? await this.refresh(this.back()) : await this.refresh(w) };
+      }
+      default: {
+        const r = applyOp(w, action);
+        return { widget: r.closed ? this.back() : this.setCurrent(r.widget) };
+      }
+    }
+  }
+
+  // ---------- studio API ----------
+  listSaved(): SavedWidget[] {
+    return this.sql.exec<Record<string, string | number>>('SELECT * FROM saved_widgets ORDER BY updated DESC').toArray().map((r) =>
+      SavedWidgetSchema.parse({
+        id: r.id, name: r.name, triggers: JSON.parse(String(r.triggers)), description: r.description,
+        params: JSON.parse(String(r.params)), spec: JSON.parse(String(r.spec)), version: r.version,
+      }),
+    );
+  }
+
+  /** Save (or update) a widget in the library. It must render with its param defaults filled in. */
+  saveWidget(input: Omit<SavedWidget, 'id' | 'version'> & { id?: string }): SavedWidget {
+    const existing = input.id ? this.listSaved().find((s) => s.id === input.id) : undefined;
+    const saved = SavedWidgetSchema.parse({ ...input, id: existing?.id ?? this.newId(), version: (existing?.version ?? 0) + 1 });
+    fillParams(saved, 'check'); // throws if the spec can't become a valid widget
+    const now = Date.now();
+    this.sql.exec(
+      `INSERT INTO saved_widgets (id, owner, name, triggers, description, params, spec, version, created, updated)
+       VALUES (?, 'owner', ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET name=excluded.name, triggers=excluded.triggers, description=excluded.description,
+         params=excluded.params, spec=excluded.spec, version=excluded.version, updated=excluded.updated`,
+      saved.id, saved.name, JSON.stringify(saved.triggers), saved.description, JSON.stringify(saved.params),
+      JSON.stringify(saved.spec), saved.version, now, now,
+    );
+    return saved;
+  }
+
+  deleteSaved(id: string) {
+    this.sql.exec('DELETE FROM saved_widgets WHERE id = ?', id);
+  }
+
+  /** Send to lens: make it the current widget and push it down the socket. */
+  sendSaved(id: string): Widget | null {
+    const saved = this.listSaved().find((s) => s.id === id);
+    return saved ? this.setCurrent(this.stamp(withDefaults(fillParams(saved, this.newId()))), { push: true }) : null;
+  }
+
+  /** Studio Create screen: the same agent drafts a widget in studio mode. */
+  async draft(description: string) {
+    const { widget, error } = await requestWidget(description, await this.agentDeps('studio', []), this.newId);
+    return { widget, error };
+  }
+
+  listConnections(): ConnectionStatus[] {
+    return PLUGINS.map((m) => {
+      const row = this.sql.exec<{ status: string; secret: string }>('SELECT status, secret FROM connections WHERE key = ?', authKey(m)).toArray()[0];
+      return {
+        plugin: m.name, title: m.title, kind: m.auth.kind,
+        status: (row?.status as ConnectionStatus['status']) ?? 'not_connected',
+        ...(m.auth.kind === 'apiKey' && row ? { last4: this.kvGet<string>(`last4:${m.name}`) ?? undefined } : {}),
+      };
+    });
+  }
+
+  async saveApiKey(plugin: string, key: string): Promise<{ ok: boolean; reason?: string }> {
+    const m = PLUGINS.find((p) => p.name === plugin);
+    if (!m || m.auth.kind !== 'apiKey') return { ok: false, reason: 'not an API key plugin' };
+    if (!(await m.auth.test(key, fetch))) return { ok: false, reason: 'the test call failed' };
+    await this.storeSecret(m.name, 'apiKey', [], key);
+    this.kvSet(`last4:${m.name}`, key.slice(-4));
+    return { ok: true };
+  }
+
+  async disconnect(plugin: string) {
+    const m = PLUGINS.find((p) => p.name === plugin);
+    if (!m) return;
+    const key = authKey(m);
+    if (m.auth.kind === 'oauth') {
+      const row = this.sql.exec<{ secret: string }>('SELECT secret FROM connections WHERE key = ?', key).toArray()[0];
+      if (row) await revoke(await open(row.secret, this.env.CONNECTIONS_KEY));
+    }
+    this.sql.exec('DELETE FROM connections WHERE key = ?', key);
+    this.accessCache.delete(key);
+  }
+
+  /** Google sign-in link covering every Google plugin's scopes, so one sign-in connects Gmail and Tasks. */
+  async googleStart(): Promise<string> {
+    const scopes = [...new Set(PLUGINS.flatMap((p) => (p.auth.kind === 'oauth' && p.auth.provider === 'google' ? p.auth.scopes : [])))];
+    const link = await startLink({ clientId: this.env.GOOGLE_CLIENT_ID, redirectUri: this.redirectUri(), scopes });
+    this.sql.exec('DELETE FROM oauth_states WHERE expires < ?', Date.now());
+    this.sql.exec('INSERT INTO oauth_states (state, verifier, expires) VALUES (?, ?, ?)', link.state, link.verifier, link.expiresAt);
+    return link.url;
+  }
+
+  async googleCallback(state: string, code: string): Promise<{ ok: boolean; reason?: string }> {
+    const row = this.sql.exec<{ verifier: string; expires: number }>('SELECT verifier, expires FROM oauth_states WHERE state = ?', state).toArray()[0];
+    this.sql.exec('DELETE FROM oauth_states WHERE state = ?', state);
+    if (!row || row.expires < Date.now()) return { ok: false, reason: 'sign-in link expired, start again from the studio' };
+    const tokens = await exchangeCode({
+      code, verifier: row.verifier, clientId: this.env.GOOGLE_CLIENT_ID,
+      clientSecret: this.env.GOOGLE_CLIENT_SECRET, redirectUri: this.redirectUri(),
+    });
+    if (!tokens.refresh_token) return { ok: false, reason: 'Google returned no refresh token' };
+    await this.storeSecret('google', 'oauth', tokens.scope.split(' '), tokens.refresh_token);
+    this.accessCache.set('google', { token: tokens.access_token, until: Date.now() + (tokens.expires_in - 60) * 1000 });
+    return { ok: true };
+  }
+
+  // ---------- lens WebSocket: mic audio up, widget updates down ----------
+  // Not using the hibernation API: the Deepgram stream lives in memory while a request is spoken.
+  async fetch(req: Request): Promise<Response> {
+    if (req.headers.get('Upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 });
+    const { 0: client, 1: server } = new WebSocketPair();
+    server.accept();
+    this.sockets.add(server);
+    server.addEventListener('message', (ev) => this.onSocketMessage(server, ev.data));
+    server.addEventListener('close', () => this.sockets.delete(server));
+    server.addEventListener('error', () => this.sockets.delete(server));
+    this.send(server, { type: 'widget', widget: this.current(), serverNow: Date.now() });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  private async onSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
+    if (typeof data !== 'string') {
+      this.stt?.send(data);
+      return;
+    }
+    let msg: { type?: string; text?: string };
+    try { msg = JSON.parse(data); } catch { return; }
+    try {
+      if (msg.type === 'listen.start') {
+        this.stt?.close();
+        this.stt = await openDeepgram(this.env.DEEPGRAM_API_KEY, this.env.DEEPGRAM_MODEL);
+        this.broadcast({ type: 'state', text: 'listening...' });
+      } else if (msg.type === 'listen.end') {
+        const stt = this.stt;
+        this.stt = null;
+        const transcript = stt ? await stt.finish() : '';
+        stt?.close();
+        if (!transcript) this.broadcast({ type: 'state', text: "didn't catch that" });
+        else await this.request(transcript);
+      } else if (msg.type === 'ping') {
+        this.send(ws, { type: 'state', text: 'pong' });
+      }
+    } catch (e) {
+      this.send(ws, { type: 'error', message: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  private send(ws: WebSocket, m: Down) {
+    try { ws.send(JSON.stringify(m)); } catch { this.sockets.delete(ws); }
+  }
+  private broadcast(m: Down) {
+    for (const ws of this.sockets) this.send(ws, m);
+  }
+
+  // ---------- plugins ----------
+  private redirectUri() {
+    return `${this.env.PUBLIC_BASE_URL.replace(/\/$/, '')}/oauth/google/callback`;
+  }
+
+  private async storeSecret(key: string, kind: string, scopes: string[], secret: string) {
+    const sealed = await seal(secret, this.env.CONNECTIONS_KEY);
+    this.sql.exec(
+      `INSERT INTO connections (key, kind, scopes, secret, status, last_ok, updated) VALUES (?, ?, ?, ?, 'connected', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET kind=excluded.kind, scopes=excluded.scopes, secret=excluded.secret,
+         status='connected', last_ok=excluded.last_ok, updated=excluded.updated`,
+      key, kind, JSON.stringify(scopes), sealed, Date.now(), Date.now(),
+    );
+  }
+
+  private markNeedsReconnect(key: string) {
+    this.sql.exec("UPDATE connections SET status = 'needs_reconnecting', updated = ? WHERE key = ?", Date.now(), key);
+    this.accessCache.delete(key);
+  }
+
+  private async credential(m: PluginManifest): Promise<string> {
+    const key = authKey(m);
+    const row = this.sql.exec<{ secret: string; status: string }>('SELECT secret, status FROM connections WHERE key = ?', key).toArray()[0];
+    if (!row || row.status !== 'connected') throw new Error(`${m.title} is not connected`);
+    const secret = await open(row.secret, this.env.CONNECTIONS_KEY);
+    if (m.auth.kind === 'apiKey') return secret;
+    const cached = this.accessCache.get(key);
+    if (cached && cached.until > Date.now()) return cached.token;
+    try {
+      const t = await refreshAccess({ refreshToken: secret, clientId: this.env.GOOGLE_CLIENT_ID, clientSecret: this.env.GOOGLE_CLIENT_SECRET });
+      this.accessCache.set(key, { token: t.access_token, until: Date.now() + (t.expires_in - 60) * 1000 });
+      return t.access_token;
+    } catch (e) {
+      this.markNeedsReconnect(key);
+      throw e;
+    }
+  }
+
+  private toolCtx(m: PluginManifest) {
+    return async (): Promise<ToolContext> => ({ credential: await this.credential(m), fetch: fetch.bind(globalThis) });
+  }
+
+  private async callTool(m: PluginManifest, toolName: string, args: Record<string, unknown>): Promise<unknown> {
+    const t = m.tools.find((x) => x.name === toolName);
+    if (!t) throw new Error(`no tool ${m.name}.${toolName}`);
+    try {
+      return await t.run(t.input.parse(args), await this.toolCtx(m)());
+    } catch (e) {
+      if (e instanceof PluginHttpError && e.isAuthError) {
+        this.markNeedsReconnect(authKey(m));
+        this.broadcast({ type: 'state', text: `reconnect ${m.title} in Telegram` });
+      }
+      throw e;
+    }
+  }
+
+  private async agentDeps(mode: 'lens' | 'studio', library: SavedWidget[]) {
+    const connected = PLUGINS.filter((m) => this.listConnections().some((c) => c.plugin === m.name && c.status === 'connected'));
+    return {
+      apiKey: this.env.OPENAI_API_KEY, model: this.env.OPENAI_MODEL,
+      connected: connected.map((manifest) => ({ manifest, ctx: this.toolCtx(manifest) })),
+      library, current: this.current(), mode,
+    };
+  }
+
+  private hintFor(w: Widget): { manifest: PluginManifest; hint: LensHint } | null {
+    if (!w.source) return null;
+    const found = findTool(w.source.plugin, w.source.tool);
+    return found?.tool.lens ? { manifest: found.manifest, hint: found.tool.lens } : null;
+  }
+
+  private async openItem(w: Widget): Promise<Widget | null> {
+    const item = w.items?.[w.selected ?? 0];
+    const src = this.hintFor(w);
+    if (!item?.ref || !src?.hint.onOpen) return w;
+    const { tool, args } = src.hint.onOpen(item.ref, w.source!.args);
+    const result = await this.callTool(src.manifest, tool, args);
+    const present = findTool(src.manifest.name, tool)?.tool.lens?.present;
+    const view = present ? present(result) : { title: item.label, body: JSON.stringify(result) };
+    const pages = paginate(view.body);
+    const reader = withDefaults(WidgetSchema.parse({
+      id: this.newId(), type: 'reader', title: view.title.slice(0, 40), pages, page: 0, bindings: {},
+      items: [{ id: 'self', label: item.label, ref: item.ref }], selected: 0,
+      menu: (w.menu ?? []).filter((m) => m.action.op === 'plugin.call'),
+    }));
+    return this.setCurrent(reader, { push: true });
+  }
+
+  private async writeBackToggle(w: Widget) {
+    const item = w.items?.[w.selected ?? 0];
+    const src = this.hintFor(w);
+    if (!item?.ref || !src?.hint.onToggle) return;
+    const { tool, args } = src.hint.onToggle(item.ref, !!item.done, w.source!.args);
+    try {
+      await this.callTool(src.manifest, tool, args);
+    } catch (e) {
+      console.warn('toggle write-back failed, reverting', e);
+      const reverted = structuredClone(w);
+      const it = reverted.items?.[reverted.selected ?? 0];
+      if (it) it.done = !it.done;
+      this.setCurrent(reverted);
+    }
+  }
+
+  /** Re-run a widget's source tool and rebuild its items (after an archive, say). */
+  private async refresh(w: Widget | null): Promise<Widget | null> {
+    if (!w?.source) return w;
+    const src = this.hintFor(w);
+    if (!src) return w;
+    try {
+      const rows = (await this.callTool(src.manifest, w.source.tool, w.source.args)) as Record<string, unknown>[];
+      const label = (r: Record<string, unknown>) =>
+        (src.hint.itemLabel ?? '{title}').replace(/\{(\w+)\}/g, (_m, k: string) => String(r[k] ?? '')).slice(0, 63);
+      const items = rows.slice(0, src.hint.maxItems ?? 20).map((r, i) => ({
+        id: `i${i}`, label: label(r), ref: String(r.id ?? ''), ...(typeof r.done === 'boolean' ? { done: r.done } : {}),
+      }));
+      if (!items.length) return this.setCurrent({ ...w, type: 'text', body: 'Nothing left here.', items: undefined });
+      return this.setCurrent({ ...w, items, selected: 0 });
+    } catch {
+      return w;
+    }
+  }
+
+  /** Saved countdowns get a fresh end time from the server clock when they open. */
+  private stamp(w: Widget): Widget {
+    if (w.type === 'countdown' && w.countdown && !w.countdown.paused) {
+      return { ...w, countdown: { ...w.countdown, endsAt: new Date(Date.now() + w.countdown.durationSec * 1000).toISOString() } };
+    }
+    return w;
+  }
+}

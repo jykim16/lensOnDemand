@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lens on Demand</title>
+    <style>
+      body { margin: 0; font: 14px system-ui; background: #000; color: #9f9; }
+      #status { padding: 8px 12px; color: #6c6; }
+      /* Browser preview only: a stand-in for the 576 x 288 lens when not inside the Even app. */
+      #preview { display: none; position: relative; width: 576px; height: 288px; margin: 12px; background: #000;
+        border: 1px solid #234; font: 20px/27px ui-monospace, monospace; color: #3f3; white-space: pre; overflow: hidden; }
+      #preview .band { position: absolute; left: 0; right: 0; padding: 0 4px; overflow: hidden; }
+      #preview .sel { background: #143; }
+      #keys { display: none; margin: 0 12px; color: #6a6; }
+    </style>
+  </head>
+  <body>
+    <div id="status">starting...</div>
+    <div id="preview"></div>
+    <div id="keys">Browser preview. Enter: press · D: double press · ↑/↓: swipe · M: menu · hold Space: ask (typed)</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

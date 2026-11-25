@@ -1,0 +1,30 @@
+{
+  "name": "lens-on-demand",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Say a sentence, get a small working tool on the Even Realities G2 lens.",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @lod/lens build && pnpm --filter @lod/studio build && pnpm --parallel --filter @lod/backend --filter @lod/lens dev",
+    "dev:backend": "pnpm --filter @lod/backend dev",
+    "dev:lens": "pnpm --filter @lod/lens dev",
+    "sim": "node scripts/sim.mjs",
+    "qr": "node scripts/qr.mjs",
+    "demo": "node scripts/demo/run.mjs",
+    "token": "node scripts/dev-token.mjs",
+    "build": "pnpm -r --workspace-concurrency=1 build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "deploy": "pnpm build && pnpm --filter @lod/backend run deploy"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.7",
+    "typescript": "6.0.3",
+    "vitest": "5.1.1"
+  }
+}

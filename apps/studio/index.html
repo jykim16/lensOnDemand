@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+    <title>Lens on Demand studio</title>
+    <!-- Telegram's Mini App script, loaded from Telegram as its docs say. -->
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <style>
+      :root { color-scheme: light dark; }
+      body { margin: 0; font: 16px system-ui; background: var(--tg-theme-bg-color, #fff); color: var(--tg-theme-text-color, #111); }
+      nav { display: flex; gap: 4px; padding: 8px; position: sticky; top: 0; background: var(--tg-theme-secondary-bg-color, #f2f2f2); }
+      nav button { flex: 1; }
+      main { padding: 12px; }
+      button { font: inherit; padding: 8px 12px; border: 0; border-radius: 8px;
+        background: var(--tg-theme-button-color, #2a7); color: var(--tg-theme-button-text-color, #fff); }
+      button.secondary { background: var(--tg-theme-secondary-bg-color, #ddd); color: inherit; }
+      textarea, input { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; margin: 4px 0 8px; }
+      .card { border: 1px solid #8884; border-radius: 10px; padding: 10px; margin-bottom: 10px; }
+      .muted { opacity: .7; font-size: 14px; }
+      pre { white-space: pre-wrap; font-size: 12px; background: #8881; padding: 8px; border-radius: 8px; }
+      .lens { width: 288px; height: 144px; background: #000; color: #3f3; font: 10px/13.5px ui-monospace, monospace;
+        white-space: pre; overflow: hidden; position: relative; border-radius: 6px; }
+      .lens div { position: absolute; left: 2px; right: 2px; overflow: hidden; }
+    </style>
+  </head>
+  <body>
+    <nav>
+      <button data-tab="library">Library</button>
+      <button data-tab="create">Create</button>
+      <button data-tab="connections">Connections</button>
+    </nav>
+    <main id="app"><p class="muted">Loading...</p></main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

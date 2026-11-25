@@ -1,0 +1,46 @@
+# Lens on Demand backend: one Worker (Hono) + one Durable Object per pair of glasses.
+# Nothing here is secret. Secrets are listed at the bottom and set with
+# `wrangler secret put NAME` (deployed) or in .dev.vars (local, gitignored).
+
+name = "lens-on-demand"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+# The OpenAI Agents SDK lists Workers + nodejs_compat as experimental support.
+compatibility_flags = ["nodejs_compat"]
+
+# The built glasses app (/lens) and Telegram studio (/studio) are served from the
+# same host, so every fetch from the WebView is same-origin.
+# `pnpm build` (scripts/copy-static.mjs) copies apps/lens/dist and apps/studio/dist here.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/oauth/*", "/studio/api/*"]
+
+[[durable_objects.bindings]]
+name = "DEVICE"
+class_name = "DeviceObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DeviceObject"]
+
+[vars]
+# The Agents SDK 0.22.0 default model; change it to trade speed for quality.
+OPENAI_MODEL = "gpt-5.6-luna"
+DEEPGRAM_MODEL = "nova-3"
+# Public https base of this Worker, used for the Google OAuth redirect.
+# Local: http://localhost:8787. Deployed: https://lens-on-demand.<your-subdomain>.workers.dev
+PUBLIC_BASE_URL = "http://localhost:8787"
+
+[observability]
+enabled = true
+
+# Secrets (not stored here):
+#   OPENAI_API_KEY        OpenAI API key for the agent
+#   DEEPGRAM_API_KEY      Deepgram key for streaming speech-to-text
+#   GOOGLE_CLIENT_ID      Google OAuth web client
+#   GOOGLE_CLIENT_SECRET
+#   TELEGRAM_BOT_TOKEN    from BotFather, used to check the Mini App's initData
+#   TELEGRAM_OWNER_ID     your numeric Telegram user id (the only allowed studio user)
+#   DEVICE_TOKEN          random token baked into the glasses dev URL (pnpm token)
+#   CONNECTIONS_KEY       32 random bytes, base64: AES-GCM key for stored plugin credentials

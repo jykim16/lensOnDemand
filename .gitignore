@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.wrangler/
+apps/backend/public/lens/
+apps/backend/public/studio/
+apps/backend/worker-configuration.d.ts
+.dev.vars
+.env
+.env.*
+!.env.example
+*.ehpk
+.DS_Store
+demo-out/
+*.log

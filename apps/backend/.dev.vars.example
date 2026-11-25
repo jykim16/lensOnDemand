@@ -1,0 +1,10 @@
+# Copy to .dev.vars for `wrangler dev`. Never commit .dev.vars.
+OPENAI_API_KEY=sk-...
+DEEPGRAM_API_KEY=
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_OWNER_ID=
+# pnpm token prints fresh values for these two:
+DEVICE_TOKEN=
+CONNECTIONS_KEY=

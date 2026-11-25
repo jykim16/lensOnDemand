@@ -1,0 +1,139 @@
+import { Hono, type Context } from 'hono';
+import { cors } from 'hono/cors';
+import { z } from 'zod';
+import { GESTURES, ParamSchema } from '@lod/widget-spec';
+import { OWNER, missingSecrets, type AppEnv } from './env.js';
+import { timingSafeEqual } from './crypto.js';
+import { verifyInitData } from './telegram.js';
+
+import type { DeviceObject } from './device.js';
+
+export { DeviceObject } from './device.js';
+
+/**
+ * Our widget types hold free-form JSON (plugin args), which the generated RPC
+ * stub types can't express, so the stub is typed by the class's own methods.
+ */
+type DeviceApi = Pick<
+  DeviceObject,
+  | 'getCurrent' | 'request' | 'action' | 'listSaved' | 'saveWidget' | 'deleteSaved' | 'sendSaved' | 'draft'
+  | 'listConnections' | 'saveApiKey' | 'disconnect' | 'googleStart' | 'googleCallback' | 'fetch'
+>;
+
+type Vars = { telegramUserId?: number };
+const app = new Hono<{ Bindings: AppEnv; Variables: Vars }>();
+
+const device = (env: AppEnv) => env.DEVICE.get(env.DEVICE.idFromName(OWNER)) as unknown as DeviceApi;
+
+// For a packed .ehpk the WebView's origin isn't this host, so the lens API sends CORS headers.
+app.use('/api/*', cors({ origin: (o) => o ?? '*', allowHeaders: ['authorization', 'content-type'] }));
+
+app.get('/api/health', (c) =>
+  c.json({ ok: true, missingSecrets: missingSecrets(c.env), model: c.env.OPENAI_MODEL, serverNow: Date.now() }),
+);
+
+// ---------- lens API: bearer device token ----------
+function lensAuthed(c: Context<{ Bindings: AppEnv; Variables: Vars }>): boolean {
+  const header = c.req.header('authorization') ?? '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : c.req.query('t') ?? '';
+  return !!c.env.DEVICE_TOKEN && timingSafeEqual(token, c.env.DEVICE_TOKEN);
+}
+app.use('/api/lens/*', async (c, next) => (lensAuthed(c) ? next() : c.json({ error: 'bad device token' }, 401)));
+
+app.get('/api/lens/widget', async (c) => c.json(await device(c.env).getCurrent()));
+
+app.post('/api/lens/request', async (c) => {
+  const { text } = z.object({ text: z.string().min(1).max(500) }).parse(await c.req.json());
+  return c.json({ widget: await device(c.env).request(text), serverNow: Date.now() });
+});
+
+const ActionBody = z.object({
+  gesture: z.enum(GESTURES).optional(),
+  menuItemId: z.number().int().optional(),
+  selected: z.number().int().nonnegative().optional(),
+  confirmed: z.boolean().optional(),
+});
+app.post('/api/lens/widgets/:id/action', async (c) => {
+  const body = ActionBody.parse(await c.req.json());
+  const r = await device(c.env).action(c.req.param('id'), body);
+  return c.json({ widget: r.widget, needsConfirm: r.needsConfirm ?? false, serverNow: Date.now() });
+});
+
+// One socket per lens: PCM frames up, widget updates down. Token is in the URL
+// because a browser WebSocket can't set headers.
+app.get('/api/lens/ws', (c) => device(c.env).fetch(c.req.raw));
+
+// ---------- studio API: Telegram initData, owner only ----------
+app.use('/studio/api/*', async (c, next) => {
+  const header = c.req.header('authorization') ?? '';
+  if (!header.startsWith('tma ')) return c.json({ error: 'open the studio from Telegram' }, 401);
+  const r = await verifyInitData(header.slice(4), c.env.TELEGRAM_BOT_TOKEN);
+  if (!r.ok) return c.json({ error: `initData ${r.reason}` }, 401);
+  if (String(r.user.id) !== c.env.TELEGRAM_OWNER_ID) return c.json({ error: 'not the owner' }, 403);
+  c.set('telegramUserId', r.user.id);
+  await next();
+});
+
+app.get('/studio/api/me', (c) => c.json({ userId: c.get('telegramUserId') }));
+app.get('/studio/api/saved', async (c) => c.json(await device(c.env).listSaved()));
+
+const SaveBody = z.object({
+  id: z.string().optional(),
+  name: z.string().min(1).max(40),
+  triggers: z.array(z.string().min(1)).max(10),
+  description: z.string().max(200),
+  params: z.array(ParamSchema).max(8),
+  spec: z.record(z.string(), z.unknown()),
+});
+app.post('/studio/api/saved', async (c) => {
+  const body = SaveBody.parse(await c.req.json());
+  try {
+    return c.json(await device(c.env).saveWidget(body));
+  } catch (e) {
+    return c.json({ error: e instanceof Error ? e.message : String(e) }, 400);
+  }
+});
+app.delete('/studio/api/saved/:id', async (c) => {
+  await device(c.env).deleteSaved(c.req.param('id'));
+  return c.json({ ok: true });
+});
+app.post('/studio/api/saved/:id/send', async (c) => c.json({ widget: await device(c.env).sendSaved(c.req.param('id')) }));
+
+app.post('/studio/api/draft', async (c) => {
+  const { description } = z.object({ description: z.string().min(1).max(2000) }).parse(await c.req.json());
+  return c.json(await device(c.env).draft(description));
+});
+
+app.get('/studio/api/connections', async (c) => c.json(await device(c.env).listConnections()));
+app.post('/studio/api/connections/google/start', async (c) => c.json({ url: await device(c.env).googleStart() }));
+app.post('/studio/api/connections/:plugin/key', async (c) => {
+  const { key } = z.object({ key: z.string().min(8).max(500) }).parse(await c.req.json());
+  return c.json(await device(c.env).saveApiKey(c.req.param('plugin'), key));
+});
+app.delete('/studio/api/connections/:plugin', async (c) => {
+  await device(c.env).disconnect(c.req.param('plugin'));
+  return c.json({ ok: true });
+});
+
+// ---------- Google OAuth callback (opened in the phone's browser) ----------
+app.get('/oauth/google/callback', async (c) => {
+  const state = c.req.query('state');
+  const code = c.req.query('code');
+  if (!state || !code) return c.html(page('Google sign-in was cancelled.'), 400);
+  const r = await device(c.env).googleCallback(state, code);
+  return c.html(page(r.ok ? 'Connected. Go back to Telegram.' : `Couldn't connect: ${r.reason}`), r.ok ? 200 : 400);
+});
+
+const page = (msg: string) =>
+  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Lens on Demand</title><body style="font:18px system-ui;padding:2rem">${msg.replace(/</g, '&lt;')}</body>`;
+
+app.onError((err, c) => {
+  if (err instanceof z.ZodError) return c.json({ error: 'bad request', issues: err.issues }, 400);
+  console.error(err);
+  return c.json({ error: 'server error' }, 500);
+});
+
+// Everything else (/, /lens/*, /studio/*) is a static asset.
+app.all('*', (c) => c.env.ASSETS.fetch(c.req.raw));
+
+export default app;
