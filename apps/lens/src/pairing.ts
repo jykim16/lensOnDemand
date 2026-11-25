@@ -1,57 +1,7 @@
 import {
-  BANDS, BRIGHTNESS, CANVAS, centre, fitWords, HOME_TITLE, IDS, INNER_W, titleText,
+  BANDS, BRIGHTNESS, CANVAS, centre, fitWords, HOME_TITLE, IDS, INNER_W, PAIRING, titleText,
   type LensPage, type TextBox,
 } from '@lod/widget-spec';
-
-/**
- * The pairing state of home (glasses-interaction.md §3): what home shows when it has
- * nothing to launch, not a fourth screen. Same three bands at the same geometry, and
- * the page-indicator gutter is still reserved.
- *
- * Two things it never says. The glasses have no text input, so the band names the
- * phone as where the code goes and the body never invites typing here; and hold is not
- * advertised, because it creates nothing in this state and `hold  ask` would be the
- * exact lie the hint language exists to prevent.
- *
- * The words are Captain Eyes' (normative in §3, acceptance cases 25-27) and belong in
- * packages/widget-spec/src/lens-style.ts; they are here with the same values until that
- * lands, so switching to the import is one line.
- */
-export const PAIRING = {
-  /** The title's state slot: the most important fact in the slot a wearer already checks. */
-  state: 'not paired',
-  /** A successful redemption, held in the same slot for a beat so it is not a silent switch. */
-  paired: 'paired',
-  ask: 'pair this device',
-  where: 'enter the code in the even app',
-  hint: 'waiting for the phone',
-} as const;
-
-/**
- * One line per refusal the pair route can answer, in the hint band's error grammar
- * (`× <reason>`: the band adds the glyph, because `✕` has no glyph in the G2 font).
- * `unpaired` is a 401 on a lens that was paired before, which is a different fact from
- * being offline and needs the opposite response: a new code, not patience.
- */
-export const PAIRING_FAILURE = {
-  unknown: 'that code doesn\'t exist',
-  used: 'that code was already used',
-  expired: 'that code expired',
-  unpaired: 'this device was unpaired',
-  /** The route or the network gave nothing the lens can name: said plainly, never invented. */
-  failed: 'couldn\'t reach the studio',
-} as const;
-
-/**
- * The phone's side of the same screen. The Even app's WebView is a phone, so it has a
- * keyboard the glasses do not; the field, not the glass, is where the code is typed.
- * Eyes has not written this surface's copy yet, so it stays at the contract's own
- * example and the one verb the state already uses; `pairing.test.ts` pins both.
- */
-export const PAIRING_PHONE = {
-  placeholder: 'abcd-efgh',
-  submit: 'pair',
-} as const;
 
 /** Two 36 px lines in the body band, centred as a block. */
 const ROW = 36;
@@ -96,4 +46,17 @@ export function pairingPage(): LensPage {
     menuMap: {},
     itemOrder: [],
   };
+}
+
+/**
+ * What the field keeps of what was typed: the separators go, because a code read off a
+ * phone screen arrives with dashes and spaces in it and the route ignores them anyway.
+ * Case and the O/I/L confusion are the route's business (`registry.ts` normalizeCode),
+ * so the lens does not keep a second copy of those rules to drift from.
+ *
+ * The pair route issues eight characters; a sixteen-character invite code pasted here is
+ * kept whole and refused by the route as unknown, rather than silently truncated.
+ */
+export function enteredCode(value: string): string {
+  return value.replace(/[^0-9a-z]/gi, '');
 }
