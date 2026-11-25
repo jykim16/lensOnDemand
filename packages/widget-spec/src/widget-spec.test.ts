@@ -60,7 +60,7 @@ describe('renderPage', () => {
     expect(page.containerTotalNum).toBe(3);
     const captures = [...page.textObject, ...(page.listObject ?? [])].filter((c) => c.isEventCapture === 1);
     expect(captures).toHaveLength(1);
-    expect(page.listObject?.[0]?.itemContainer.itemName).toEqual(['[x] eggs', '[ ] milk']);
+    expect(page.listObject?.[0]?.itemContainer.itemName).toEqual(['○ milk', '● eggs']);
     expect(page.menuObject?.menuItems.at(-1)?.itemName).toBe('Close');
   });
 

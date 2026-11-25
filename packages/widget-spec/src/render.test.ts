@@ -1,0 +1,257 @@
+import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
+import { describe, expect, it } from 'vitest';
+import {
+  BRIGHTNESS, CANVAS, bodyRows, bodyText, confirmHint, fitRows, GLYPHS, glyphFor, hintText, INNER_W, itemRow,
+  listRows, MAX_BODY_ROWS, MAX_HINT_PAIRS, HINT_SEPARATOR, paginateText, progressRail, pulseBrightness, readerPages,
+  renderPage, rowToItem, titleStatus, titleText, withDefaults, WidgetSchema, type Widget,
+} from './index.js';
+
+const now = Date.parse('2026-11-25T12:00:00Z');
+const widget = (spec: Record<string, unknown>) => withDefaults(WidgetSchema.parse({ bindings: {}, ...spec }));
+
+const checklist = () => widget({
+  id: 'c', type: 'checklist', title: 'groceries', items: [
+    { id: 'a', label: 'eggs', done: true },
+    { id: 'b', label: 'milk' },
+    { id: 'c', label: 'basil', done: true },
+    { id: 'd', label: 'garlic' },
+  ],
+});
+
+const readerBody =
+  'Priya Raman wrote about the invoice and the Q4 retainer. Finance has it now and the retainer ' +
+  'renewal is queued for the December cycle, so nothing needs your attention until the third. Two ' +
+  'things I do need from you before then: the signed SOW for the January scoping work, and a note on ' +
+  'whether the migration window moves with the holiday freeze. Our platform team is happy to keep the ' +
+  'current window if that suits you, but they would rather know this week than next, and I have copied ' +
+  'Marcus on the scheduling question so he can answer directly if you are away for the rest of the month.';
+
+describe('hints come from the bindings', () => {
+  it('names the countdown gestures at play, in order, from its bindings', () => {
+    const w = widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T12:08:42Z', durationSec: 720 } });
+    expect(hintText(w)).toBe(`tap pause${HINT_SEPARATOR}↑ +1m${HINT_SEPARATOR}2× cancel`);
+  });
+
+  it('follows custom bindings instead of the widget type', () => {
+    const w = widget({
+      id: 't', type: 'countdown', title: 'pasta',
+      countdown: { endsAt: '2026-11-25T12:08:42Z', durationSec: 720 },
+      bindings: { swipeUp: { op: 'timer.add', seconds: 300 }, swipeDown: { op: 'timer.add', seconds: -60 } },
+    });
+    // The widget's own bindings win; the gap (press) still comes from the defaults.
+    expect(hintText(w)).toBe(`tap pause${HINT_SEPARATOR}↑ +5m${HINT_SEPARATOR}↓ -1m`);
+    expect(hintText(w)).not.toContain('cancel');
+  });
+
+  it('never advertises more than three pairs', () => {
+    const w = widget({
+      id: 'x', type: 'text', title: 'notes', body: 'hello',
+      bindings: {
+        press: { op: 'item.open' }, swipeUp: { op: 'page.prev' },
+        swipeDown: { op: 'page.next' }, doublePress: { op: 'counter.undo' },
+      },
+    });
+    const hint = hintText(w);
+    expect(hint.split(HINT_SEPARATOR)).toHaveLength(MAX_HINT_PAIRS);
+    expect(hint).toBe(`tap open${HINT_SEPARATOR}↑ back${HINT_SEPARATOR}↓ next`);
+  });
+
+  it('has no per-type strings left: a reader hint carries pages, not "swipe page"', () => {
+    const w = widget({ id: 'r', type: 'reader', title: 'invoice', body: readerBody });
+    expect(hintText(w)).toBe(`↑ back${HINT_SEPARATOR}↓ next`);
+    const list = widget({ id: 'l', type: 'list', title: 'inbox', items: [{ id: 'a', label: 'one' }] });
+    expect(hintText(list)).toBe('tap open');
+  });
+
+  it('falls back to hold ask when nothing is bound', () => {
+    expect(hintText(widget({ id: 'x', type: 'text', title: 'notes', body: 'hi', bindings: {} }))).toBe('hold ask');
+  });
+
+  it('names the menu action a confirm state is waiting on', () => {
+    expect(confirmHint('Archive')).toBe(`tap again to archive${HINT_SEPARATOR}2× cancel`);
+    expect(hintText(checklist(), { confirm: 'Archive' })).toBe(confirmHint('Archive'));
+    expect(confirmHint('Mark as done')).toBe(`tap again to mark as done${HINT_SEPARATOR}2× cancel`);
+    expect(getTextWidth(confirmHint('Archive'))).toBeLessThanOrEqual(INNER_W);
+  });
+
+  it('uses ASCII words where the firmware font has no glyph', () => {
+    // The table's fallbacks are what the renderer would print on a font without ↑ ↓ ━.
+    expect(GLYPHS.swipeUp.ascii).toBe('up');
+    expect(GLYPHS.railOn.ascii).toBe('=');
+    expect(glyphFor('swipeUp')).toBe('↑');
+  });
+});
+
+describe('title band', () => {
+  it('drops the saved suffix and right-aligns the status', () => {
+    const w = widget({ id: 's', type: 'checklist', title: 'groceries for sunday', savedFrom: 'lib1', items: [{ id: 'a', label: 'eggs', done: true }, { id: 'b', label: 'milk' }] });
+    const title = renderPage(w, now).textObject[0]!.content;
+    expect(title).not.toContain('saved');
+    expect(title.startsWith('groceries for sunday')).toBe(true);
+    expect(title.endsWith('1/2')).toBe(true);
+    const left = title.replace(/ +1\/2$/, '');
+    expect(left).toBe('groceries for sunday');
+    expect(title.length - left.length).toBeGreaterThan(3);
+    expect(getTextWidth(title)).toBeLessThanOrEqual(INNER_W);
+  });
+
+  it('carries timer, checklist and reader state', () => {
+    const timer = widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T12:08:42Z', durationSec: 720 } });
+    expect(titleText('pasta', titleStatus(timer, now))).toBe('pasta');
+    expect(titleText('pasta', '+1m')).toMatch(/^pasta +\+1m$/);
+    const paused = widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T12:00:00Z', durationSec: 720, paused: { remainingSec: 394 } } });
+    expect(titleStatus(paused, now)).toBe('paused');
+    const up = widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T11:59:00Z', durationSec: 720 } });
+    expect(titleStatus(up, now)).toBe("time's up");
+    expect(titleStatus(checklist(), now)).toBe('2/4');
+    expect(titleStatus(widget({ id: 'r', type: 'reader', title: 'invoice', body: readerBody, page: 1 }), now)).toBe(`2/${readerPages(widget({ id: 'r', type: 'reader', title: 'invoice', body: readerBody })).length}`);
+  });
+
+  it('keeps a +1m echo in the status slot until the renderer is told otherwise', () => {
+    const timer = widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T12:08:42Z', durationSec: 720 } });
+    const echo = renderPage(timer, now, 0, { status: '+1m' }).textObject[0]!.content;
+    expect(echo.trimEnd().endsWith('+1m')).toBe(true);
+  });
+
+  it('truncates a long title on a word boundary with a measured ellipsis', () => {
+    const title = titleText('groceries for sunday lunch with the whole family and a few neighbours', '3/8');
+    expect(title).toContain('…');
+    expect(title).not.toContain('...');
+    expect(getTextWidth(title)).toBeLessThanOrEqual(INNER_W);
+    expect(title).not.toMatch(/[a-z]…[a-z]/);
+    const words = title.split('…')[0]!.trim().split(' ');
+    expect(words.at(-1)).not.toBe('');
+  });
+});
+
+describe('timer', () => {
+  const timer = () => widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T12:06:00Z', durationSec: 720 } });
+
+  it('puts a 24-cell rail under the digits', () => {
+    const body = bodyText(timer(), now);
+    const lines = body.split('\n');
+    expect(lines[3]!.trim()).toContain('06:00');
+    const rail = lines[4]!.trim();
+    expect([...rail]).toHaveLength(24);
+    expect(rail).toContain(glyphFor('railOn'));
+    expect(rail).toContain(glyphFor('railOff'));
+    expect(getTextWidth(rail)).toBeLessThanOrEqual(INNER_W);
+    expect(body.split('\n')).toHaveLength(bodyRows() - 1);
+  });
+
+  it('empties the rail as the time runs out', () => {
+    expect(progressRail(0, 720)).toBe(glyphFor('railOff').repeat(24));
+    expect(progressRail(720, 720)).toBe(glyphFor('railOn').repeat(24));
+    expect([...progressRail(360, 720)].filter((c) => c === glyphFor('railOn'))).toHaveLength(12);
+  });
+
+  it("pulses between 4 and 1 so the digits never vanish", () => {
+    expect(pulseBrightness(1)).toBe(1);
+    expect(pulseBrightness(2)).toBe(4);
+    expect(pulseBrightness(1)).toBeGreaterThan(BRIGHTNESS.off);
+  });
+});
+
+describe('checklist', () => {
+  it('marks done and open items, open first and done below', () => {
+    const page = renderPage(checklist(), now);
+    expect(page.listObject?.[0]?.itemContainer.itemName).toEqual(['○ milk', '○ garlic', '● eggs', '● basil']);
+    expect(page.itemOrder).toEqual([1, 3, 0, 2]);
+    expect(rowToItem(checklist(), 0)).toBe(1);
+    expect(rowToItem(checklist(), 2)).toBe(0);
+    expect(itemRow(checklist(), 0)).toBe(2);
+  });
+
+  it('puts the next open item on row 1 after the one just ticked', () => {
+    // Row 1 of the data is eggs (done); the wearer is on milk, which they just ticked.
+    const w = { ...withDefaults(checklist()), selected: 1, items: checklist().items!.map((it, i) => (i === 1 ? { ...it, done: true } : it)) };
+    const labels = renderPage(w, now).listObject![0]!.itemContainer.itemName;
+    expect(labels[0]).toBe('○ garlic');
+    expect(labels).toContain('● milk');
+    // The ticked row sits at the top of the done block, right below the open items.
+    expect(labels).toEqual(['○ garlic', '● milk', '● basil', '● eggs']);
+    expect(itemRow(w, 3)).toBe(0);
+    expect(rowToItem(w, 0)).toBe(3);
+  });
+
+  it('sizes the list container to whole rows so no row is clipped', () => {
+    const page = renderPage(checklist(), now);
+    const list = page.listObject![0]!;
+    expect(list.yPosition + list.height).toBeLessThanOrEqual(252);
+    expect(list.height % 40).toBe(0);
+    expect(list.height).toBe(listRows() * 40);
+    expect(listRows()).toBeLessThanOrEqual(MAX_BODY_ROWS);
+  });
+
+  it('keeps plain lists in their own order', () => {
+    const w = widget({ id: 'l', type: 'list', title: 'inbox', items: [{ id: 'a', label: 'one', done: true }, { id: 'b', label: 'two' }] });
+    expect(renderPage(w, now).listObject?.[0]?.itemContainer.itemName).toEqual(['one', 'two']);
+  });
+});
+
+describe('rows and pagination', () => {
+  it('holds at most six whole rows of prose', () => {
+    const w = widget({ id: 'x', type: 'text', title: 'notes', body: readerBody });
+    const body = renderPage(w, now).textObject[1]!.content;
+    expect(measureTextWrap(body, INNER_W).lineCount).toBeLessThanOrEqual(MAX_BODY_ROWS);
+    expect(body.endsWith('…')).toBe(true);
+    expect(body).not.toContain('...');
+  });
+
+  it('splits a long reader page instead of cutting it off', () => {
+    const w = widget({ id: 'r', type: 'reader', title: 'invoice', body: readerBody });
+    const pages = readerPages(w);
+    expect(pages.length).toBeGreaterThan(1);
+    for (const p of pages) expect(measureTextWrap(p, INNER_W).lineCount).toBeLessThanOrEqual(MAX_BODY_ROWS);
+    expect(pages.join(' ').replace(/\s+/g, ' ')).toBe(readerBody.replace(/\s+/g, ' '));
+    expect(pages.join('')).not.toContain('…');
+  });
+
+  it('re-splits page arrays the backend built too tall', () => {
+    const tall = paginateText(readerBody + ' ' + readerBody)[0]!;
+    const w = widget({ id: 'r', type: 'reader', title: 'invoice', pages: ['short page', tall], page: 0 });
+    const pages = readerPages(w);
+    expect(pages[0]).toBe('short page');
+    for (const p of pages) expect(measureTextWrap(p, INNER_W).lineCount).toBeLessThanOrEqual(MAX_BODY_ROWS);
+    expect(titleStatus({ ...w, page: 1 }, now)).toBe(`2/${pages.length}`);
+  });
+
+  it('shows the page the widget asks for and holds the last one', () => {
+    const w = widget({ id: 'r', type: 'reader', title: 'invoice', body: readerBody, page: 1 });
+    const pages = readerPages(w);
+    expect(bodyText(w, now)).toBe(pages[1]);
+    expect(bodyText({ ...w, page: 99 }, now)).toBe(pages.at(-1));
+  });
+
+  it('keeps every row of a short body untouched', () => {
+    expect(fitRows('call the plumber')).toBe('call the plumber');
+    expect(paginateText('')).toEqual(['']);
+  });
+});
+
+describe('page shape', () => {
+  it('fits every widget in three containers with one event capture', () => {
+    const page = renderPage(checklist(), now);
+    expect(page.containerTotalNum).toBe(3);
+    const captures = [...page.textObject, ...(page.listObject ?? [])].filter((c) => c.isEventCapture === 1);
+    expect(captures).toHaveLength(1);
+    expect(page.textObject[0]!.width).toBe(CANVAS.width);
+    expect(page.menuObject?.menuItems.at(-1)?.itemName).toBe('Close');
+  });
+
+  it('fits the hint band for every widget type', () => {
+    const widgets: Widget[] = [
+      checklist(),
+      widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T12:08:42Z', durationSec: 720 } }),
+      widget({ id: 'n', type: 'counter', title: 'score', counters: [{ id: 'c0', label: 'me', value: 1 }, { id: 'c1', label: 'sam', value: 2 }] }),
+      widget({ id: 'r', type: 'reader', title: 'invoice', body: readerBody }),
+      widget({ id: 'l', type: 'list', title: 'inbox', items: [{ id: 'a', label: 'one' }] }),
+      widget({ id: 'x', type: 'text', title: 'notes', body: 'hi' }),
+    ];
+    for (const w of widgets) {
+      const page = renderPage(w, now);
+      expect(getTextWidth(page.textObject[0]!.content)).toBeLessThanOrEqual(INNER_W);
+      expect(getTextWidth(page.textObject.at(-1)!.content)).toBeLessThanOrEqual(INNER_W);
+    }
+  });
+});
