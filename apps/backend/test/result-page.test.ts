@@ -14,4 +14,13 @@ describe('OAuth result page', () => {
     expect(html).not.toContain('<script>');
     expect(html).toContain('&lt;script&gt;&quot;x&quot;&lt;/script&gt;');
   });
+  it('links the real Telegram bot on success and failure', () => {
+    for (const ok of [true, false]) {
+      const html = resultPage(ok, 'x');
+      expect([...html.matchAll(/href="(https:\/\/t\.me\/[^"]*)"/g)].map((m) => m[1])).toEqual([
+        'https://t.me/lensondemand_bot',
+      ]);
+      expect(html).not.toMatch(/REPLACE/i);
+    }
+  });
 });
