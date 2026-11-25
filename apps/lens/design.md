@@ -228,7 +228,8 @@ then sent on every call. Backend origin: same origin by default; `?api=` or
 | --- | --- |
 | `index.html` | Status line, browser preview box, key help, loads `src/main.ts`. |
 | `dev.html`, `src/dev.ts` | Typed request page (the speech-to-text fallback from the doc). |
-| `src/main.ts` | App loop: `draw()` (rebuild on structural change, text upgrade otherwise), countdown ticker (500 ms) and zero flash, `onInput()` (optimistic built-in ops, then the backend action), confirm flow, listen start/stop, `onDown()`, `main()`. |
+| `src/main.ts` | App loop: `draw()` (rebuild on structural change, text upgrade otherwise), countdown ticker (500 ms) and the time's-up pulse, `onInput()` (optimistic built-in ops, then the backend action), the selection handoff as an item index, confirm flow, listen start/stop, `onDown()`, `main()`. |
+| `src/hints.ts` | The hint band's state channel (`HintChannel`: flash, hold, release), the idle page (title with status, rotating examples), and the mapping from backend state frames to band states. Nothing transient touches the title band. |
 | `src/display.ts` | `Display` interface, `EvenDisplay` (SDK bridge, event routing), `PreviewDisplay` (DOM stand-in and keyboard). |
 | `src/net.ts` | Device token, API base, HTTP `api`, `LensSocket`, `Down` type (copy of the backend's). |
 | `app.json` | Even Hub manifest: `com.lensondemand.app`, min app 2.2.10, min SDK 0.0.16, `network` whitelist (placeholder host `lens-on-demand.YOUR-SUBDOMAIN.workers.dev`), `g2-microphone`. |
@@ -243,23 +244,38 @@ then sent on every call. Backend origin: same origin by default; `?api=` or
   Close (id 99). Three containers per page, well under the SDK's 12.
 - **Draw rule:** a key of id, type, item count, page and menu length decides rebuild
   vs. text upgrade. Lists and checklists always rebuild (see gotchas).
-- **Idle:** with no widget, a text page "Hold the touchpad and ask for a tool." The
-  startup page must exist before the glasses mic can open, so `main()` draws it first.
+- **Idle:** with no widget, title `lens on demand` with `ready` or `offline` in the
+  status slot, one of three example sentences centred in the body and rotating every
+  4 s, hint `hold ask`. `main.ts` writes the title and body itself (`paintIdle()`),
+  because the renderer's prose path trims and reflows a body and has no status to show.
+  The startup page must exist before the glasses mic can open, so `main()` draws it
+  first.
 - **Countdown:** time left is `endsAt` minus (local now + clock offset), where the
   offset is `serverNow - Date.now()` from the last response. Ticks every 500 ms with
-  `textContainerUpgrade`. At zero it flashes the digits between brightness 4 and 0 for
-  about ten seconds (G2 has no speaker or haptics).
+  `textContainerUpgrade`. At zero it pulses the digits at 1 Hz between brightness 4
+  and 1 for ten seconds, then settles at 4 (`pulseBrightness()`), never to 0, so they
+  stay readable (G2 has no speaker or haptics).
 - **Gestures:** a bound built-in op (not `plugin.call`, `item.open` or `timer.cancel`)
   is applied locally with `applyOp()` and drawn at once; the action is always posted
   and the backend's widget replaces the local one. List selection comes from
-  `listEvent.currentSelectItemIndex` (the firmware moves it) and is sent as `selected`.
-- **Confirm:** when the backend answers `needsConfirm`, the hint shows "press to
-  confirm · double press cancel"; the next press resends with `confirmed: true`, any
-  other gesture cancels.
-- **Voice:** long press sends `listen.start`, turns the mic on and shows
-  "listening..."; PCM frames go up while held; release turns the mic off, sends
-  `listen.end` and shows "thinking...". The backend then pushes the transcript and the
-  widget. In the preview, release prompts for typed text and posts it instead.
+  `listEvent.currentSelectItemIndex`, which is a display row: `main.ts` maps it through
+  `rowToItem()` to an item index and stores that, so a checklist drawn in windowed
+  order still points at the right item. The item index survives a rebuild and goes into
+  the page as `widget.selected`, which is how the row stays put when a checklist is
+  ticked.
+- **Confirm:** when the backend answers `needsConfirm`, the hint names the action
+  (`tap again to archive  ·  2× cancel`, from the menu label or the bound tool); the
+  next press resends the action that asked with `confirmed: true`, any other gesture
+  cancels.
+- **States (all in the hint band, never the title):** `● listening` while held,
+  `… thinking` until the answer, `… <transcript>` for 3 s when the mic's text arrives,
+  `× <reason>` for 4 s at content brightness on errors, `offline  ·  retrying` until
+  the socket comes back. A flash wins over a held state, which wins over the widget's
+  own hint; a new widget clears both.
+- **Voice:** long press sends `listen.start`, turns the mic on and shows `● listening`;
+  PCM frames go up while held; release turns the mic off, sends `listen.end` and shows
+  `… thinking`. The backend then pushes the transcript and the widget. In the preview,
+  release prompts for typed text and posts it instead.
 - **Foreground:** `FOREGROUND_ENTER` refetches the current widget.
 
 ## Status: what exists and what doesn't
@@ -275,8 +291,10 @@ backend as 16 kHz PCM.
   list and checklist pages on every draw, because the list container is redrawn from
   `renderPage()`. Check whether SDK 0.0.16 has an in-place list update; if not, accept
   the flicker on a tick.
-- The doc's confirm hint reads "press to archive · double press cancel"; the code shows
-  a generic "press to confirm · double press cancel".
+- The confirm hint names the action, as the design doc's copy asks.
+- A failed plugin action arrives as a card from the backend (`failCard()`: "Couldn't
+  archive" over the reason), not as a toast, so the list is replaced until the wearer
+  double-presses back.
 - The doc says exit with `shutDownPageContainer(1)` and notes that `FOREGROUND_EXIT`
   also fires when the menu opens. The code handles neither exit nor shutdown.
 - The browser preview mode and `dev.html` are additions, for work without the simulator.
