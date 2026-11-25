@@ -1,5 +1,5 @@
 import {
-  bodyRows, BRIGHTNESS, centre, fitWords, glyphFor, HINT_SEPARATOR, hintText, INNER_W,
+  bodyRows, BRIGHTNESS, centre, fitWords, glyphFor, HINT_SEPARATOR, INNER_W,
   type Widget,
 } from '@lod/widget-spec';
 
@@ -44,11 +44,6 @@ export function idleWidget(index = 0): Widget {
 export function idleBody(index = 0): string {
   const line = centre(fit(IDLE_EXAMPLES[index % IDLE_EXAMPLES.length]!));
   return '\n'.repeat(Math.max(0, Math.floor(bodyRows() / 2) - 1)) + line;
-}
-
-/** The widget's own hint, or the confirm prompt while a destructive action waits. */
-export function baseHint(widget: Widget, confirm: string | null = null): string {
-  return hintText(widget, { confirm });
 }
 
 /**

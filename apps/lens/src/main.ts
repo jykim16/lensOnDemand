@@ -1,10 +1,10 @@
 import {
-  applyOp, bodyText, BRIGHTNESS, hintVerb, IDS, pulseBrightness, remainingSec, renderPage, rowToItem,
-  TIMES_UP_PULSE, titleText, type Widget,
+  applyOp, bodyText, BRIGHTNESS, hintText, hintVerb, IDS, pulseBrightness, remainingSec, renderPage, rowToItem,
+  TIMES_UP_PULSE, titleStatus, titleText, type Action, type Widget,
 } from '@lod/widget-spec';
 import { EvenDisplay, PreviewDisplay, type Display, type LensInput } from './display.js';
 import {
-  baseHint, ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, IDLE_ROTATE_MS, idleBody, idleWidget, IDLE_TITLE,
+  ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, IDLE_ROTATE_MS, idleBody, idleWidget, IDLE_TITLE,
   type Hint,
 } from './hints.js';
 import { api, deviceToken, LensSocket, type Down, type WidgetResponse } from './net.js';
@@ -30,12 +30,20 @@ let widget: Widget | null = null;
 let shownKey = ''; // widget id + structure; a change means rebuild, else text upgrade
 let clockOffset = 0; // serverNow - Date.now() at the last fetch
 let selected = 0;
+/** The display row the firmware's selection border is on; the wearer acts there. */
+let row = 0;
+/** The widget as drawn, selection anchor included: its row order is what is on glass. */
+let page: Widget | null = null;
 let listening = false;
 let online = true;
 let idleIndex = 0;
 let pendingConfirm: { gesture?: 'press' | 'doublePress' | 'swipeUp' | 'swipeDown'; menuItemId?: number; label?: string } | null = null;
 let ticker: number | undefined;
 let pulses = 0;
+/** How long a +1m echo holds the status slot, so the press is visible on glass. */
+const ECHO_MS = 1500;
+let echo: { status: string; until: number } | null = null;
+let echoTimer: number | undefined;
 
 /**
  * Idle carries its own status, because no widget is there to own the title band,
@@ -60,24 +68,60 @@ function clampRow(item: number, items = 0): number {
   return Math.max(0, Math.min(item, Math.max(0, items - 1)));
 }
 
+/** The item under the firmware's selection border: the wearer acts on that row, not on our anchor. */
+function onGlass(): number {
+  return page ? rowToItem(page, row) : 0;
+}
+
 async function draw(w: Widget | null) {
   const previous = widget;
   widget = w;
   const shown = w ?? idleWidget(idleIndex);
-  const key = `${shown.id}:${shown.type}:${shown.items?.length ?? 0}:${shown.page ?? 0}:${shown.menu?.length ?? 0}`;
+  const same = previous?.id === shown.id;
   // The selection handoff: our item survives every rebuild of the same widget, and
-  // goes into the page so the renderer can put it back on a row.
-  selected = clampRow(previous?.id === shown.id ? selected : shown.selected ?? 0, shown.items?.length);
-  const page = { ...shown, selected };
+  // goes into the page so the renderer can put it back on a row. A new widget starts
+  // on a fresh page, where the firmware's border is back on row 1.
+  if (!same) row = 0;
+  selected = clampRow(same ? selected : shown.selected ?? 0, shown.items?.length);
+  page = { ...shown, selected };
+  // The status slot is part of the page's identity: a pause, a page turn or a +1m
+  // echo changes what the title says without changing the widget's shape.
+  const status = liveEcho();
+  const key = `${shown.id}:${shown.type}:${shown.items?.length ?? 0}:${shown.page ?? 0}:${shown.menu?.length ?? 0}:`
+    + (status ?? titleStatus(page, Date.now(), clockOffset));
   if (key !== shownKey || shown.type === 'checklist' || shown.type === 'list') {
     shownKey = key;
-    await display.show(renderPage(page, Date.now(), clockOffset, { confirm: pendingConfirm?.label ?? null }));
+    await display.show(renderPage(page, Date.now(), clockOffset, { status, confirm: pendingConfirm?.label ?? null }));
+    // SDK 0.0.16 replaces list text only by rebuilding the page, and a rebuild puts
+    // the firmware's border back on row 1, so that is the row the wearer is on again.
+    if (shown.type === 'checklist' || shown.type === 'list') row = 0;
   } else {
     await display.setText(IDS.body, bodyText(page, Date.now(), clockOffset));
   }
   hints.refresh();
   void paintIdle();
   restartTicker();
+}
+
+/** The status a live +1m echo puts in the title's right slot, or nothing. */
+function liveEcho(): string | undefined {
+  return echo && echo.until > Date.now() ? echo.status : undefined;
+}
+
+/** Echo a value-changing action ("+1m") in the status slot, then let the widget's own state back in. */
+function echoStatus(action: Action) {
+  if (!widget) return;
+  echo = { status: hintVerb(action, page ?? widget), until: Date.now() + ECHO_MS };
+  clearTimeout(echoTimer);
+  echoTimer = window.setTimeout(() => {
+    echo = null;
+    void draw(widget);
+  }, ECHO_MS);
+}
+
+function clearEcho() {
+  clearTimeout(echoTimer);
+  echo = null;
 }
 
 function restartTicker() {
@@ -106,7 +150,7 @@ async function accept(r: WidgetResponse) {
   // A held state ends with the work it described; a flash about this widget stays
   // readable even when the answer arrives a beat later (an error frame and the
   // action's own response race each other).
-  if (r.widget?.id !== widget?.id) hints.clear(); else hints.release();
+  if (r.widget?.id !== widget?.id) { hints.clear(); clearEcho(); } else hints.release();
   await draw(r.widget);
 }
 
@@ -128,15 +172,23 @@ async function onInput(i: LensInput) {
   if (i.kind === 'listenStart') return startListening();
   if (i.kind === 'listenEnd') return stopListening();
   if (!widget) return;
-  if (i.kind === 'select') { selected = rowToItem(widget, i.selected); return; }
+  if (i.kind === 'select') {
+    // Scrolling moves the border, not the anchor: the order on glass must not shuffle
+    // under the wearer, but the hint names whatever row the border is on now.
+    row = i.selected;
+    hints.refresh();
+    return;
+  }
 
   if (i.kind === 'menu') {
     if (renderPage(widget).menuMap[i.itemId] == null) return;
+    // A menu pick is about the bordered row, the same as a press.
+    selected = onGlass();
     return send({ menuItemId: i.itemId });
   }
 
   const gesture = i.gesture;
-  if (i.selected != null) selected = rowToItem(widget, i.selected);
+  if (i.selected != null) row = i.selected;
 
   if (pendingConfirm) {
     const p = pendingConfirm;
@@ -145,8 +197,12 @@ async function onInput(i: LensInput) {
     return draw(widget); // any other gesture cancels
   }
 
-  // Built-in ops apply at once; the backend's answer replaces the result.
+  // The press acts on the bordered item, and the page re-anchors on it when the
+  // answer lands. The target is read once, before the optimistic redraw can move the
+  // rows underneath it. Built-in ops apply at once; the backend's answer replaces it.
+  selected = onGlass();
   const action = widget.bindings[gesture];
+  if (action?.op === 'timer.add') echoStatus(action);
   if (action && action.op !== 'plugin.call' && action.op !== 'item.open' && action.op !== 'timer.cancel') {
     const local = applyOp({ ...widget, selected }, action, Date.now() + clockOffset);
     if (local.widget) void draw(local.widget);
@@ -156,17 +212,26 @@ async function onInput(i: LensInput) {
 
 type SendBody = { gesture?: 'press' | 'doublePress' | 'swipeUp' | 'swipeDown'; menuItemId?: number; confirmed?: boolean };
 
+/** The action a press or menu pick runs on the widget that is on glass now. */
+function sentAction(body: SendBody): Action | undefined {
+  if (body.menuItemId != null) return widget?.menu?.[body.menuItemId - 1]?.action;
+  return body.gesture ? widget?.bindings[body.gesture] : undefined;
+}
+
 /** The name a confirm prompt uses: the menu label, else the bound tool or op. */
 function confirmLabel(body: SendBody): string | undefined {
   const menu = body.menuItemId != null ? widget?.menu?.[body.menuItemId - 1]?.label : undefined;
   if (menu) return menu;
-  const action = body.gesture ? widget?.bindings[body.gesture] : undefined;
+  const action = sentAction(body);
   if (!action) return undefined;
-  return action.op === 'plugin.call' ? action.tool.replace(/[_-]+/g, ' ') : hintVerb(action);
+  return action.op === 'plugin.call' ? action.tool.replace(/[_-]+/g, ' ') : hintVerb(action, page ?? widget ?? undefined);
 }
 
 async function send(body: SendBody) {
   if (!widget) return;
+  // A saved timer's menu pick changes its time the same way a swipe does.
+  const action = sentAction(body);
+  if (body.menuItemId != null && action?.op === 'timer.add') echoStatus(action);
   try {
     const r = await api.action(widget.id, { ...body, selected });
     setOnline(true);
@@ -180,6 +245,8 @@ async function send(body: SendBody) {
     await accept(r);
   } catch (e) {
     status(`action failed: ${e instanceof Error ? e.message : e}`);
+    // The echo claimed something the backend did not do.
+    clearEcho();
     if (await refetch()) hints.flash(HINTS.error('couldn\'t do that'), ERROR_MS);
   }
 }
@@ -240,7 +307,12 @@ async function main() {
   display = even ?? new PreviewDisplay();
   hints = new HintChannel(
     (hint: Hint) => void display.setText(IDS.hint, hint.text, hint.color),
-    () => baseHint(widget ?? idleWidget(idleIndex), pendingConfirm?.label ?? null),
+    // The verb follows the state on glass: the bordered row decides whether a press
+    // checks or unchecks, and paused decides pause vs resume.
+    () => hintText(
+      widget ? { ...widget, selected: onGlass() } : idleWidget(idleIndex),
+      { confirm: pendingConfirm?.label ?? null },
+    ),
   );
   socket = new LensSocket(onDown, { onOpen: () => setOnline(true), onClose: () => setOnline(false) });
   status(even ? 'connected to glasses' : 'browser preview (not inside the Even app)');

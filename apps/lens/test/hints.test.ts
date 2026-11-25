@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BRIGHTNESS, centre, fitWords, glyphFor, hintText, INNER_W, titleStatus } from '@lod/widget-spec';
-import { baseHint, ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, idleBody, idleWidget, type Hint } from '../src/hints.js';
+import { ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, idleBody, idleWidget, type Hint } from '../src/hints.js';
 
 const CHECKLIST = {
   id: 'w1', type: 'checklist' as const, title: 'groceries',
@@ -86,19 +86,17 @@ describe('HintChannel', () => {
 
 describe('base hint', () => {
   it('comes from the renderer, with names for the confirm prompt', () => {
-    expect(baseHint(CHECKLIST)).toBe(hintText(CHECKLIST));
-    expect(baseHint(CHECKLIST)).toContain('check');
-    expect(baseHint(CHECKLIST, 'Archive')).toContain('tap again to archive');
-    expect(baseHint(CHECKLIST, 'Archive')).toContain(`${glyphFor('doublePress')} cancel`);
+    expect(hintText(CHECKLIST, { confirm: 'Archive' })).toContain('tap again to archive');
+    expect(hintText(CHECKLIST, { confirm: 'Archive' })).toContain(`${glyphFor('doublePress')} cancel`);
   });
 
   it('offers the one gesture that always works on the idle page', () => {
-    expect(baseHint(idleWidget())).toBe(`${glyphFor('hold')} ask`);
+    expect(hintText(idleWidget())).toBe(`${glyphFor('hold')} ask`);
   });
 
   it('leaves the title band to the renderer, status slot and all', () => {
     expect(titleStatus(CHECKLIST)).toBe('0/2');
-    expect(baseHint(CHECKLIST)).not.toContain('0/2');
+    expect(hintText(CHECKLIST)).not.toContain('0/2');
   });
 });
 
