@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
-import { GESTURES, ParamSchema } from '@lod/widget-spec';
+import { ActionSchema, GESTURES, ParamSchema } from '@lod/widget-spec';
 import { OWNER, missingSecrets, type AppEnv } from './env.js';
 import { timingSafeEqual } from './crypto.js';
 import { verifyInitData } from './telegram.js';
@@ -54,6 +54,7 @@ const ActionBody = z.object({
   menuItemId: z.number().int().optional(),
   selected: z.number().int().nonnegative().optional(),
   confirmed: z.boolean().optional(),
+  op: ActionSchema.optional(),
 });
 app.post('/api/lens/widgets/:id/action', async (c) => {
   const body = ActionBody.parse(await c.req.json());

@@ -1,4 +1,4 @@
-import type { Gesture, Widget } from '@lod/widget-spec';
+import type { Action, Gesture, SaveRefusal, Widget } from '@lod/widget-spec';
 
 /** Device token: from the QR dev URL (?t=...) on first load, then from localStorage. */
 export function deviceToken(): string {
@@ -28,11 +28,44 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/**
+ * Save's route answers its refusal in the body with a 409, so it is not the `call`
+ * path. The refusal is a code, and the lens renders the line lens-style.ts gives it.
+ */
+export type SaveAnswer =
+  | { widget: Widget; saved: { id: string; name: string }; again: boolean; serverNow?: number }
+  | { refused: SaveRefusal };
+
+/** Reset's answer says whether there was anything to put back, and the widget either way. */
+export type ResetAnswer = { widget: Widget | null; nothingToReset: boolean; serverNow?: number };
+
+async function post<T>(path: string): Promise<{ ok: true; body: T } | { ok: false; body: { error?: string; reason?: string } }> {
+  const res = await fetch(`${apiBase()}/api/lens${path}`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${deviceToken()}`, 'content-type': 'application/json' },
+  });
+  const body = await res.json().catch(() => ({}));
+  return res.ok ? { ok: true, body: body as T } : { ok: false, body: body as { error?: string; reason?: string } };
+}
+
 export const api = {
   current: () => call<WidgetResponse>('/widget'),
   request: (text: string) => call<WidgetResponse>('/request', { method: 'POST', body: JSON.stringify({ text }) }),
-  action: (id: string, body: { gesture?: Gesture; menuItemId?: number; selected?: number; confirmed?: boolean }) =>
+  action: (id: string, body: { gesture?: Gesture; menuItemId?: number; selected?: number; confirmed?: boolean; op?: Action }) =>
     call<WidgetResponse>(`/widgets/${encodeURIComponent(id)}/action`, { method: 'POST', body: JSON.stringify(body) }),
+  /** The reconcile path of a Menu Save: the backend keeps it and answers what it is now. */
+  save: async (): Promise<SaveAnswer> => {
+    const r = await post<{ widget: Widget; saved: { id: string; name: string }; again: boolean; serverNow: number }>('/widget/save');
+    if (r.ok) return r.body;
+    // An unknown code is still a refusal: the band names it rather than going quiet.
+    return { refused: (r.body.reason ?? 'nothing_to_save') as SaveRefusal };
+  },
+  /** The reconcile path of a Menu Reset: the backend restores the stored definition or defaults. */
+  reset: async (): Promise<ResetAnswer> => {
+    const r = await post<ResetAnswer>('/widget/reset');
+    if (!r.ok) throw new Error(r.body.error ?? 'reset failed');
+    return r.body;
+  },
 };
 
 export type Down =

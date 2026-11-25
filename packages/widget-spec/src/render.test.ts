@@ -2,7 +2,7 @@ import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
 import { describe, expect, it } from 'vitest';
 import {
   BANDS, BRIGHTNESS, CANVAS, bodyRows, bodyText, confirmHint, DIGITS_BOX, DIGITS_FRAME, fitRows, GLYPHS, glyphFor,
-  hintText, hintVerb, IDS, INNER_W, itemRow, listRows, MAX_BODY_ROWS, MAX_HINT_PAIRS, HINT_SEPARATOR, minuteFrame,
+  hintText, hintVerb, homeHint, IDS, INNER_W, itemRow, listRows, MAX_BODY_ROWS, MAX_HINT_PAIRS, HINT_SEPARATOR, minuteFrame,
   paginateText, progressRail, pulseBrightness, readerPages, renderPage, rowToItem, titleStatus, titleText,
   usesImageDigits, withDefaults, WidgetSchema, type Widget,
 } from './index.js';
@@ -322,6 +322,58 @@ describe('rows and pagination', () => {
   it('keeps every row of a short body untouched', () => {
     expect(fitRows('call the plumber')).toBe('call the plumber');
     expect(paginateText('')).toEqual(['']);
+  });
+});
+
+describe('the menu is data', () => {
+  const plugin = { op: 'plugin.call', plugin: 'gmail', tool: 'archive', args: {}, confirm: false } as const;
+  const withRows = () => widget({
+    id: 'l', type: 'list', title: 'inbox', items: [{ id: 'a', label: 'one' }],
+    menu: [{ label: 'Archive', action: plugin }, { label: 'open next', action: plugin }],
+  });
+  const labels = (w: Widget) => renderPage(w, now).menuObject?.menuItems.map((m) => m.itemName);
+
+  it('puts the widget own rows first, in widget.menu order, then Save, Reset, Close', () => {
+    expect(labels(withRows())).toEqual(['Archive', 'open next', 'Save', 'Reset', 'Close']);
+  });
+
+  it('is exactly the three constants when the widget has no plugin rows', () => {
+    expect(labels(checklist())).toEqual(['Save', 'Reset', 'Close']);
+    expect(labels(widget({ id: 'x', type: 'text', title: 'notes', body: 'hi' }))).toEqual(['Save', 'Reset', 'Close']);
+  });
+
+  it('mints one id per row, numbered from 1, and maps each id to the row it draws', () => {
+    const page = renderPage(withRows(), now);
+    expect(page.menuObject?.menuItems.map((m) => m.itemID)).toEqual([1, 2, 3, 4, 5]);
+    expect(page.menuMap[1]).toEqual({ label: 'Archive', action: plugin });
+    expect(page.menuMap[3]).toEqual({ label: 'Save', action: { op: 'widget.save' } });
+    expect(page.menuMap[4]).toEqual({ label: 'Reset', action: { op: 'widget.reset' } });
+    expect(page.menuMap[5]).toEqual({ label: 'Close', action: { op: 'widget.close' } });
+  });
+
+  it('carries the lifecycle ops as ordinary widget ops, with no reserved close id', () => {
+    const page = renderPage(checklist(), now);
+    const ids = Object.keys(page.menuMap).map(Number);
+    expect(ids).toEqual([1, 2, 3]);
+    // No reserved id anywhere: the old hard-coded Close row and its `99 -> 'close'`
+    // case are gone, so no id outside 1..rows exists to pick.
+    expect(page.menuMap[99]).toBeUndefined();
+    expect(page.menuObject?.menuItems.some((m) => m.itemID === 99)).toBe(false);
+    expect(page.menuObject?.menuItems.map((m) => m.itemID)).toEqual(ids);
+  });
+
+  it('draws no menu at all on the home page, which is not a widget', () => {
+    const page = renderPage(widget({ id: 'idle', type: 'text', title: 'lens on demand', body: 'hi' }), now, 0, { menu: false });
+    expect(page.menuObject).toBeUndefined();
+    expect(page.menuMap).toEqual({});
+  });
+
+  it('keeps home the only screen that names menu press', () => {
+    expect(homeHint()).toBe(`${glyphFor('hold')} ask${HINT_SEPARATOR}menu`);
+    for (const w of [checklist(), withRows()]) {
+      expect(hintText(w, {}, now, 0)).not.toContain('menu');
+      expect(hintText(w, {}, now, 0)).not.toContain(`${glyphFor('hold')}`);
+    }
   });
 });
 

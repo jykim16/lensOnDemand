@@ -10,7 +10,7 @@ import { requestWidget } from './agent.js';
 import { PLUGINS, bindSelected, findTool } from './plugins.js';
 import {
   CONFIRM_TTL_MS, failureTitle, matchConfirm, needsSelectedRef, resolveAction,
-  type ActionInput, type PendingConfirm,
+  type ActionInput, type LifecycleOp, type PendingConfirm,
 } from './actions.js';
 import { open, seal } from './crypto.js';
 import { exchangeCode, refreshAccess, revoke, startLink } from './google.js';
@@ -158,7 +158,7 @@ export class DeviceObject extends DurableObject<AppEnv> {
     const resolved = resolveAction(w, input);
     if (resolved.kind === 'bad') return { widget: w, badMenu: resolved.message };
     if (resolved.kind === 'none') return { widget: w };
-    if (resolved.kind === 'close') return { widget: this.back() };
+    if (resolved.kind === 'lifecycle') return { widget: this.lifecycle(resolved.op) };
     const action = resolved.action;
 
     switch (action.op) {
@@ -202,6 +202,23 @@ export class DeviceObject extends DurableObject<AppEnv> {
         return { widget: r.closed ? this.back() : this.setCurrent(r.widget) };
       }
     }
+  }
+
+  /**
+   * The three lifecycle rows (glasses-interaction.md §3). Close returns to the home
+   * page: the current widget is cleared and the stack with it, because exactly one UI
+   * is loaded and there is no second page to go back to. Save and Reset have their own
+   * routes (saveCurrent, resetCurrent), which the lens reconciles against; a row that
+   * reaches this one still does what its op says, so the menu, the voice matcher and
+   * the routes cannot disagree about what a row means.
+   */
+  private lifecycle(op: LifecycleOp): Widget | null {
+    if (op === 'widget.close') {
+      this.kvSet('stack', []);
+      return this.setCurrent(null);
+    }
+    const w = this.current();
+    return w ? this.setCurrent(applyOp(w, { op }).widget) : null;
   }
 
   // ---------- studio API ----------
@@ -363,7 +380,7 @@ export class DeviceObject extends DurableObject<AppEnv> {
       this.audio.push(this.stt, data);
       return;
     }
-    let msg: { type?: string; text?: string };
+    let msg: { type?: string; text?: string; scoped?: boolean };
     try { msg = JSON.parse(data); } catch { return; }
     try {
       if (msg.type === 'listen.start') {
@@ -377,6 +394,10 @@ export class DeviceObject extends DurableObject<AppEnv> {
         const transcript = stt ? await stt.finish() : '';
         stt?.close();
         if (!transcript) this.broadcast({ type: 'state', text: "didn't catch that" });
+        // A widget that is open owns its own vocabulary: the lens matches the transcript
+        // against that widget's actions and acts, so the turn must not build anything
+        // (glasses-interaction.md §4). Home has no vocabulary to match, so it creates.
+        else if (msg.scoped && this.current()) this.broadcast({ type: 'transcript', text: transcript });
         else await this.request(transcript);
       } else if (msg.type === 'ping') {
         this.send(ws, { type: 'state', text: 'pong' });

@@ -2,8 +2,8 @@ import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
 import { withDefaults } from './defaults.js';
 import { DIGITS_FRAME, minuteFrame } from './digits.js';
 import {
-  BRIGHTNESS, GLYPHS, HINT_ORDER, HINT_SEPARATOR, MAX_BODY_ROWS, MAX_HINT_PAIRS, TIMES_UP_PULSE,
-  glyph, hintVerb, type GlyphName,
+  BRIGHTNESS, GLYPHS, HINT_ORDER, HINT_SEPARATOR, LIFECYCLE_LABELS, MAX_BODY_ROWS, MAX_HINT_PAIRS,
+  TIMES_UP_PULSE, glyph, hintVerb, type GlyphName,
 } from './lens-style.js';
 import { COUNTER_LIST_MIN, type Action, type Gesture, type Item, type Widget } from './schema.js';
 
@@ -52,14 +52,39 @@ export type ListBox = {
   containerID: number; containerName: string; isEventCapture: 0 | 1;
   itemContainer: { itemCount: number; itemName: string[]; isItemSelectBorderEn?: number };
 };
+/** One menu row: the label the panel draws and the action a pick on it means. */
+export type MenuRow = { label: string; action: Action };
+
+/**
+ * Save, Reset, Close: always present, always in this order, always last three.
+ * Close is last so a reflex menu-press-then-click cannot close the widget, and
+ * there are no headers, because the panel's menu is a flat list. The labels are
+ * lens-style.ts's, so the menu and the hint band spell them the same way.
+ */
+export const LIFECYCLE_ROWS: readonly MenuRow[] = [
+  { label: LIFECYCLE_LABELS[0], action: { op: 'widget.save' } },
+  { label: LIFECYCLE_LABELS[1], action: { op: 'widget.reset' } },
+  { label: LIFECYCLE_LABELS[2], action: { op: 'widget.close' } },
+];
+
+/** The menu as data: the widget's own rows in widget.menu order, then Save, Reset, Close. */
+export function menuRows(w: Widget): MenuRow[] {
+  return [...(w.menu ?? []).map((m) => ({ label: m.label, action: m.action })), ...LIFECYCLE_ROWS];
+}
+
+/** True for the three lifecycle ops, which act on the widget rather than on its content. */
+export function isLifecycle(action: Action): boolean {
+  return action.op === 'widget.save' || action.op === 'widget.reset' || action.op === 'widget.close';
+}
+
 export type LensPage = {
   containerTotalNum: number;
   textObject: TextBox[];
   listObject?: ListBox[];
   imageObject?: ImageBox[];
   menuObject?: { menuItems: { itemName: string; itemID: number }[] };
-  /** menu itemID -> index in widget.menu, or 'close' */
-  menuMap: Record<number, number | 'close'>;
+  /** menu itemID -> the row it draws, so a pick needs no re-derivation on the way back */
+  menuMap: Record<number, MenuRow>;
   /** display row -> index in widget.items, for a checklist drawn in windowed order */
   itemOrder: number[];
 };
@@ -76,6 +101,11 @@ export type PageOptions = {
    * the glasses would not take an image, and for time's up, which pulses text.
    */
   digits?: 'image' | 'text';
+  /**
+   * Whether the page carries a menu. A widget always does; the home page is not a
+   * widget, so it has no menu at all: a menu press on home does nothing.
+   */
+  menu?: boolean;
 };
 
 /** Where the hero digits sit: an image container across the body band, 96 px of ink. */
@@ -576,15 +606,21 @@ export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts:
     }];
   }
 
-  const items: { itemName: string; itemID: number }[] = [];
-  (w.menu ?? []).forEach((m, i) => {
-    items.push({ itemName: m.label, itemID: i + 1 });
-    page.menuMap[i + 1] = i;
-  });
-  items.push({ itemName: 'Close', itemID: 99 });
-  page.menuMap[99] = 'close';
-  page.menuObject = { menuItems: items };
+  const rows = menuRows(w);
+  if (opts.menu !== false && rows.length) {
+    page.menuObject = { menuItems: rows.map((row, i) => ({ itemName: row.label, itemID: i + 1 })) };
+    rows.forEach((row, i) => { page.menuMap[i + 1] = row; });
+  }
   return page;
+}
+
+/**
+ * The home page's hint: the one place the band names menu press, because home is
+ * the only screen where the wearer has nothing else to learn (§2). A widget never
+ * advertises menu or hold again.
+ */
+export function homeHint(): string {
+  return fitWords(`${glyphFor('hold')} ask${HINT_SEPARATOR}menu`, INNER_W);
 }
 
 /** Brightness for one step of the time's-up pulse: 4 ↔ 1, never 0, so the digits stay readable. */

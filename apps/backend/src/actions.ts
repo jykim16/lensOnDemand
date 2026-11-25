@@ -1,9 +1,11 @@
-import type { Action, Gesture, Widget } from '@lod/widget-spec';
+import { isLifecycle, menuRows, type Action, type Gesture, type Widget } from '@lod/widget-spec';
 
 /**
- * Which action a press or a menu pick means, as plain data so it can be tested
- * without the Durable Object runtime. The lens sends a menu item's itemID, which
- * render.ts mints as index + 1 and closes with 99.
+ * Which action a press, a menu pick or a spoken command means, as plain data so it
+ * can be tested without the Durable Object runtime. The lens sends a menu item's
+ * itemID, which render.ts mints as row + 1 over the widget's own rows followed by
+ * Save, Reset and Close (glasses-interaction.md §3): Close is an ordinary row, so
+ * there is no reserved id anywhere.
  */
 
 export type ActionInput = {
@@ -11,22 +13,21 @@ export type ActionInput = {
   menuItemId?: number;
   selected?: number;
   confirmed?: boolean;
+  /** A widget op the lens resolved itself, such as a countdown number said aloud. */
+  op?: Action;
 };
 
-/** The lens's Close item, fixed by render.ts so it never collides with a widget's menu. */
-export const MENU_CLOSE_ID = 99;
+/** The three lifecycle ops, which act on the widget rather than on its content. */
+export type LifecycleOp = 'widget.save' | 'widget.reset' | 'widget.close';
 
 export type Resolved =
-  | { kind: 'close' }
+  | { kind: 'lifecycle'; op: LifecycleOp }
   | { kind: 'action'; action: Action }
   | { kind: 'none' }
   | { kind: 'bad'; message: string };
 
 export function badMenuMessage(menuItemId: number, menuLength: number): string {
-  if (!menuLength) {
-    return `this widget has no menu, so menuItemId ${menuItemId} addresses nothing (${MENU_CLOSE_ID} closes it)`;
-  }
-  return `menuItemId ${menuItemId} is not on this widget: it has ${menuLength} menu item${menuLength === 1 ? '' : 's'}, addressed 1 to ${menuLength}, plus ${MENU_CLOSE_ID} for Close`;
+  return `menuItemId ${menuItemId} is not on this widget: its menu has ${menuLength} row${menuLength === 1 ? '' : 's'}, addressed 1 to ${menuLength}`;
 }
 
 /** The placeholder a widget's action uses to mean "the selected item's plugin id". */
@@ -72,19 +73,16 @@ export function failureTitle(toolName: string): string {
 }
 
 export function resolveAction(w: Widget, input: ActionInput): Resolved {
+  if (input.op) return { kind: 'action', action: input.op };
   if (input.menuItemId != null) {
-    if (input.menuItemId === MENU_CLOSE_ID) return { kind: 'close' };
     // An id the widget does not have is the lens's mistake, not a no-op: say so.
-    const menu = w.menu ?? [];
+    const menu = menuRows(w);
     const item = Number.isInteger(input.menuItemId) ? menu[input.menuItemId - 1] : undefined;
     if (!item) return { kind: 'bad', message: badMenuMessage(input.menuItemId, menu.length) };
-    return { kind: 'action', action: item.action };
+    return isLifecycle(item.action) ? { kind: 'lifecycle', op: item.action.op as LifecycleOp } : { kind: 'action', action: item.action };
   }
-  if (input.gesture) {
-    const action = w.bindings[input.gesture];
-    if (action) return { kind: 'action', action };
-    // A double press with nothing bound is the lens's close gesture.
-    if (input.gesture === 'doublePress') return { kind: 'close' };
-  }
+  // An unbound gesture is nothing: there is no hidden way out of a widget, because
+  // Close is a menu row and a thing to say, and nothing else (glasses-interaction.md §1).
+  if (input.gesture && w.bindings[input.gesture]) return { kind: 'action', action: w.bindings[input.gesture]! };
   return { kind: 'none' };
 }
