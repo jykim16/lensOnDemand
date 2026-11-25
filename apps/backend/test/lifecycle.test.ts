@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { LIFECYCLE_RESULT, WidgetSchema, withDefaults, type Widget } from '@lod/widget-spec';
+import { SAVE_REFUSAL, WidgetSchema, withDefaults, type Widget } from '@lod/widget-spec';
 import { DeviceObject } from '../src/device.js';
 import { sqlStorage } from './sql.js';
 
@@ -181,7 +181,7 @@ describe('POST /api/lens/widget/save', () => {
 
     expect(res.status).toBe(409);
     expect(body.reason).toBe('nothing_to_save');
-    expect(body.error).toBe(LIFECYCLE_RESULT.liveView);
+    expect(body.error).toBe(SAVE_REFUSAL.nothing_to_save);
     expect(h.saved()).toEqual([]);
   });
 

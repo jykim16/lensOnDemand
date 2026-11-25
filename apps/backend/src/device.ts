@@ -1,8 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  applyOp, fillParams, fallbackWidget, LIFECYCLE_RESULT, LIMITS, matchSaved, paginate, SavedWidgetSchema, WidgetSchema,
+  applyOp, fillParams, fallbackWidget, LIMITS, matchSaved, paginate, SAVE_REFUSAL, SavedWidgetSchema, WidgetSchema,
   withDefaults, withSelection, withStart,
-  type SavedWidget, type Widget,
+  type SavedWidget, type SaveRefusal, type Widget,
 } from '@lod/widget-spec';
 import { PluginHttpError, type LensHint, type PluginManifest, type ToolContext } from '@lod/plugin-kit';
 import type { AppEnv } from './env.js';
@@ -33,8 +33,8 @@ type Down =
   | { type: 'widget'; widget: Widget | null; serverNow: number }
   | { type: 'error'; message: string };
 
-/** Why Save refused: a word for the lens to branch on, and the band's own line. */
-export type LifecycleRefusal = { error: string; reason: 'no_widget' | 'nothing_to_save' };
+/** Why Save refused: the code the lens maps to its own line (SAVE_REFUSAL), and that line. */
+export type LifecycleRefusal = { error: string; reason: SaveRefusal };
 
 const authKey = (m: PluginManifest) => (m.auth.kind === 'oauth' ? m.auth.provider : m.name);
 
@@ -248,12 +248,12 @@ export class DeviceObject extends DurableObject<AppEnv> {
    */
   saveCurrent(): { widget: Widget; saved: SavedWidget; again: boolean } | LifecycleRefusal {
     const w = this.current();
-    if (!w) return { error: 'nothing is open to save', reason: 'no_widget' };
+    if (!w) return { error: SAVE_REFUSAL.no_widget, reason: 'no_widget' };
     // A widget built from a plugin call is the widget this product exists to keep: its
     // `source` goes into the snapshot with its args, so the library re-sends it exactly
     // as it was left. Only a widget with nothing in it to render again is refused.
     if (!w.body && !w.pages?.length && !w.items?.length && !w.counters?.length && !w.countdown) {
-      return { error: LIFECYCLE_RESULT.liveView, reason: 'nothing_to_save' };
+      return { error: SAVE_REFUSAL.nothing_to_save, reason: 'nothing_to_save' };
     }
     const existing = w.savedFrom ? this.listSaved().find((s) => s.id === w.savedFrom) : undefined;
     // Session state stays out of the definition: a saved widget opens at its own start.

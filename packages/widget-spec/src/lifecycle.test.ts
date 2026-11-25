@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyOp, LIFECYCLE_LABELS, LIFECYCLE_RESULT, hintVerb, startState, WidgetSchema, withDefaults, withStart,
+  applyOp, LIFECYCLE_LABELS, LIFECYCLE_RESULT, hintVerb, SAVE_REFUSAL, startState, WidgetSchema, withDefaults, withStart,
   type Widget,
 } from './index.js';
 
@@ -157,7 +157,16 @@ describe('lifecycle vocabulary', () => {
     expect(LIFECYCLE_RESULT.saved('Pasta')).toBe('saved · Pasta');
     expect(LIFECYCLE_RESULT.savedAgain('Pasta')).toBe('saved again · Pasta');
     expect(LIFECYCLE_RESULT.nothingToReset).toBe('nothing to reset');
+    expect(LIFECYCLE_RESULT.nothingToSave).toBe("can't save this · it's empty");
     expect(LIFECYCLE_RESULT.liveView).toBe("can't save this · it's a live view");
+  });
+
+  it("maps a refused save's reason code to its own line", () => {
+    expect(SAVE_REFUSAL).toEqual({
+      no_widget: 'nothing is open to save',
+      nothing_to_save: "can't save this · it's empty",
+      live_view: "can't save this · it's a live view",
+    });
   });
 
   it('has a hint verb for each row', () => {
