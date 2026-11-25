@@ -376,6 +376,11 @@ export class DeviceObject extends DurableObject<AppEnv> {
    * Make a saved widget the current one and push it down the socket — one path for the
    * studio's send and the lens's home press. Opening one counts as using it, so the
    * library's recency order follows what the wearer actually opens.
+   *
+   * `fillParams` stamps this entry's id as the widget's `savedFrom`, so a launched widget
+   * carries the row it came from: `launchSaved` reads it to answer a second press inside
+   * the window with the widget already on glass, and `saveCurrent` reads it to update
+   * this entry instead of taking over whichever entry shares the widget's title.
    */
   private openSaved(saved: SavedWidget): Widget {
     const w = this.setCurrent(this.stamp(withDefaults(fillParams(saved, this.newId()))), { push: true })!;
