@@ -251,10 +251,15 @@ then sent on every call. Backend origin: same origin by default; `?api=` or
   The startup page must exist before the glasses mic can open, so `main()` draws it
   first.
 - **Countdown:** time left is `endsAt` minus (local now + clock offset), where the
-  offset is `serverNow - Date.now()` from the last response. Ticks every 500 ms with
-  `textContainerUpgrade`. At zero it pulses the digits at 1 Hz between brightness 4
-  and 1 for ten seconds, then settles at 4 (`pulseBrightness()`), never to 0, so they
-  stay readable (G2 has no speaker or haptics).
+  offset is `serverNow - Date.now()` from the last response. The minutes are a
+  greyscale image container (96 px digits, `packages/widget-spec/src/digits.ts`) and
+  the seconds and 24-cell rail are text under it; the image is only pushed when the
+  minute changes, and the repaint holds until it lands so the two never disagree. A
+  timer too long for two digits, or one the glasses will not paint, uses the 27 px
+  text timer instead (`PageOptions.digits`, `?digits=text` to force it). At zero the
+  page goes back to text and pulses at 1 Hz between brightness 4 and 1 for ten
+  seconds, then settles at 4 (`pulseBrightness()`), never to 0, so the digits stay
+  readable (G2 has no speaker or haptics).
 - **Gestures:** a bound built-in op (not `plugin.call`, `item.open` or `timer.cancel`)
   is applied locally with `applyOp()` and drawn at once; the action is always posted
   and the backend's widget replaces the local one. List selection comes from
@@ -386,5 +391,6 @@ WebSocket to `wrangler dev`, so the page stays same-origin in dev.
   bundled. `app.json` should only ever hold the public Worker host.
 - **The `Down` type is duplicated** in `src/net.ts` and `apps/backend/src/device.ts`.
   Change both together, or move it into `packages/widget-spec`.
-- **Images** (greyscale, about 800 ms refresh) are not used in v1; big countdown digits
-  are a stretch goal.
+- **Images** are greyscale, up to 288 x 144, one byte per pixel, and take about 800 ms
+  to paint, so they carry only what changes slowly: the timer's minutes. A rebuild
+  clears every image container, so `EvenDisplay.show()` re-pushes each page's images.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OsEventTypeList, type EvenAppBridge, type EvenHubEvent } from '@evenrealities/even_hub_sdk';
+import { renderPage, WidgetSchema, withDefaults } from '@lod/widget-spec';
 import { EvenDisplay, type LensInput } from '../src/display.js';
 
 function route(...events: EvenHubEvent[]): LensInput[] {
@@ -53,5 +54,57 @@ describe('EvenDisplay.route', () => {
   });
   it('routes menu clicks', () => {
     expect(route({ menuItemClickEvent: { itemID: 7 } } as EvenHubEvent)).toEqual([{ kind: 'menu', itemId: 7 }]);
+  });
+});
+
+/** A bridge that records what it was asked to draw, with a knob for the image path. */
+function imageBridge(result: 'success' | 'failed' | 'never') {
+  const texts: { containerID: number; content: string }[] = [];
+  const images: number[] = [];
+  let pages = 0;
+  const bridge = {
+    onEvenHubEvent: () => () => {},
+    createStartUpPageContainer: async () => { pages++; return 0; },
+    rebuildPageContainer: async () => { pages++; return true; },
+    textContainerUpgrade: async (u: { containerID: number; content: string }) => { texts.push(u); },
+    updateImageRawData: (u: { containerID: number }) => {
+      images.push(u.containerID);
+      if (result === 'never') return new Promise(() => {});
+      return Promise.resolve(result);
+    },
+  } as unknown as EvenAppBridge;
+  return { display: new EvenDisplay(bridge), texts, images, pages: () => pages };
+}
+
+describe('EvenDisplay images', () => {
+  const page = renderPage(withDefaults(WidgetSchema.parse({
+    id: 't', type: 'countdown', title: 'pasta', bindings: {},
+    countdown: { endsAt: new Date(Date.now() + 6 * 60_000).toISOString(), durationSec: 720 },
+  })));
+
+  it('paints the digits image after the page, and says so', async () => {
+    const b = imageBridge('success');
+    expect(page.imageObject).toHaveLength(1);
+    await expect(b.display.show(page)).resolves.toBe(true);
+    expect(b.images).toEqual([page.imageObject![0]!.containerID]);
+  });
+
+  it('reports a page whose image did not land, so the lens can fall back to text', async () => {
+    await expect(imageBridge('failed').display.show(page)).resolves.toBe(false);
+  });
+
+  it('gives up on an image that never comes back inside its budget', async () => {
+    const b = imageBridge('never');
+    await expect(b.display.setImage(page.imageObject![0]!.containerID, page.imageObject![0]!.data, 60)).resolves.toBe(false);
+  });
+
+  it('has nothing to paint for a text-timer page', async () => {
+    const b = imageBridge('failed');
+    const text = renderPage(withDefaults(WidgetSchema.parse({
+      id: 't', type: 'countdown', title: 'pasta', bindings: {},
+      countdown: { endsAt: new Date(Date.now() + 6 * 60_000).toISOString(), durationSec: 720 },
+    })), Date.now(), 0, { digits: 'text' });
+    await expect(b.display.show(text)).resolves.toBe(true);
+    expect(b.images).toEqual([]);
   });
 });

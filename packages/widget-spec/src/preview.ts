@@ -1,6 +1,6 @@
 import { getTextWidth } from '@evenrealities/pretext';
 import { BRIGHTNESS, LENS_DIM_GREEN, greenFor } from './lens-style.js';
-import { CANVAS, type LensPage, type ListBox, type TextBox } from './render.js';
+import { CANVAS, type ImageBox, type LensPage, type ListBox, type TextBox } from './render.js';
 
 /**
  * The lens as a browser can draw it: a 576 x 288 canvas that lays text out with
@@ -69,6 +69,9 @@ type Ctx = {
   translate(x: number, y: number): void;
   scale(x: number, y: number): void;
   moveTo(x: number, y: number): void;
+  createImageData(width: number, height: number): { data: Uint8ClampedArray };
+  putImageData(image: unknown, dx: number, dy: number): void;
+  drawImage(image: unknown, dx: number, dy: number, width: number, height: number): void;
   arcTo(x1: number, y1: number, x2: number, y2: number, radius: number): void;
   closePath(): void;
   roundRect?(x: number, y: number, width: number, height: number, radius: number): void;
@@ -180,6 +183,7 @@ function paint(canvas: LensCanvas, page: LensPage, scale: number, selected: numb
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, CANVAS.width, CANVAS.height);
   ctx.font = `${fontSize(ctx)}px ${LENS_FONT_STACK}`;
+  for (const box of page.imageObject ?? []) drawImageBox(ctx, box);
   for (const box of page.textObject) drawTextBox(ctx, box);
   for (const list of page.listObject ?? []) drawListBox(ctx, list, selected);
 }
@@ -197,6 +201,28 @@ function drawTextBox(ctx: Ctx, box: TextBox): void {
     drawGlyphs(ctx, lines[i]!, box.xPosition + pad, top + LENS_TYPE.baseline, color);
   }
   ctx.restore();
+}
+
+/**
+ * A greyscale image container: one byte per pixel, drawn as the green the glass
+ * shows for it. The host exports a constant green with the brightness in alpha,
+ * so the preview composites the same way and a frame can be compared pixel for
+ * pixel with a framebuffer capture.
+ */
+function drawImageBox(ctx: Ctx, box: ImageBox): void {
+  const stage = doc().createElement('canvas');
+  stage.width = box.width;
+  stage.height = box.height;
+  const stageCtx = stage.getContext('2d');
+  if (!stageCtx) return;
+  const image = ctx.createImageData(box.width, box.height);
+  const px = image.data;
+  for (let i = 0; i < box.width * box.height; i++) {
+    px[i * 4 + 1] = 255;
+    px[i * 4 + 3] = box.data[i] ?? 0;
+  }
+  stageCtx.putImageData(image, 0, 0);
+  ctx.drawImage(stage, box.xPosition, box.yPosition, box.width, box.height);
 }
 
 function drawListBox(ctx: Ctx, list: ListBox, selected: number): void {

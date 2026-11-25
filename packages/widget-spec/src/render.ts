@@ -1,5 +1,6 @@
 import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
 import { withDefaults } from './defaults.js';
+import { DIGITS_FRAME, minuteFrame } from './digits.js';
 import {
   BRIGHTNESS, GLYPHS, HINT_ORDER, HINT_SEPARATOR, MAX_BODY_ROWS, MAX_HINT_PAIRS, TIMES_UP_PULSE,
   glyph, hintVerb, type GlyphName,
@@ -23,8 +24,8 @@ export const BANDS = {
   body: { y: 36, height: 216 },
   hint: { y: 252, height: 36 },
 } as const;
-export const IDS = { title: 1, body: 2, hint: 3 } as const;
-const NAMES = { title: 'title', body: 'body', hint: 'hint' } as const;
+export const IDS = { title: 1, body: 2, hint: 3, digits: 4 } as const;
+const NAMES = { title: 'title', body: 'body', hint: 'hint', digits: 'digits' } as const;
 const PAD = 4;
 const LINE_HEIGHT = 27;
 /** What the firmware gives one list row; list containers must be a whole multiple of it. */
@@ -37,6 +38,15 @@ export type TextBox = {
   containerID: number; containerName: string; content: string;
   textColor?: number; isEventCapture: 0 | 1; paddingLength?: number;
 };
+/**
+ * A greyscale pixel block: the SDK's image container, plus the bytes to fill it.
+ * `data` is one grey byte per pixel, row-major (the Gray8 form the host takes).
+ */
+export type ImageBox = {
+  xPosition: number; yPosition: number; width: number; height: number;
+  containerID: number; containerName: string;
+  data: Uint8Array;
+};
 export type ListBox = {
   xPosition: number; yPosition: number; width: number; height: number;
   containerID: number; containerName: string; isEventCapture: 0 | 1;
@@ -46,6 +56,7 @@ export type LensPage = {
   containerTotalNum: number;
   textObject: TextBox[];
   listObject?: ListBox[];
+  imageObject?: ImageBox[];
   menuObject?: { menuItems: { itemName: string; itemID: number }[] };
   /** menu itemID -> index in widget.menu, or 'close' */
   menuMap: Record<number, number | 'close'>;
@@ -53,13 +64,31 @@ export type LensPage = {
   itemOrder: number[];
 };
 
-/** Transient overrides the lens passes in: a timer echo, or a confirm prompt. */
+/** Transient overrides the lens passes in: a timer echo, a confirm prompt, or the timer's digits. */
 export type PageOptions = {
   /** Replaces the computed title status for a moment ("+1m"). */
   status?: string;
   /** Menu label awaiting confirmation; the hint band names its action. */
   confirm?: string | null;
+  /**
+   * `image` (the default) draws a countdown's minutes as hero digits in an image
+   * container; `text` keeps the 27 px text timer. The lens asks for `text` when
+   * the glasses would not take an image, and for time's up, which pulses text.
+   */
+  digits?: 'image' | 'text';
 };
+
+/** Where the hero digits sit: an image container across the body band, 96 px of ink. */
+export const DIGITS_BOX = {
+  xPosition: Math.round((CANVAS.width - DIGITS_FRAME.width) / 2),
+  yPosition: 63,
+  width: DIGITS_FRAME.width,
+  height: DIGITS_FRAME.height,
+} as const;
+/** The seconds and the rail under the digits: two rows, centred in the same column. */
+const DIGITS_TEXT_BAND = { y: 170, height: 54 } as const;
+/** A timer longer than 99:59 cannot say its minutes in the image: the text timer stands. */
+export const IMAGE_MAX_SEC = 99 * 60 + 59;
 
 /** Width the firmware gives a codepoint its font lacks; ✕ is one of them (lens-style.ts). */
 const MISSING_GLYPH_PX = getTextWidth('\u2715');
@@ -125,6 +154,27 @@ export function fmtClock(totalSec: number): string {
   const m = Math.floor((s % 3600) / 60);
   const ss = String(s % 60).padStart(2, '0');
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${String(m).padStart(2, '0')}:${ss}`;
+}
+
+/**
+ * Does this countdown draw its minutes as hero digits? Not when the caller asked
+ * for text, not for a timer too long to say in two digits, and not once time is
+ * up: that state is the pulse, and a pulse needs text it can flash.
+ */
+export function usesImageDigits(w: Widget, now = Date.now(), clockOffsetMs = 0, opts: PageOptions = {}): boolean {
+  if (w.type !== 'countdown' || opts.digits === 'text') return false;
+  if ((w.countdown?.durationSec ?? 0) > IMAGE_MAX_SEC) return false;
+  return remainingSec(w, now, clockOffsetMs) > 0.5;
+}
+
+/** The image frame's word: the minutes left, two digits, as the frame's glyphs. */
+export function digitMinutes(totalSec: number): number {
+  return Math.floor(Math.max(0, Math.round(totalSec)) / 60);
+}
+
+/** The seconds under the hero digits: ":42", so the pair reads as one clock. */
+export function secondsText(totalSec: number): string {
+  return `:${String(Math.max(0, Math.round(totalSec)) % 60).padStart(2, '0')}`;
 }
 
 /** Seconds left, using the server clock offset (serverNow - localNow) taken at fetch. */
@@ -346,11 +396,14 @@ export function titleStatus(w: Widget, now = Date.now(), clockOffsetMs = 0): str
   }
 }
 
-export function bodyText(w: Widget, now = Date.now(), clockOffsetMs = 0): string {
+export function bodyText(w: Widget, now = Date.now(), clockOffsetMs = 0, opts: PageOptions = {}): string {
   switch (w.type) {
     case 'countdown': {
       const left = remainingSec(w, now, clockOffsetMs);
       const rail = progressRail(left, w.countdown?.durationSec ?? 0);
+      // With the minutes in the image above, the band only carries the seconds:
+      // the rail keeps its 24 cells and both lines stay in the digits' column.
+      if (usesImageDigits(w, now, clockOffsetMs, opts)) return centre(secondsText(left)) + '\n' + centre(rail);
       return '\n'.repeat(bodyRows() - 3) + centre(fmtClock(left)) + '\n' + centre(rail);
     }
     case 'counter':
@@ -407,6 +460,7 @@ function listLabels(w: Widget): string[] {
 
 export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts: PageOptions = {}): LensPage {
   const usesList = usesListBody(w);
+  const imageDigits = !usesList && usesImageDigits(w, now, clockOffsetMs, opts);
   const status = opts.status ?? titleStatus(w, now, clockOffsetMs);
   const title: TextBox = {
     xPosition: 0, yPosition: BANDS.title.y, width: CANVAS.width, height: BANDS.title.height,
@@ -420,7 +474,7 @@ export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts:
     textColor: BRIGHTNESS.chrome, isEventCapture: 0, paddingLength: PAD,
   };
   const page: LensPage = {
-    containerTotalNum: 3, textObject: [title, hint], menuMap: {}, itemOrder: itemOrder(w),
+    containerTotalNum: imageDigits ? 4 : 3, textObject: [title, hint], menuMap: {}, itemOrder: itemOrder(w),
   };
 
   if (usesList) {
@@ -433,10 +487,20 @@ export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts:
     }];
   } else {
     page.textObject.splice(1, 0, {
-      xPosition: 0, yPosition: BANDS.body.y, width: CANVAS.width, height: BANDS.body.height,
-      containerID: IDS.body, containerName: NAMES.body, content: bodyText(w, now, clockOffsetMs),
-      textColor: w.type === 'countdown' ? BRIGHTNESS.focal : BRIGHTNESS.content, isEventCapture: 1, paddingLength: PAD,
+      xPosition: 0, yPosition: imageDigits ? DIGITS_TEXT_BAND.y : BANDS.body.y, width: CANVAS.width,
+      height: imageDigits ? DIGITS_TEXT_BAND.height : BANDS.body.height,
+      containerID: IDS.body, containerName: NAMES.body, content: bodyText(w, now, clockOffsetMs, opts),
+      textColor: imageDigits ? BRIGHTNESS.content : w.type === 'countdown' ? BRIGHTNESS.focal : BRIGHTNESS.content,
+      isEventCapture: 1, paddingLength: PAD,
     });
+  }
+
+  if (imageDigits) {
+    page.imageObject = [{
+      xPosition: DIGITS_BOX.xPosition, yPosition: DIGITS_BOX.yPosition, width: DIGITS_BOX.width, height: DIGITS_BOX.height,
+      containerID: IDS.digits, containerName: NAMES.digits,
+      data: minuteFrame(digitMinutes(remainingSec(w, now, clockOffsetMs))),
+    }];
   }
 
   const items: { itemName: string; itemID: number }[] = [];
