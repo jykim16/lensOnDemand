@@ -2,7 +2,7 @@ import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
 import { describe, expect, it } from 'vitest';
 import {
   BANDS, BRIGHTNESS, CANVAS, bodyRows, bodyText, confirmHint, DIGITS_BOX, DIGITS_FRAME, figureReading, fitRows, GLYPHS, glyphFor,
-  HOME_HINT, HOME_HINT_ROWS, hintText, hintVerb, IDS, INNER_W, itemRow, MAX_BODY_ROWS, MAX_HINT_PAIRS, HINT_SEPARATOR, minuteFrame,
+  HOME_HINT, HOME_HINT_ROWS, hintText, hintVerb, IDS, INNER_W, itemRow, MAX_HINT_PAIRS, PROSE_ROWS, HINT_SEPARATOR, minuteFrame,
   paginateText, progressRail, pulseBrightness, readerPages, REGIONS, renderPage, rowToItem, stateIndicator, textHostRows,
   TEXT_HOST_ROWS, titleText, usesImageDigits, withDefaults, WidgetSchema, type Widget,
 } from './index.js';
@@ -59,12 +59,15 @@ describe('hints come from the bindings', () => {
     });
     const hint = hintText(w);
     expect(hint.split(HINT_SEPARATOR)).toHaveLength(MAX_HINT_PAIRS);
-    expect(hint).toBe(`tap open${HINT_SEPARATOR}↑ back${HINT_SEPARATOR}↓ next${HINT_SEPARATOR}2× save`);
+    expect(hint).toBe(`tap open${HINT_SEPARATOR}↑ prev${HINT_SEPARATOR}↓ next${HINT_SEPARATOR}2× save`);
   });
 
-  it('has no per-type strings left: a reader hint carries pages, not "swipe page"', () => {
+  it('has no per-type strings left: a reader hint carries pages, and never says "back"', () => {
     const w = widget({ id: 'r', type: 'reader', title: 'invoice', body: readerBody });
-    expect(hintText(w)).toBe(`↑ back${HINT_SEPARATOR}↓ next`);
+    // The press turns the page forward and the down swipe does the same; the up swipe has
+    // nothing to go back to from page one, so the band does not offer it.
+    expect(hintText(w)).toBe(`tap next${HINT_SEPARATOR}↓ next`);
+    expect(hintText(w)).not.toContain('back');
     const list = widget({ id: 'l', type: 'list', title: 'inbox', items: [{ id: 'a', label: 'one' }] });
     expect(hintText(list)).toBe('tap open');
   });
@@ -305,10 +308,10 @@ describe('checklist', () => {
 });
 
 describe('rows and pagination', () => {
-  it('holds at most six whole rows of prose', () => {
+  it('holds at most a page of whole rows of prose', () => {
     const w = widget({ id: 'x', type: 'text', title: 'notes', body: readerBody });
     const body = renderPage(w, now).textObject[1]!.content;
-    expect(measureTextWrap(body, INNER_W).lineCount).toBeLessThanOrEqual(MAX_BODY_ROWS);
+    expect(measureTextWrap(body, INNER_W).lineCount).toBeLessThanOrEqual(PROSE_ROWS);
     expect(body.endsWith('…')).toBe(true);
     expect(body).not.toContain('...');
   });
@@ -317,7 +320,7 @@ describe('rows and pagination', () => {
     const w = widget({ id: 'r', type: 'reader', title: 'invoice', body: readerBody });
     const pages = readerPages(w);
     expect(pages.length).toBeGreaterThan(1);
-    for (const p of pages) expect(measureTextWrap(p, INNER_W).lineCount).toBeLessThanOrEqual(MAX_BODY_ROWS);
+    for (const p of pages) expect(measureTextWrap(p, INNER_W).lineCount).toBeLessThanOrEqual(PROSE_ROWS);
     expect(pages.join(' ').replace(/\s+/g, ' ')).toBe(readerBody.replace(/\s+/g, ' '));
     expect(pages.join('')).not.toContain('…');
   });
@@ -327,7 +330,7 @@ describe('rows and pagination', () => {
     const w = widget({ id: 'r', type: 'reader', title: 'invoice', pages: ['short page', tall], page: 0 });
     const pages = readerPages(w);
     expect(pages[0]).toBe('short page');
-    for (const p of pages) expect(measureTextWrap(p, INNER_W).lineCount).toBeLessThanOrEqual(MAX_BODY_ROWS);
+    for (const p of pages) expect(measureTextWrap(p, INNER_W).lineCount).toBeLessThanOrEqual(PROSE_ROWS);
     expect(stateIndicator({ ...w, page: 1 }, now)).toBe(`2/${pages.length}`);
   });
 

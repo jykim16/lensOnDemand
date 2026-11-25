@@ -94,7 +94,14 @@ describe('agent loop', () => {
 
     expect(widget.type).toBe('reader');
     expect(widget.pages).toEqual(['Q: what is 7 × 8?', 'A: 56', 'Q: what is 12 + 19?', 'A: 31']);
-    expect(widget.bindings).toEqual({ swipeDown: { op: 'page.next' }, swipeUp: { op: 'page.prev' } });
+    // Prose's default map (widget-types.md §4.5): the press turns the page forward, up
+    // and down turn pages, and the double click undoes the last forward turn.
+    expect(widget.bindings).toEqual({
+      press: { op: 'page.next' },
+      doublePress: { op: 'page.prev' },
+      swipeDown: { op: 'page.next' },
+      swipeUp: { op: 'page.prev' },
+    });
 
     const flipped = applyOp(widget, { op: 'page.next' }).widget!;
     expect(flipped.page).toBe(1);

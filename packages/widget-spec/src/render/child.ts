@@ -1,8 +1,8 @@
 import type { Item, Widget } from '../schema.js';
 import { BRIGHTNESS } from '../lens-style.js';
 import type { Component, Region } from './regions.js';
-import { INNER_W, bodyRows, innerWidth, textBoxIn, textRowsIn } from './regions.js';
-import { paginateText } from './reader.js';
+import { INNER_W, innerWidth, textBoxIn } from './regions.js';
+import { LOADING_LINE, paginateText, proseRows, proseRowsIn } from './reader.js';
 
 /**
  * The child view (widget-types.md §4.4): the prose a row with `open` pushes, and the
@@ -37,7 +37,7 @@ export const CHILD_BINDINGS: Widget['bindings'] = {
 };
 
 /** The child's pages, measured into the region it draws in. */
-export function childPages(w: Widget, width = INNER_W, rows = bodyRows()): string[] {
+export function childPages(w: Widget, width = INNER_W, rows = proseRows()): string[] {
   const view = openRow(w)?.open;
   if (!view) return [];
   const raw = view.pages?.length ? view.pages : [view.body ?? ''];
@@ -52,7 +52,7 @@ export function childPage(w: Widget, pages = childPages(w)): number {
 
 /** True for every state the child view has: one non-wrapping page is still a page. */
 export function childOverflow(w: Widget, region: Region): [boolean, boolean] {
-  const pages = childPages(w, innerWidth(region), textRowsIn(region)).length;
+  const pages = childPages(w, innerWidth(region), proseRowsIn(region)).length;
   const page = childPage(w);
   return [page > 0, page < pages - 1];
 }
@@ -72,8 +72,12 @@ export const childComponent: Component = {
     return childOverflow(w, region);
   },
   draw(region, { widget: w }) {
-    const pages = childPages(w, innerWidth(region), textRowsIn(region));
+    const pages = childPages(w, innerWidth(region), proseRowsIn(region));
     const page = pages[childPage(w, pages)] ?? '';
-    return { text: textBoxIn(region, page, ink(w, BRIGHTNESS.content), true) };
+    if (page) return { text: textBoxIn(region, page, ink(w, BRIGHTNESS.content), true) };
+    // Nothing to read in the child yet: the same one secondary line a reader shows,
+    // never a blank panel (§2).
+    const loading = (w.dataState?.state ?? 'ready') === 'loading';
+    return { text: textBoxIn(region, loading ? LOADING_LINE : '', BRIGHTNESS.secondary, true) };
   },
 };

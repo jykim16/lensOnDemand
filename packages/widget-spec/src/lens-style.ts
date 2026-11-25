@@ -153,9 +153,15 @@ export function hintVerb(action: Action, w?: Widget): string {
       return label ? `${base} ${label}` : base;
     }
     case 'counter.undo': return 'undo';
-    // On a stopwatch the pages are its laps, newest at the bottom, so up is back in time.
+    /**
+     * A page turn is a page turn: `prev` and `next`, never `back`. `back` is the way out
+     * of a child view (view.close) and nothing else, because a reader that says `↑ back`
+     * advertises a swipe that reads as an arrow pointing off the widget
+     * (widget-types.md §4.5: no back arrow is ever drawn). On a stopwatch the pages are
+     * its laps, newest at the bottom, so up is back in time.
+     */
     case 'page.next': return w?.countdown?.mode === 'stopwatch' ? 'older' : 'next';
-    case 'page.prev': return w?.countdown?.mode === 'stopwatch' ? 'newer' : 'back';
+    case 'page.prev': return w?.countdown?.mode === 'stopwatch' ? 'newer' : 'prev';
     case 'widget.save': return 'save';
     case 'widget.reset': return 'reset';
     case 'widget.close': return 'close';

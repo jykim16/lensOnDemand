@@ -4,6 +4,7 @@ import {
 } from './schema.js';
 import { CHILD_BINDINGS } from './render/child.js';
 import { figureMode } from './render/watch.js';
+import { pageTurnsReachable } from './render/reader.js';
 import { hintVerb } from './lens-style.js';
 
 /** The countdown's map: start/pause, ±1m, and Reset back to the creation state. */
@@ -40,7 +41,19 @@ export const DEFAULT_BINDINGS: Record<WidgetType, Widget['bindings']> = {
     doublePress: { op: 'counter.undo' },
   },
   list: { press: { op: 'item.open' } },
-  reader: { swipeDown: { op: 'page.next' }, swipeUp: { op: 'page.prev' } },
+  /**
+   * Prose (widget-types.md §4.5): up and down turn the pages, the press turns the page
+   * forward because a reader with a dead click is a bad reader, and the double click is
+   * the undo of the last forward turn. A reader that carries a page action of its own
+   * (open, copy, archive) binds `press` to it and keeps it: an authored binding wins
+   * here like it does everywhere.
+   */
+  reader: {
+    press: { op: 'page.next' },
+    swipeDown: { op: 'page.next' },
+    swipeUp: { op: 'page.prev' },
+    doublePress: { op: 'page.prev' },
+  },
   text: {},
 };
 
@@ -104,9 +117,16 @@ const canonical = (v: unknown): string =>
  * child view is open: a child is prose, so the press turns its page and the double click
  * is the way out. One function, read by the renderer's hint band, the lens's routing and
  * the backend's resolver, so all three answer the same press the same way.
+ *
+ * A reader's page turns are filtered to the ones that can move (reader.ts
+ * `pageTurnsReachable`): the screen does not answer to "turn the page" on the last page,
+ * so the band must not advertise it, and a press that reaches the resolver as no-op is
+ * the same silence either way.
  */
 export function bindingsFor(w: Widget): Widget['bindings'] {
-  return w.child ? CHILD_BINDINGS : withDefaults(w).bindings;
+  if (w.child) return CHILD_BINDINGS;
+  const bound = withDefaults(w).bindings;
+  return w.type === 'reader' ? pageTurnsReachable(w, bound) : bound;
 }
 
 /** Bindings the widget sets win; gaps are filled from the defaults, which a figure takes from its mode. */

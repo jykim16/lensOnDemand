@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WidgetSchema, withDefaults, type Widget } from '@lod/widget-spec';
+import type { ActionInput } from '../src/actions.js';
 import { DeviceObject, HOME_ROWS_MAX, LAUNCH_WINDOW_MS } from '../src/device.js';
 import { signInitData } from '../src/telegram.js';
 import { DeviceRegistry } from '../src/registry.js';
@@ -33,6 +34,8 @@ type Device = {
   setCurrent(w: Widget | null): Widget | null;
   listSaved(): unknown[];
   home(): { widgets: { id: string; name: string }[]; total: number };
+  action(widgetId: string, input: ActionInput): Promise<{ widget: Widget | null }>;
+  resetCurrent(): { widget: Widget | null };
 };
 
 function harness() {
@@ -88,6 +91,52 @@ const save = (h: Harness, name: string, body = 'ready') =>
 /** A widget already on glass, so a save can be checked against what the lens holds. */
 const card = (title = 'Receipt'): Widget =>
   withDefaults(WidgetSchema.parse({ id: 'w-card', type: 'text', title, body: 'paid', bindings: {} }));
+
+/** A saved reader of three short pages, so a page turn is one integer away. */
+const saveReader = (h: Harness, name: string) =>
+  h.device.saveWidget({
+    name, triggers: [], description: '', params: [],
+    spec: { type: 'reader', title: name, pages: ['page one', 'page two', 'page three'], bindings: {} },
+  });
+
+describe('a reader launched from the library', () => {
+  it('comes back to the page the wearer left, per widget', async () => {
+    const h = harness();
+    const brief = saveReader(h, 'brief');
+    const other = saveReader(h, 'minutes');
+
+    const opened = (await (await launch(h, brief.id)).json()) as { widget: Widget };
+    expect(opened.widget.page ?? 0).toBe(0);
+    // Two presses turn two pages: the press is the reader's page turn.
+    await h.device.action(opened.widget.id, { gesture: 'press' });
+    const paged = await h.device.action(opened.widget.id, { gesture: 'press' });
+    expect(paged.widget?.page).toBe(2);
+
+    // Close, and the widget that carried the page is gone; the library row is not.
+    await h.device.action(opened.widget.id, { op: { op: 'widget.close' } });
+    expect((await h.current()).widget).toBeNull();
+
+    const again = (await (await launch(h, brief.id)).json()) as { widget: Widget };
+    expect(again.widget.page).toBe(2);
+
+    // The position is per widget: the other reader is still at its first page.
+    const fresh = (await (await launch(h, other.id)).json()) as { widget: Widget };
+    expect(fresh.widget.page ?? 0).toBe(0);
+  });
+
+  it('starts over after Reset, which is destructive to the position too', async () => {
+    const h = harness();
+    const brief = saveReader(h, 'brief');
+    const opened = (await (await launch(h, brief.id)).json()) as { widget: Widget };
+    await h.device.action(opened.widget.id, { gesture: 'press' });
+
+    expect(h.device.resetCurrent().widget?.page).toBe(0);
+    await h.device.action(opened.widget.id, { op: { op: 'widget.close' } });
+
+    const again = (await (await launch(h, brief.id)).json()) as { widget: Widget };
+    expect(again.widget.page ?? 0).toBe(0);
+  });
+});
 
 describe('GET /api/lens/home', () => {
   afterEach(() => vi.useRealTimers());

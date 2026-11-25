@@ -1,7 +1,7 @@
 import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
 import { describe, expect, it } from 'vitest';
 import {
-  bodyText, glyph, glyphFor, HINT_SEPARATOR, MAX_BODY_ROWS, hintBand, hintText, INDICATOR_MAX_PX, INNER_W, pageIndicator, readerPages,
+  bodyText, glyph, glyphFor, HINT_SEPARATOR, MAX_BODY_ROWS, hintBand, hintText, INDICATOR_MAX_PX, INNER_W, pageIndicator, PROSE_ROWS, readerPages,
   renderPage, stateIndicator, titleText, withDefaults, WidgetSchema, type Widget,
 } from './index.js';
 
@@ -170,14 +170,14 @@ describe('the hint band fits around the page indicator', () => {
 const rowsOf = (block: string) => measureTextWrap(block, INNER_W).lineCount;
 
 describe('a text body that overflows tells you so', () => {
-  // 600 characters is the schema's cap for a text body, and it still overflows six rows.
+  // 600 characters is the schema's cap for a text body, and it still overflows a page.
   const long = readerBody.slice(0, 600);
 
   it('ends in a measured ellipsis when something was dropped', () => {
     const body = bodyText(widget({ id: 'x', type: 'text', title: 'notes', body: long }));
     expect(body.endsWith(glyphFor('ellipsis'))).toBe(true);
     // Measured, not a fixed "...": the glyph is the table's, and the line still fits.
-    expect(rowsOf(body)).toBeLessThanOrEqual(MAX_BODY_ROWS);
+    expect(rowsOf(body)).toBeLessThanOrEqual(PROSE_ROWS);
     expect(body).not.toContain('...');
   });
 
@@ -192,6 +192,6 @@ describe('a text body that overflows tells you so', () => {
   it('keeps the ellipsis even for one token too wide to break', () => {
     const body = bodyText(widget({ id: 'x', type: 'text', title: 'notes', body: 'x'.repeat(600) }));
     expect(body.endsWith(glyphFor('ellipsis'))).toBe(true);
-    expect(rowsOf(body)).toBeLessThanOrEqual(MAX_BODY_ROWS);
+    expect(rowsOf(body)).toBeLessThanOrEqual(PROSE_ROWS);
   });
 });

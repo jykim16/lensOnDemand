@@ -410,7 +410,12 @@ describe('a plugin-backed list', () => {
       expect(r.widget?.type).toBe('reader');
       expect(r.widget?.title).toBe('Lunch');
       expect(r.widget?.pages?.length ?? 0).toBeGreaterThan(1);
-      expect(r.widget?.bindings).toEqual({ swipeDown: { op: 'page.next' }, swipeUp: { op: 'page.prev' } });
+      expect(r.widget?.bindings).toEqual({
+        press: { op: 'page.next' },
+        doublePress: { op: 'page.prev' },
+        swipeDown: { op: 'page.next' },
+        swipeUp: { op: 'page.prev' },
+      });
 
       const next = await device.action(r.widget!.id, { gesture: 'swipeDown' });
       expect(next.widget?.page).toBe(1);
