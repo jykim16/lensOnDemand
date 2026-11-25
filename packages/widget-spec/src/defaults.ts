@@ -85,7 +85,8 @@ export function withDefaults(w: Widget): Widget {
   const moved = doublePress && !rows.some((r) => canonical(r.action) === canonical(doublePress))
     ? [{ label: hintVerb(doublePress, w), action: doublePress }, ...rows]
     : rows;
-  return { ...w, bindings: rest, sidebar: { rows: overflowing(moved) } };
+  // The hook is part of the widget's declaration, so filling rows keeps it.
+  return { ...w, bindings: rest, sidebar: { ...w.sidebar, rows: overflowing(moved) } };
 }
 
 /**

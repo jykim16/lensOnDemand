@@ -100,6 +100,25 @@ export const MenuItemSchema = z.object({
   action: ActionSchema,
 });
 
+/**
+ * The fields a sidebar's `select` hook may point at (widget-types.md §3): the two the
+ * built-in ops already move. A row that selects points the field at its own place in
+ * the panel, so the body re-renders on the wearer's choice.
+ */
+export const SIDEBAR_SELECT_FIELDS = ['selected', 'page'] as const;
+export type SidebarSelectField = (typeof SIDEBAR_SELECT_FIELDS)[number];
+
+/**
+ * How a sidebar's interactions reach the widget (widget-types.md §3): `applyTo: 'main'`
+ * runs the row's action on the widget's own state, `select: '<field>'` points a field of
+ * it at the row. Those two exist and nothing else does, so a host never has to guess.
+ */
+export const SidebarHookSchema = z.union([
+  z.strictObject({ applyTo: z.literal('main') }),
+  z.strictObject({ select: z.enum(SIDEBAR_SELECT_FIELDS) }),
+]);
+export type SidebarHook = z.infer<typeof SidebarHookSchema>;
+
 export const SidebarRowSchema = z.object({
   label: z.string(), // one or two words; the lens truncates it by measurement, not by bytes
   action: ActionSchema,
@@ -113,6 +132,11 @@ export const SidebarRowSchema = z.object({
  */
 export const SidebarSchema = z.object({
   rows: z.array(SidebarRowSchema).max(LIMITS.sidebarRows),
+  /**
+   * Optional, and absent means `applyTo: 'main'`: that is what every widget stored
+   * before the field existed does, so none of them changes behaviour.
+   */
+  hook: SidebarHookSchema.optional(),
 });
 export type Sidebar = z.infer<typeof SidebarSchema>;
 
@@ -120,6 +144,21 @@ export type Sidebar = z.infer<typeof SidebarSchema>;
  * The state a session writes: exactly the fields the built-in ops move. It is
  * what a widget carries in `start` so widget.reset can put it back.
  */
+/**
+ * Where a component's content came from outside the device, and whether it is current
+ * (widget-types.md §2). Four states, drawn in the title band's one slot: `ready` says
+ * nothing, `loading` draws start-state data, `refreshing` keeps the old data and says
+ * so, and `stale` keeps it at secondary brightness with its age. `asOf` is when the
+ * data on screen was fetched, which is how `stale · 2m` is measured.
+ */
+export const DATA_STATES = ['ready', 'loading', 'refreshing', 'stale'] as const;
+export const DataStateSchema = z.object({
+  state: z.enum(DATA_STATES),
+  /** ISO instant the data on screen was fetched; without it, stale is undated. */
+  asOf: z.string().optional(),
+});
+export type DataState = z.infer<typeof DataStateSchema>;
+
 export const WidgetStateSchema = z.object({
   page: z.number().int().nonnegative().optional(),
   countdown: CountdownSchema.optional(),
@@ -152,6 +191,12 @@ export const WidgetSchema = z
      * ops only, because Save, Reset and Close are the menu's.
      */
     sidebar: SidebarSchema.optional(),
+    /**
+     * The freshness of everything on this widget that comes from outside the device:
+     * a plugin's rows, a server deadline. Optional, so a widget that never says is
+     * `ready` and draws exactly what it drew before the field existed.
+     */
+    dataState: DataStateSchema.optional(),
     source: z
       .object({ plugin: z.string(), tool: z.string(), args: z.record(z.string(), z.unknown()) })
       .optional(),

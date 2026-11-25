@@ -1,0 +1,82 @@
+import { LIFECYCLE_LABELS } from '../lens-style.js';
+import type { Action, Widget } from '../schema.js';
+import { componentFor, view } from './components.js';
+import { hintBandBox, pageIndicatorFor, titleBand } from './chrome.js';
+import type { LensPage, MenuRow, PageOptions } from './regions.js';
+import { REGIONS } from './regions.js';
+import { itemOrder } from './list.js';
+import { sidebarComponent, sidebarOf } from './sidebar.js';
+
+/**
+ * Page assembly (widget-types.md §1, §5): pick a component for the type, hand each
+ * component its region, and put the containers in one page. Today's template is the
+ * three bands plus the sidebar overlay, so the output is exactly today's — adding a
+ * second body region or a corner is a change to this file, not to a renderer.
+ */
+
+/**
+ * Save, Reset, Close: always present, always in this order, always last three.
+ * Close is last so a reflex menu-press-then-click cannot close the widget, and
+ * there are no headers, because the panel's menu is a flat list. The labels are
+ * lens-style.ts's, so the menu and the hint band spell them the same way.
+ */
+export const LIFECYCLE_ROWS: readonly MenuRow[] = [
+  { label: LIFECYCLE_LABELS[0], action: { op: 'widget.save' } },
+  { label: LIFECYCLE_LABELS[1], action: { op: 'widget.reset' } },
+  { label: LIFECYCLE_LABELS[2], action: { op: 'widget.close' } },
+];
+
+/** The menu as data: the widget's own rows in widget.menu order, then Save, Reset, Close. */
+export function menuRows(w: Widget): MenuRow[] {
+  return [...(w.menu ?? []).map((m) => ({ label: m.label, action: m.action })), ...LIFECYCLE_ROWS];
+}
+
+/** True for the three lifecycle ops, which act on the widget rather than on its content. */
+export function isLifecycle(action: Action): boolean {
+  return action.op === 'widget.save' || action.op === 'widget.reset' || action.op === 'widget.close';
+}
+
+/** The body's text, drawn by its component into today's body region. */
+export function bodyText(w: Widget, now = Date.now(), clockOffsetMs = 0, opts: PageOptions = {}): string {
+  return componentFor(w).draw(REGIONS.body, view(w, now, clockOffsetMs, opts)).text?.content ?? '';
+}
+
+/**
+ * One page: the title band, the type's component in the body region, and the hint band
+ * with the gutter the component's own overflow dictates. No SDK import: the containers
+ * are plain objects in the host's property shape.
+ */
+export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts: PageOptions = {}): LensPage {
+  const state = view(w, now, clockOffsetMs, opts);
+  const component = componentFor(w);
+  const body = component.draw(REGIONS.body, state);
+  const page: LensPage = {
+    containerTotalNum: 0,
+    textObject: [
+      titleBand(REGIONS.title, state),
+      ...(body.text ? [body.text] : []),
+      hintBandBox(REGIONS.hint, state, pageIndicatorFor(component, state, REGIONS.body)),
+    ],
+    menuMap: {},
+    itemOrder: itemOrder(w),
+  };
+  if (body.list) page.listObject = [body.list];
+  if (body.image) page.imageObject = [body.image];
+
+  if (opts.sidebar && sidebarOf(w)) {
+    // The overlay draws above the body and takes the border while it is open; the body
+    // keeps rendering to its left, with nothing dimmed and nothing re-laid, because
+    // opening a panel is not a state change (widget-types.md §3).
+    for (const box of page.textObject) if (box.containerID === REGIONS.body.containerID) box.isEventCapture = 0;
+    if (page.listObject?.[0]) page.listObject[0].isEventCapture = 0;
+    page.listObject = [...(page.listObject ?? []), sidebarComponent(REGIONS.sidebar, state).list!];
+  }
+  page.containerTotalNum = page.textObject.length + (page.listObject?.length ?? 0) + (page.imageObject?.length ?? 0);
+
+  const rows = menuRows(w);
+  if (opts.menu !== false && rows.length) {
+    page.menuObject = { menuItems: rows.map((row, i) => ({ itemName: row.label, itemID: i + 1 })) };
+    rows.forEach((row, i) => { page.menuMap[i + 1] = row; });
+  }
+  return page;
+}
