@@ -47,3 +47,13 @@ export function gestureAction(w: Widget, gesture: Gesture): Action | undefined {
 export function takesFrame(w: Widget | null, incoming: Widget | null, closedId: string | null): boolean {
   return !(w == null && incoming != null && incoming.id === closedId);
 }
+
+/**
+ * The confirm prompt that is live on glass, if any. A prompt belongs to the widget that
+ * asked for it, so it is never honoured against another one: the wearer asked to reset
+ * that timer, and a new widget arriving must not turn their next tap into a reset of
+ * something they never asked about (§1: exactly one UI, and its state with it).
+ */
+export function liveConfirm<T extends { widgetId: string }>(confirm: T | null, w: Widget | null): T | null {
+  return confirm && w && confirm.widgetId === w.id ? confirm : null;
+}

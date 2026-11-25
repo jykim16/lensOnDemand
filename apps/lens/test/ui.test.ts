@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { WidgetSchema, withDefaults, type Widget } from '@lod/widget-spec';
-import { menuFor, menuId, menuPick, takesFrame } from '../src/ui.js';
+import { liveConfirm, menuFor, menuId, menuPick, takesFrame } from '../src/ui.js';
 
 const widget = (extra: Record<string, unknown> = {}): Widget => withDefaults(WidgetSchema.parse({
   id: 'w1', type: 'checklist', title: 'groceries', items: [{ id: 'a', label: 'milk' }], bindings: {}, ...extra,
@@ -38,5 +38,24 @@ describe('Close returns home', () => {
     expect(takesFrame(null, widget({ id: 'w2' }), w.id)).toBe(true);
     expect(takesFrame(w, w, null)).toBe(true);
     expect(takesFrame(w, null, null)).toBe(true);
+  });
+});
+
+describe('a confirm prompt belongs to the widget that asked for it', () => {
+  it('is live for its own widget', () => {
+    const prompt = { widgetId: 'w1', label: 'Reset' };
+    expect(liveConfirm(prompt, widget())).toBe(prompt);
+  });
+
+  it('dies when a different widget lands on glass, so the next tap is not its reset', () => {
+    expect(liveConfirm({ widgetId: 'w1', label: 'Reset' }, widget({ id: 'w2' }))).toBeNull();
+  });
+
+  it('dies on the home page, where there is nothing to confirm', () => {
+    expect(liveConfirm({ widgetId: 'w1', label: 'Reset' }, null)).toBeNull();
+  });
+
+  it('reports no prompt when none was asked', () => {
+    expect(liveConfirm(null, widget())).toBeNull();
   });
 });
