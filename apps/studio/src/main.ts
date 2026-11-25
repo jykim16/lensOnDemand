@@ -2,6 +2,7 @@ import {
   applyOp, CANVAS, drawLensPage, fillParams, glyph, hintVerb, HINT_ORDER, LENS_GREEN, LENS_TYPE, renderPage, withDefaults,
   type Action, type Gesture, type GlyphName, type SavedWidget, type Widget,
 } from '@lod/widget-spec';
+import { HttpError, LivePoll, type LiveState } from './live.js';
 
 /**
  * Telegram Mini App studio: Library, Create and Connections. Every request
@@ -55,7 +56,7 @@ async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers: { authorization: `tma ${tg?.initData ?? ''}`, 'content-type': 'application/json', ...init.headers },
   });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((body as { error?: string }).error ?? `HTTP ${res.status}`);
+  if (!res.ok) throw new HttpError(res.status, (body as { error?: string }).error ?? `HTTP ${res.status}`);
   return body as T;
 }
 
@@ -80,9 +81,9 @@ function showMain(text: string, onClick: () => void) {
 }
 
 function hideMain() {
-  if (mainHandler) tg?.MainButton.offClick(mainHandler);
+  if (mainHandler) tg?.MainButton?.offClick(mainHandler);
   mainHandler = null;
-  tg?.MainButton.hide();
+  tg?.MainButton?.hide();
 }
 
 const skeleton = (cards = 2) =>
@@ -92,6 +93,76 @@ function errorCard(message: string, retry: () => void) {
   app.innerHTML = `<div class="card"><h2>Something went wrong</h2><p class="meta">${esc(message)}</p>
     <div class="actions"><button class="btn primary" data-retry>Try again</button></div></div>`;
   app.querySelector('[data-retry]')!.addEventListener('click', retry);
+}
+
+// ---------- Live ----------
+/**
+ * What is on the glasses right now. The Worker owns the clock a countdown runs
+ * on, so each answer's serverNow becomes an offset and the page is redrawn on
+ * the local clock with it; polling exists only while this screen is up.
+ */
+const live = new LivePoll({
+  fetchFrame: () => api<{ widget: Widget | null; serverNow: number }>('/current'),
+  onChange: () => paintLive(),
+});
+let ticker: number | undefined;
+let shownKey = ''; // what was last drawn: a countdown changes every tick, nothing else does
+
+function liveScreen() {
+  shownKey = '';
+  app.innerHTML = `
+    <div class="mirror" id="mirror" hidden></div>
+    <div class="card empty" id="live-empty" hidden>
+      <h2>Nothing on the glasses yet</h2>
+      <p class="meta">Long-press the touchpad and say what you want, like “12-minute pasta timer”, or send a widget from Library.</p>
+    </div>
+    <p class="live-note" id="live-note" hidden></p>`;
+  paintLive();
+}
+
+function paintLive() {
+  const host = document.getElementById('mirror');
+  const empty = document.getElementById('live-empty');
+  const note = document.getElementById('live-note');
+  if (!host || !empty || !note) return;
+  const { status, widget } = live.state;
+  host.hidden = !widget;
+  empty.hidden = status !== 'empty';
+  note.hidden = status === 'live';
+  note.textContent = status === 'reconnecting' ? 'Reconnecting to the glasses…'
+    : status === 'stale' ? 'Telegram’s session has expired. Close the studio and open it again to keep watching.'
+    : status === 'loading' ? 'Looking at the glasses…'
+    : '';
+  drawMirror();
+}
+
+function drawMirror() {
+  const host = document.getElementById('mirror');
+  const w = live.state.widget;
+  if (!host || !w || !host.clientWidth) return;
+  const scale = host.clientWidth / CANVAS.width;
+  const key = [
+    w.id, w.type, w.page ?? 0, w.selected ?? 0, w.body ?? '', scale,
+    (w.items ?? []).map((it) => `${it.label}${it.done ? ' x' : ''}`).join('|'),
+    (w.counters ?? []).map((c) => `${c.label}${c.value}`).join('|'),
+  ].join(':');
+  // A countdown's digits move every second; nothing else on this page does.
+  if (key === shownKey && w.type !== 'countdown') return;
+  shownKey = key;
+  drawLensPage(renderPage(w, Date.now(), live.state.offsetMs), host, scale, w.selected ?? 0);
+}
+
+function resumeLive() {
+  live.start();
+  // The countdown is local once the offset is in: redraw at the lens's own pace.
+  ticker ??= window.setInterval(drawMirror, 500);
+  drawMirror();
+}
+
+function pauseLive() {
+  live.stop();
+  clearInterval(ticker);
+  ticker = undefined;
 }
 
 // ---------- Library ----------
@@ -645,13 +716,14 @@ async function connections() {
 }
 
 // ---------- Shell ----------
-type TabId = 'library' | 'create' | 'connections';
+type TabId = 'live' | 'library' | 'create' | 'connections';
 const TABS: Record<TabId, { title: string; render: () => void | Promise<void> }> = {
+  live: { title: 'On your glasses', render: liveScreen },
   library: { title: 'Your widgets', render: library },
   create: { title: 'Create a widget', render: create },
   connections: { title: 'Connections', render: connections },
 };
-const ORDER: TabId[] = ['library', 'create', 'connections'];
+const ORDER: TabId[] = ['live', 'library', 'create', 'connections'];
 let current: TabId | null = null;
 
 function show(id: TabId) {
@@ -672,8 +744,10 @@ function show(id: TabId) {
     createCleanup = null;
   }
   hideMain();
+  pauseLive();
   window.scrollTo(0, 0);
   void TABS[id].render();
+  if (id === 'live' && document.visibilityState === 'visible') resumeLive();
 }
 
 function openCreate(example: string) {
@@ -710,9 +784,13 @@ app.addEventListener('click', (e) => {
 // A tap anywhere else, including one that scrolls the page, dismisses the menu.
 window.addEventListener('scroll', closeMenus, { passive: true });
 
-// Coming back from Google's consent page in the browser: refresh the status.
+// Polling is for a page you can see: hiding the studio stops it and coming back
+// resumes at once. Coming back from Google's consent page also refreshes status.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && current === 'connections') void connections();
+  if (document.visibilityState !== 'visible') { pauseLive(); return; }
+  if (current === 'live') resumeLive();
+  if (current === 'connections') void connections();
 });
+window.addEventListener('resize', drawMirror);
 
-show('library');
+show('live');

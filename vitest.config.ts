@@ -9,6 +9,6 @@ export default defineConfig({
     },
   },
   test: {
-    include: ['packages/**/*.test.ts', 'plugins/**/*.test.ts', 'apps/backend/test/**/*.test.ts', 'apps/lens/test/**/*.test.ts'],
+    include: ['packages/**/*.test.ts', 'plugins/**/*.test.ts', 'apps/backend/test/**/*.test.ts', 'apps/lens/test/**/*.test.ts', 'apps/studio/test/**/*.test.ts'],
   },
 });

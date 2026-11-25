@@ -39,7 +39,7 @@ the source of truth; this repo is the starter that matches it.
 | Path | What it is |
 | --- | --- |
 | `apps/lens` | The glasses app (Even Hub SDK 0.0.16). `index.html` runs on the glasses or as a browser preview; `dev.html` has a typed request box. |
-| `apps/studio` | Telegram Mini App: Library, Create (draft with the agent, preview, save), Connections. |
+| `apps/studio` | Telegram Mini App: Live (a mirror of what is on the glasses), Library, Create (draft with the agent, preview, save), Connections. |
 | `apps/backend` | Cloudflare Worker + `DeviceObject` Durable Object. Serves both front ends as static assets. |
 | `packages/widget-spec` | zod schemas, the strict agent-output twin, defaults, renderer, saved-widget matching, ops. |
 | `packages/plugin-kit` | Tiny MCP-shaped tool definition (`defineTool`, `LensHint`, auth). |
@@ -107,7 +107,9 @@ host in `apps/lens/app.json` (`permissions.network.whitelist`) and run
 
 Telegram only opens Mini Apps over HTTPS, so test the studio against a deployed Worker
 (see [Deploy to Cloudflare](#deploy-to-cloudflare)). The studio checks Telegram's
-signed `initData` and only lets `TELEGRAM_OWNER_ID` in.
+signed `initData` and only lets `TELEGRAM_OWNER_ID` in. Its Live tab polls
+`GET /studio/api/current` about once a second while it is open, and draws the answer with
+the same renderer the lens uses, at the glasses' 576×288 scaled to the phone.
 
 ## What you need to create yourself
 
