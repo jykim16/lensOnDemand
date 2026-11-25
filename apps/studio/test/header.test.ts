@@ -3,10 +3,11 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /**
- * The studio header is the mark and the screen title. The mark is a fixed 20 px box, so
- * the title truncates instead of the header growing on a 320 px phone, and it is the same
- * SVG the landing page serves, with the light-background file as the pre-JS default
- * (Telegram's light theme is the common one, and main.ts swaps it for a dark theme).
+ * The studio header is the mark and the screen title. The mark is the artwork's square
+ * icon form — the wide lockup has no interior left at 20 px — in a fixed 20 x 20 box, so
+ * the title truncates instead of the header growing on a 320 px phone. The light icon is
+ * the pre-JS default (Telegram's light theme is the common one) and main.ts swaps it for a
+ * dark theme.
  */
 
 const html = readFileSync(fileURLToPath(new URL('../index.html', import.meta.url).href), 'utf8');
@@ -20,16 +21,16 @@ describe('studio header', () => {
     expect(head.indexOf('id="brand-mark"')).toBeLessThan(head.indexOf('id="screen-title"'));
   });
 
-  it('pins the mark to 20 px so it cannot shift the layout', () => {
-    expect(html).toMatch(/<img class="brand-mark" id="brand-mark" src="\/logo\/mark-light\.svg" width="20" height="10"/);
-    expect(html).toContain('.brand-mark { flex: none; width: 20px; height: 10px; }');
+  it('pins the mark to a 20 x 20 box so it cannot shift the layout', () => {
+    expect(html).toMatch(/<img class="brand-mark" id="brand-mark" src="\/logo\/favicon-light\.svg" width="20" height="20"/);
+    expect(html).toContain('.brand-mark { flex: none; width: 20px; height: 20px; border-radius: 4px; }');
     expect(html).toContain('#screen-title { flex: 1; min-width: 0;');
   });
 
-  it('points at the Worker\'s one copy of the artwork, in both themes', () => {
-    expect(workerLogo('mark.svg')).toBe(true);
-    expect(workerLogo('mark-light.svg')).toBe(true);
+  it('points at the Worker\'s generated icons, in both themes', () => {
+    expect(workerLogo('favicon.svg')).toBe(true);
+    expect(workerLogo('favicon-light.svg')).toBe(true);
     const main = readFileSync(fileURLToPath(new URL('../src/main.ts', import.meta.url).href), 'utf8');
-    expect(main).toContain("markEl.src = scheme === 'dark' ? '/logo/mark.svg' : '/logo/mark-light.svg'");
+    expect(main).toContain("markEl.src = scheme === 'dark' ? '/logo/favicon.svg' : '/logo/favicon-light.svg'");
   });
 });

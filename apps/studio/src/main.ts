@@ -30,16 +30,17 @@ for (const level of [1, 2, 3, 4] as const) {
 }
 
 /**
- * The header's mark is brand, not chrome: it keeps the artwork's own green and only
- * swaps which file reads on this theme (mark.svg is drawn for black, mark-light.svg for
- * white). Telegram's colorScheme is the truth inside the app; a plain browser falls back
- * to the system preference.
+ * The header carries the mark's icon form — the artwork on its own rounded square, the
+ * same icon the favicon is — because a 2:1 lockup at 20 px has no interior left. It is
+ * brand, not chrome: the ink keeps the artwork's own green and only the plate follows the
+ * theme (bright on a dark plate, #0b7a2f on a light one). Telegram's colorScheme is the
+ * truth inside the app; a plain browser falls back to the system preference.
  */
 const markEl = document.getElementById('brand-mark') as HTMLImageElement | null;
 function paintMark() {
   if (!markEl) return;
   const scheme = tg?.colorScheme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-  markEl.src = scheme === 'dark' ? '/logo/mark.svg' : '/logo/mark-light.svg';
+  markEl.src = scheme === 'dark' ? '/logo/favicon.svg' : '/logo/favicon-light.svg';
 }
 paintMark();
 tg?.onEvent?.('themeChanged', paintMark);

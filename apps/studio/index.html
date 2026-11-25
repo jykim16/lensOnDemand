@@ -35,7 +35,7 @@
          the title truncates and the header keeps its height down to a 320 px phone. It is
          an image, not a themed colour: the brand green is the theme's guest, not its own. */
       .screen-head { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
-      .brand-mark { flex: none; width: 20px; height: 10px; }
+      .brand-mark { flex: none; width: 20px; height: 20px; border-radius: 4px; }
       #screen-title { flex: 1; min-width: 0; margin: 0; font-size: 22px; line-height: 28px; font-weight: 700;
         letter-spacing: .1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -184,7 +184,7 @@
   <body>
     <header>
       <div class="screen-head">
-        <img class="brand-mark" id="brand-mark" src="/logo/mark-light.svg" width="20" height="10" alt="">
+        <img class="brand-mark" id="brand-mark" src="/logo/favicon-light.svg" width="20" height="20" alt="">
         <h1 id="screen-title">On your glasses</h1>
       </div>
       <div class="tabs" id="tabs" role="tablist" aria-label="Studio">

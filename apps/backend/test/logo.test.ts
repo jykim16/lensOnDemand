@@ -68,6 +68,23 @@ describe('logo assets', () => {
     expect(light).not.toMatch(/#00e600|#00ff00|#008300|#006600/);
   });
 
+  it('ships the square icon in both plates, generated from the artwork', () => {
+    const dark = read('logo/favicon.svg');
+    const light = read('logo/favicon-light.svg');
+    for (const icon of [dark, light]) {
+      expect(icon).toContain('viewBox="0 0 512 512"');
+      expect(icon).toContain('rx="112.128"'); // the plate: an icon's own rounded square
+    }
+    expect(dark).toContain('fill="#000"');
+    expect(dark).toContain('stroke="#00e600"');
+    expect(light).toContain('fill="#ffffff"');
+    expect(light).toContain('stroke="#0b7a2f"');
+    expect(light).not.toMatch(/#00e600|#00ff00/);
+    // The icon is the artwork scaled to the plate, not a second drawing of it.
+    const frame = (icon: string) => icon.match(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="([\d.]+)"/);
+    expect(frame(dark)!.slice(1, 5)).toEqual(frame(light)!.slice(1, 5));
+  });
+
   it('ships generated PNGs at the sizes the pages and the manifest expect', () => {
     const png = (path: string) => {
       const bytes = readFileSync(`${publicDir}${path}`);
