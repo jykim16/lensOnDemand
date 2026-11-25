@@ -197,6 +197,68 @@ export const LIBRARY_RESULT = {
   unreadable: `${GLYPHS.error.glyph} couldn't read your saved widgets`,
 } as const;
 
+/**
+ * The pairing state of home (glasses-interaction.md §3): what home shows when the lens
+ * has nothing to launch. It is a state of home, not a fourth screen, so it wears the same
+ * bands at the same geometry, and it never advertises hold — hold creates nothing here,
+ * and `hold  ask` would be the exact lie the hint language exists to prevent. The glasses
+ * have no text input either, so the band says the phone is where the code goes.
+ */
+export const PAIRING = {
+  /** The title's state slot: the most important fact in the slot a wearer already checks. */
+  state: 'not paired',
+  /** A successful redemption, held in the same slot for a beat so the switch is not silent. */
+  paired: 'paired',
+  ask: 'pair this device',
+  where: 'enter the code in the even app',
+  hint: 'waiting for the phone',
+} as const;
+
+/**
+ * One line per refusal the pair route answers, in the hint band's error grammar (the band
+ * adds the glyph, because `✕` has no glyph in the G2 font). `unpaired` is a 401 on a lens
+ * that was paired before: a different fact from being offline, and the opposite response.
+ */
+export const PAIRING_FAILURE = {
+  unknown: 'that code doesn\'t exist',
+  used: 'that code was already used',
+  expired: 'that code expired',
+  unpaired: 'this device was unpaired',
+  /** The route or the network gave nothing to name: said plainly, never invented. */
+  failed: 'couldn\'t reach the studio',
+} as const;
+
+/**
+ * The phone's side of the same screen (Eyes, 2026-11-25). The Even app's WebView is a
+ * phone, so it has a keyboard the glasses do not: the field, not the glass, is where the
+ * code is typed. Its result lines match the glass by meaning and not word for word,
+ * because the phone has room for the next step and the glass does not. Both surfaces'
+ * words live here, under one author, so they cannot drift into saying different things
+ * about the same failure.
+ */
+export const PAIRING_PHONE = {
+  heading: 'pair this lens',
+  sub: 'Get a code in the Telegram studio, then enter it here.',
+  label: 'pair code',
+  /** A real Crockford code, so the field teaches the alphabet's shape without a paragraph. */
+  placeholder: 'k7qm-2x9d',
+  submit: 'pair',
+  /** The busy label, with the field disabled: the label is the progress, not a spinner. */
+  busy: 'pairing…',
+  success: 'Paired. Look at your glasses.',
+} as const;
+
+/** What the phone says when a redemption is refused, one line per reason. */
+export const PAIRING_PHONE_RESULT = {
+  unknown: 'That code doesn\'t exist. Check all eight characters.',
+  used: 'That code has already been used. Get a new one from the studio.',
+  expired: 'That code expired. Get a new one from the studio.',
+  /** A lens that was paired and is not any more: said the moment it happens. */
+  unpaired: 'This lens was unpaired. Enter a new code to pair it again.',
+  /** The route or the network gave nothing to name; the phone says that rather than nothing. */
+  failed: 'Couldn\'t reach the studio. Try again.',
+} as const;
+
 /** Time's up: 1 Hz between focal and chrome for 10 s, then steady focal. Never 0, so the digits stay readable. */
 export const TIMES_UP_PULSE = {
   on: BRIGHTNESS.focal,

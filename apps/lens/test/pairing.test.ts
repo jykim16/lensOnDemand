@@ -3,9 +3,8 @@ import { HOME_TITLE, withDefaults, WidgetSchema, fitWords, INNER_W, centre, type
 import {
   api, ApiError, deviceToken, ignoredUrlToken, LensSocket, onUnauthorized, pair, storeToken, storedToken,
 } from '../src/net.js';
-import {
-  enteredCode, PAIRING, PAIRING_FAILURE, PAIRING_PHONE, PAIRING_PHONE_RESULT, pairingPage,
-} from '../src/pairing.js';
+import { PAIRING, PAIRING_FAILURE, PAIRING_PHONE, PAIRING_PHONE_RESULT } from '@lod/widget-spec';
+import { enteredCode, pairingPage } from '../src/pairing.js';
 import { freshSession, resetForToken, type Session } from '../src/session.js';
 
 /**

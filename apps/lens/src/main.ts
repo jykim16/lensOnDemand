@@ -1,8 +1,8 @@
 import {
   anchorHome, applyOp, bodyText, bootPage, BRIGHTNESS, digitMinutes, fitWords, hintBand, hintVerb, homeAskBody,
   homeBorderRow, homeHintBand, homeOrderIds, homePage, IDS, INNER_W, isLifecycle, LIFECYCLE_REPORT_MS, minuteFrame,
-  pulseBrightness, remainingSec, renderPage, rowToItem, SAVE_REFUSAL, SIDEBAR_RESULT, sidebarRows,
-  TIMES_UP_PULSE,
+  PAIRING, PAIRING_FAILURE, PAIRING_PHONE, PAIRING_PHONE_RESULT, pulseBrightness, remainingSec, renderPage, rowToItem,
+  SAVE_REFUSAL, SIDEBAR_RESULT, sidebarRows, TIMES_UP_PULSE,
   stateIndicator, titleText, usesListBody,
   type Action, type MenuRow, type PageOptions, type Widget,
 } from '@lod/widget-spec';
@@ -14,7 +14,7 @@ import {
   api, ApiError, deviceToken, ignoredUrlToken, LensSocket, onUnauthorized, pair, storeToken,
   type Down, type WidgetResponse,
 } from './net.js';
-import { enteredCode, PAIRING, PAIRING_FAILURE, PAIRING_PHONE, PAIRING_PHONE_RESULT, pairingPage } from './pairing.js';
+import { enteredCode, pairingPage } from './pairing.js';
 import { pageFor } from './selection.js';
 import { freshSession, resetForToken as resetSession } from './session.js';
 import { gestureAction, liveConfirm, menuId, menuPick, takesFrame } from './ui.js';
