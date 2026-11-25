@@ -1,13 +1,13 @@
 import {
-  applyOp, bodyText, BRIGHTNESS, digitMinutes, fitWords, hintBand, hintVerb, homeHint, IDS, INNER_W, isLifecycle,
-  LIFECYCLE_REPORT_MS, minuteFrame, pulseBrightness, remainingSec, renderPage, rowToItem, SAVE_REFUSAL,
-  SIDEBAR_RESULT, sidebarRows, TIMES_UP_PULSE, stateIndicator, titleText, usesListBody,
+  anchorHome, applyOp, bodyText, BRIGHTNESS, digitMinutes, fitWords, hintBand, hintVerb, homeAskBody, homeBorderRow,
+  homeHintBand, homeOrderIds, homePage, IDS, INNER_W, isLifecycle, LIFECYCLE_REPORT_MS, minuteFrame, pulseBrightness,
+  remainingSec, renderPage, rowToItem, SAVE_REFUSAL, SIDEBAR_RESULT, sidebarRows, TIMES_UP_PULSE, stateIndicator,
+  titleText, usesListBody,
   type Action, type MenuRow, type PageOptions, type Widget,
 } from '@lod/widget-spec';
 import { EvenDisplay, IMAGE_BUDGET_MS, PreviewDisplay, type Display, type LensInput } from './display.js';
-import {
-  ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, IDLE_ROTATE_MS, idleBody, idleWidget, IDLE_TITLE, type Hint,
-} from './hints.js';
+import { ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, IDLE_ROTATE_MS, type Hint } from './hints.js';
+import { LibraryPayloadError, loadHome, moveBorder, openBordered, type Home } from './library.js';
 import { GestureHold } from './hold.js';
 import { api, deviceToken, LensSocket, type Down, type WidgetResponse } from './net.js';
 import { pageFor } from './selection.js';
@@ -54,6 +54,13 @@ let sidebarOpen = false;
 let sidebarSel = 0;
 let listening = false;
 let online = true;
+/** Home's library and the row the border is on. Home is a page, not a widget. */
+let home: Home = { rows: [], border: null, ask: IDLE_EXAMPLES[0] };
+/**
+ * Home's page identity: the rows it draws. The border is deliberately absent,
+ * because the firmware moves it without a rebuild.
+ */
+let homeKey = '';
 /** Gestures made while a widget change is on its way, delivered to the widget that lands. */
 const held = new GestureHold();
 let idleIndex = 0;
@@ -98,14 +105,13 @@ let echoTimer: number | undefined;
 const TICK_MS = 500;
 
 /**
- * Idle carries its own status, because no widget is there to own the title band,
- * and its example is centred in both directions, which the renderer's prose path
- * (it trims and reflows a body) would flatten. Both writes are flicker-free.
+ * The empty home rotates its example sentence in place. It is centred in both
+ * directions by measurement, which the renderer's prose path (it trims and reflows
+ * a body) would flatten, so the line is painted here rather than rebuilt.
  */
-async function paintIdle() {
-  if (widget) return;
-  await display.setText(IDS.title, titleText(IDLE_TITLE, online ? 'ready' : 'offline'));
-  await display.setText(IDS.body, idleBody(idleIndex));
+async function paintAsk() {
+  if (widget || home.rows.length) return;
+  await display.setText(IDS.body, homeAskBody(home.ask ?? ''));
 }
 
 function setOnline(up: boolean) {
@@ -116,7 +122,8 @@ function setOnline(up: boolean) {
   if (!up) held.clear();
   status(up ? 'ready' : 'offline: retrying');
   if (up) hints.release(); else hints.hold(HINTS.offline());
-  void paintIdle();
+  home = { ...home, status: up ? undefined : 'offline' };
+  if (!widget) void drawHome();
 }
 
 /** The item under the firmware's selection border: the wearer acts on that row, not on our anchor. */
@@ -140,7 +147,16 @@ function pageOptions(): PageOptions {
 async function draw(w: Widget | null) {
   const previous = widget;
   widget = w;
-  const shown = w ?? idleWidget(idleIndex);
+  if (!w) {
+    // One UI: a widget page has just become home, so home is rebuilt in full, its
+    // border anchored on the widget the wearer left, and its library re-read.
+    if (previous) home = anchorHome(home, previous.id);
+    homeKey = '';
+    await drawHome();
+    if (previous) void reloadLibrary(previous.id);
+    return;
+  }
+  const shown = w;
   // The selection handoff: our item survives every rebuild of the same widget, and
   // goes into the page so the renderer can draw it on the row the border comes back
   // to. A new widget starts on a fresh page (selection.ts).
@@ -173,8 +189,97 @@ async function draw(w: Widget | null) {
     await display.setText(IDS.body, bodyText(page, now, clockOffset, opts));
   }
   hints.refresh();
-  void paintIdle();
   restartTicker();
+}
+
+/**
+ * Home's page: the library rows, or the ask sentence when nothing is saved, in the
+ * same three bands a widget has. It has no menu and no bindings, because home is not
+ * a widget and must not acquire one's lifecycle.
+ */
+async function drawHome() {
+  if (widget) return; // a widget on glass owns it; home is painted when it goes
+  const key = `home:${home.rows.map((r) => r.id).join(',')}`;
+  const rebuild = key !== homeKey;
+  if (rebuild) {
+    // A rebuilt list comes back with its border on row 1, so the rows are re-anchored.
+    homeKey = key;
+    home = anchorHome(home, home.border);
+    // The lens is a black box once it is on glass, so a dev build says what home pushed.
+    if (import.meta.env.DEV) console.debug(`page home: ${home.rows.length} rows [${homeOrderIds(home).join(', ')}]`);
+  }
+  const page = homePage(home);
+  if (rebuild) await display.show(page);
+  else {
+    // The rows are already on glass; only the bands' text can have changed.
+    const title = page.textObject.find((t) => t.containerID === IDS.title);
+    if (title) await display.setText(IDS.title, title.content);
+  }
+  hints.refresh();
+  void paintAsk();
+  restartTicker();
+}
+
+/**
+ * Re-read the library. A route that did not answer leaves the rows the wearer has
+ * working; a route that answered something unmappable says so, because an empty home
+ * would look like a wearer with nothing saved.
+ */
+async function reloadLibrary(remember?: string | null) {
+  try {
+    home = await loadHome(api, home, remember);
+    await drawHome(); // no-op while a widget is on glass
+  } catch (e) {
+    status(`library: ${e instanceof Error ? e.message : e}`);
+    if (e instanceof LibraryPayloadError && !widget) hints.flash(HINTS.unreadable(), ERROR_MS);
+  }
+}
+
+/**
+ * A press on home's bordered row: launch that widget, no model call, no confirm
+ * (glasses-interaction.md §3). A widget the library no longer has is a 404: the row
+ * goes, the list is refreshed, and the band names what vanished.
+ */
+async function launchBordered() {
+  if (!home.rows.length) return;
+  hints.hold(HINTS.thinking());
+  const opened = await openBordered(api, home);
+  switch (opened.kind) {
+    case 'open':
+      setOnline(true);
+      closedId = null; // the widget the wearer reopens is welcome back
+      return void accept({ widget: opened.widget, serverNow: opened.serverNow });
+    case 'gone':
+      home = opened.home;
+      homeKey = '';
+      await drawHome();
+      return hints.flash(HINTS.gone(opened.name), LIFECYCLE_REPORT_MS.refused);
+    case 'failed':
+      hints.release();
+      status(`open failed: ${opened.reason}`);
+      return hints.flash(HINTS.error('couldn\'t open that'), ERROR_MS);
+  }
+}
+
+/**
+ * Home's inputs: the border moves, a press opens the bordered row, nothing else is
+ * bound. A press carries the row it was made on (the firmware's own index), and a
+ * scroll arrives as an absolute row or as the swipe that moved it, depending on the
+ * firmware, so all three are routed here.
+ */
+function homeInput(i: LensInput) {
+  if (i.kind === 'select') {
+    home = moveBorder(home, i.selected);
+    return hints.refresh();
+  }
+  if (i.kind === 'gesture' && (i.gesture === 'swipeUp' || i.gesture === 'swipeDown')) {
+    home = moveBorder(home, homeBorderRow(home) + (i.gesture === 'swipeUp' ? -1 : 1));
+    return hints.refresh();
+  }
+  if (i.kind === 'gesture' && i.gesture === 'press') {
+    if (i.selected != null) home = moveBorder(home, i.selected);
+    return void launchBordered();
+  }
 }
 
 /** The status a live +1m echo puts in the title's right slot, or nothing. */
@@ -269,15 +374,16 @@ async function accept(r: WidgetResponse) {
   // instant, and a backend that has not cleared its current widget yet must not pull
   // it back onto the lens.
   if (!takesFrame(widget, r.widget, closedId)) return;
-  // A held state ends with the work it described; a flash about this widget stays
-  // readable even when the answer arrives a beat later (an error frame and the
-  // action's own response race each other).
   // A confirm prompt and an open panel belong to the widget that had them: a new one on
   // glass must not inherit "tap again to reset", and the overlay closes with it.
-  if (r.widget?.id !== widget?.id) {
-    hints.clear(); clearEcho(); closedId = null; pendingConfirm = null; closeSidebarState();
-  } else hints.release();
+  const changed = r.widget?.id !== widget?.id;
+  if (changed) { clearEcho(); closedId = null; pendingConfirm = null; closeSidebarState(); }
+  // The page is drawn before the band is touched, so the state channel never paints the
+  // page being replaced: a held state ends with the work it described, and a flash about
+  // this widget stays readable when the answer arrives a beat later (an error frame and
+  // the action's own response race each other).
   await draw(r.widget);
+  if (changed) hints.clear(); else hints.release();
   // The page for the new widget is on glass, so a gesture made while it was on its way
   // can be delivered now: routed afresh against the widget the wearer can see.
   held.deliver((gesture) => void onInput({ kind: 'gesture', gesture }));
@@ -381,6 +487,8 @@ async function saveNow() {
     const r = await api.save();
     if ('refused' in r) return hints.flash(HINTS.refusal(SAVE_REFUSAL[r.refused]), LIFECYCLE_REPORT_MS.refused);
     await accept({ widget: r.widget, serverNow: r.serverNow ?? Date.now() });
+    // The library changed: re-read it, so the widget is on the list when the wearer closes it.
+    void reloadLibrary(r.widget.id);
     hints.flash(r.again ? HINTS.savedAgain(w.title) : HINTS.saved(w.title), LIFECYCLE_REPORT_MS.done);
   } catch (e) {
     status(`save failed: ${e instanceof Error ? e.message : e}`);
@@ -529,7 +637,7 @@ async function onInput(i: LensInput) {
     return runRow(picked, i.itemId);
   }
 
-  if (!widget) return; // home: nothing to move, nothing bound
+  if (!widget) return homeInput(i); // home: the library's own inputs, nothing bound
   if (sidebarOpen) {
     // The panel's own border moves with up and down, exactly as a list's does; the
     // firmware reports it as a selection, and the widget behind it is not touched.
@@ -730,7 +838,7 @@ async function main() {
       // The band is drawn from the same options the page is: it has to know the panel is
       // open and the prompt is waiting, or it describes a screen the wearer is not on.
       ? hintBand({ ...widget, selected: onGlass() }, pageOptions(), Date.now(), clockOffset)
-      : homeHint()),
+      : homeHintBand(home)),
   );
   socket = new LensSocket(onDown, { onOpen: () => setOnline(true), onClose: () => setOnline(false) });
   status(even ? 'connected to glasses' : 'browser preview (not inside the Even app)');
@@ -739,11 +847,13 @@ async function main() {
   await draw(null); // the startup page must exist before the glasses mic can open
   socket.connect();
   await refetch();
+  void reloadLibrary();
   // Idle teaches by example: the sentences rotate while nothing else is on the lens.
   window.setInterval(() => {
-    if (widget || listening) return;
+    if (widget || listening || home.rows.length) return;
     idleIndex = (idleIndex + 1) % IDLE_EXAMPLES.length;
-    void display.setText(IDS.body, idleBody(idleIndex));
+    home = { ...home, ask: IDLE_EXAMPLES[idleIndex] };
+    void paintAsk();
   }, IDLE_ROTATE_MS);
 }
 

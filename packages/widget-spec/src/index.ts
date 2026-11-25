@@ -2,6 +2,7 @@ export * from './schema.js';
 export * from './agent-schema.js';
 export * from './defaults.js';
 export * from './render.js';
+export * from './home.js';
 export * from './digits.js';
 export * from './preview.js';
 export * from './lens-style.js';

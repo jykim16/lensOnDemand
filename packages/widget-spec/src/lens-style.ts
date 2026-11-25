@@ -1,4 +1,4 @@
-import { SELECTED_COUNTER, type Action, type Gesture, type Widget } from './schema.js';
+import { LIMITS, SELECTED_COUNTER, type Action, type Gesture, type Widget } from './schema.js';
 
 /**
  * Lens design rules (LENS-6 section 3). The renderer and apps/lens read these
@@ -161,6 +161,41 @@ export const SIDEBAR_RESULT = { more: `menu${HINT_SEPARATOR}for more actions` } 
 
 /** A widget-open utterance that names no action: the widget is left alone and says so. */
 export const NO_MATCH_RESULT = `${GLYPHS.error.glyph} nothing here for that${HINT_SEPARATOR}menu`;
+
+/**
+ * The home page (glasses-interaction.md §3, "Home with a library"). Home is not a
+ * widget, so its name is a constant rather than a title someone saved, and its band
+ * says what a wearer can do there and nothing else: it is the one screen where the
+ * hint names hold, because home has no menu to name.
+ */
+export const HOME_TITLE = 'lens on demand';
+
+/** Saved widgets home draws, at most: the row cap the home payload and the widget schema share. */
+export const HOME_LIBRARY_MAX = LIMITS.items;
+
+/** The state indicator when something is saved: the count, never a name (the rows say those). */
+export const HOME_STATE_SAVED = (count: number) => `${count} saved`;
+
+/** Home's band with nothing saved: the ask posture, and nothing else to learn. */
+export const HOME_HINT = `${GLYPHS.hold.glyph}  ask`;
+
+/** Home's band with rows: the border moves, a press opens, hold still asks. */
+export const HOME_HINT_ROWS = `${GLYPHS.swipeUp.glyph} ${GLYPHS.swipeDown.glyph}${HINT_SEPARATOR}${GLYPHS.press.glyph} open${HINT_SEPARATOR}${GLYPHS.hold.glyph}  ask`;
+
+/**
+ * Launching a row whose widget is no longer in the library: the send route answers
+ * 404, the lens refreshes the rows and says this in the band. It names the widget,
+ * because the wearer pressed a row and that row is the thing that disappeared.
+ */
+export const LIBRARY_RESULT = {
+  gone: (name: string) => `${GLYPHS.error.glyph} ${name} is gone`,
+  /**
+   * The library could not be read: the route answered something the lens cannot map.
+   * Home keeps the rows it has rather than drawing an empty list, because "nothing is
+   * saved" is something the wearer did and this is something that broke.
+   */
+  unreadable: `${GLYPHS.error.glyph} couldn't read your saved widgets`,
+} as const;
 
 /** Time's up: 1 Hz between focal and chrome for 10 s, then steady focal. Never 0, so the digits stay readable. */
 export const TIMES_UP_PULSE = {

@@ -226,7 +226,7 @@ export function centre(line: string, width = INNER_W): string {
  * pixels, never written as a fixed column, and the left text is fitted to the room the
  * indicator leaves, so a long name or a long hint can never push the indicator off.
  */
-function bandLine(left: string, right: string, width = INNER_W): string {
+export function bandLine(left: string, right: string, width = INNER_W): string {
   const rightW = getTextWidth(right);
   const text = fitWords(left, Math.max(0, width - rightW - SPACE_PX));
   // The gap is written in whole spaces, so it is rounded down and then walked back
@@ -684,6 +684,11 @@ const ROW_BYTES = 63;
 
 const utf8Bytes = (s: string) => new TextEncoder().encode(s).length;
 
+/** One list row's label: fitted to the row's width and its 63-byte cap, at a word boundary. */
+export function fitRowLabel(text: string): string {
+  return fitBytes(fitWords(text, ROW_W), ROW_BYTES);
+}
+
 /** Cut to a byte budget on the last whole word, ending with the measured ellipsis. */
 function fitBytes(text: string, maxBytes: number): string {
   if (utf8Bytes(text) <= maxBytes) return text;
@@ -715,7 +720,7 @@ function listRow(w: Widget, it: Item | undefined, score: string, column: number)
   if (!it) return '';
   const mark = w.type === 'checklist' ? `${glyphFor(it.done ? 'done' : 'open')} ` : '';
   const markPx = getTextWidth(mark);
-  if (!score) return mark + fitWords(it.label, ROW_W - markPx);
+  if (!score) return mark + fitBytes(fitWords(it.label, ROW_W - markPx), ROW_BYTES - utf8Bytes(mark));
   const scorePx = getTextWidth(score);
   const room = ROW_BYTES - utf8Bytes(mark) - utf8Bytes(score) - 2;
   const label = fitBytes(fitWords(it.label, Math.max(0, column - markPx - scorePx - 2 * SPACE_PX)), room);
@@ -806,15 +811,6 @@ export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts:
     rows.forEach((row, i) => { page.menuMap[i + 1] = row; });
   }
   return page;
-}
-
-/**
- * The home page's hint: the one place the band names menu press, because home is
- * the only screen where the wearer has nothing else to learn (§2). A widget never
- * advertises menu or hold again.
- */
-export function homeHint(): string {
-  return fitWords(`${glyphFor('hold')} ask${HINT_SEPARATOR}menu`, INNER_W);
 }
 
 /** Brightness for one step of the time's-up pulse: 4 ↔ 1, never 0, so the digits stay readable. */

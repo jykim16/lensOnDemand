@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BRIGHTNESS, centre, fitWords, glyphFor, hintText, INNER_W, stateIndicator } from '@lod/widget-spec';
-import { ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, idleBody, idleWidget, type Hint } from '../src/hints.js';
+import { BRIGHTNESS, centre, fitWords, glyphFor, hintText, homeAskBody, INNER_W, LIBRARY_RESULT, stateIndicator } from '@lod/widget-spec';
+import { ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, type Hint } from '../src/hints.js';
 
 const CHECKLIST = {
   id: 'w1', type: 'checklist' as const, title: 'groceries',
@@ -90,8 +90,9 @@ describe('base hint', () => {
     expect(hintText(CHECKLIST, { confirm: 'Archive' })).toContain(`${glyphFor('doublePress')} cancel`);
   });
 
-  it('offers the one gesture that always works on the idle page', () => {
-    expect(hintText(idleWidget())).toBe(`${glyphFor('hold')} ask`);
+  it('offers the one gesture that always works on a page with nothing bound', () => {
+    expect(hintText({ id: 'idle', type: 'text', title: 'lens on demand', body: 'hi', bindings: {} }))
+      .toBe(`${glyphFor('hold')} ask`);
   });
 
   it('leaves the title band to the renderer, status slot and all', () => {
@@ -103,12 +104,19 @@ describe('base hint', () => {
 describe('idle', () => {
   it('rotates three example sentences, each centred by measurement', () => {
     expect(IDLE_EXAMPLES).toHaveLength(3);
-    for (let i = 0; i < 3; i++) {
-      const line = idleBody(i).split('\n').pop()!;
-      expect(line).toBe(centre(IDLE_EXAMPLES[i]!));
+    for (const example of IDLE_EXAMPLES) {
+      expect(homeAskBody(example).split('\n').pop()).toBe(centre(example));
     }
-    expect(idleBody(3)).toBe(idleBody(0));
-    expect(idleWidget(1).body).toBe(idleBody(1));
-    expect(idleWidget(1).title).toBe('lens on demand');
+  });
+
+  it('says the library could not be read, so it cannot be mistaken for an empty one', () => {
+    expect(HINTS.unreadable().text).toBe(fitWords(LIBRARY_RESULT.unreadable, INNER_W));
+    expect(HINTS.unreadable().text).toContain("couldn't read your saved widgets");
+  });
+
+  it('names a widget the library no longer has, in the refused grammar', () => {
+    expect(HINTS.gone('agenda').text).toBe(fitWords(LIBRARY_RESULT.gone('agenda'), INNER_W));
+    expect(HINTS.gone('agenda').text).toContain(`${glyphFor('error')} agenda is gone`);
+    expect(HINTS.gone('agenda').color).toBe(BRIGHTNESS.content);
   });
 });

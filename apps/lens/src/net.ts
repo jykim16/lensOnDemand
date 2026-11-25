@@ -19,12 +19,25 @@ export function apiBase(): string {
 
 export type WidgetResponse = { widget: Widget | null; serverNow: number; needsConfirm?: boolean };
 
+/**
+ * A route answered with a status the lens acts on rather than only reports: a 404
+ * from Send means the row the wearer pressed is no longer in the library.
+ */
+export class ApiError extends Error {
+  constructor(readonly path: string, readonly status: number, readonly reason: string | undefined) {
+    super(`${path}: ${status}${reason ? ` ${reason}` : ''}`);
+  }
+}
+
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${apiBase()}/api/lens${path}`, {
     ...init,
     headers: { authorization: `Bearer ${deviceToken()}`, 'content-type': 'application/json', ...init.headers },
   });
-  if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({})) as { reason?: string; error?: string };
+    throw new ApiError(path, res.status, body.reason ?? body.error);
+  }
   return res.json() as Promise<T>;
 }
 
@@ -50,6 +63,10 @@ async function post<T>(path: string): Promise<{ ok: true; body: T } | { ok: fals
 
 export const api = {
   current: () => call<WidgetResponse>('/widget'),
+  /** The home payload: `{ widgets: { id, name }[], total }`, capped by the backend at 20 rows. */
+  home: () => call<unknown>('/home'),
+  /** Launch a saved widget with no model call; a deleted id answers 404 with a reason. */
+  send: (id: string) => call<WidgetResponse>(`/saved/${encodeURIComponent(id)}/send`, { method: 'POST' }),
   request: (text: string) => call<WidgetResponse>('/request', { method: 'POST', body: JSON.stringify({ text }) }),
   action: (id: string, body: { gesture?: Gesture; menuItemId?: number; selected?: number; confirmed?: boolean; op?: Action }) =>
     call<WidgetResponse>(`/widgets/${encodeURIComponent(id)}/action`, { method: 'POST', body: JSON.stringify(body) }),
