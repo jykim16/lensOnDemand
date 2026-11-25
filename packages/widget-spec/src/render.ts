@@ -1,10 +1,10 @@
-import { getTextWidth, measureTextWrap, pxTruncate } from '@evenrealities/pretext';
+import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
 import { withDefaults } from './defaults.js';
 import {
   BRIGHTNESS, GLYPHS, HINT_ORDER, HINT_SEPARATOR, MAX_BODY_ROWS, MAX_HINT_PAIRS, TIMES_UP_PULSE,
   glyph, hintVerb, type GlyphName,
 } from './lens-style.js';
-import type { Action, Gesture, Widget } from './schema.js';
+import { COUNTER_LIST_MIN, type Action, type Gesture, type Widget } from './schema.js';
 
 /**
  * Pure renderer: widget -> one lens page. It returns plain objects in the same
@@ -153,6 +153,8 @@ export function progressRail(leftSec: number, durationSec: number): string {
  * rowToItem() on the way in and is stored back as an item index.
  */
 export function itemOrder(w: Widget): number[] {
+  // A scoreboard list keeps its selected player on row 1.
+  if (w.type === 'counter') return counterOrder(w);
   const items = w.items ?? [];
   const indexes = items.map((_, i) => i);
   if (w.type !== 'checklist' || !items.length) return indexes;
@@ -187,6 +189,79 @@ export function bodyRows(): number {
 /** Whole list rows the body holds: the band is sized down to a multiple of the row height. */
 export function listRows(): number {
   return Math.max(1, Math.min(MAX_BODY_ROWS, Math.floor(BANDS.body.height / LIST_ROW_PX)));
+}
+
+/** The one glyph that marks the leader (lens-style: a filled dot, never ✓ or ✕). */
+const LEADER = glyphFor('done');
+
+/**
+ * Whether a widget's body is the firmware list rather than a text block. The
+ * lens has to rebuild the page instead of setting text when this is true, and a
+ * three- or four-player scoreboard is a list for the same reason a checklist is.
+ */
+export function usesListBody(w: Widget): boolean {
+  return w.type === 'checklist' || w.type === 'list' || (w.type === 'counter' && (w.counters?.length ?? 0) >= COUNTER_LIST_MIN);
+}
+
+/** Rows a selection points at: a widget's items, or a scoreboard's players. */
+export function selectionRows(w: Widget): number {
+  return w.type === 'counter' ? (w.counters?.length ?? 0) : (w.items?.length ?? 0);
+}
+
+/**
+ * Scoreboard rows: player name on the left, score flush right in a column
+ * measured with getTextWidth, and a single ● on the one player in front. The
+ * column keeps its width when nobody leads, so scores never shift sideways as
+ * they change, and a tie marks nobody.
+ */
+export function counterRows(w: Widget, width = INNER_W): string[] {
+  const counters = w.counters ?? [];
+  if (!counters.length) return [];
+  // One space of slack for the space-quantised gap, so a full row still fits.
+  const markPx = getTextWidth(LEADER) + 2 * SPACE_PX;
+  return scoreRows(counters, Math.max(0, width - markPx));
+}
+
+/**
+ * The same rows for a list body. A firmware row holds 63 bytes, which a column
+ * at the screen edge cannot reach once the padding is written out as spaces, so
+ * a list's column sits one gap past the longest name instead.
+ */
+export function counterListRows(w: Widget): string[] {
+  const counters = w.counters ?? [];
+  if (!counters.length) return [];
+  const labelW = Math.max(...counters.map((c) => getTextWidth(c.label)));
+  const valueW = Math.max(...counters.map((c) => getTextWidth(String(c.value))));
+  const rows = scoreRows(counters, labelW + 2 * SPACE_PX + valueW, labelW);
+  return counterOrder(w).map((i) => rows[i] ?? '');
+}
+
+/**
+ * Display order of a scoreboard list: the selected player is row 1, the rest
+ * follow in the order they were given. The firmware puts the selection border on
+ * row 1 and 0.0.16 has no call to move it, so a rebuilt list would otherwise
+ * jump back to the first player after every point and the border would disagree
+ * with the hint. Everyone else keeps their cyclic order rather than reshuffling.
+ */
+export function counterOrder(w: Widget): number[] {
+  const n = w.counters?.length ?? 0;
+  const sel = Math.min(n - 1, Math.max(0, w.selected ?? 0));
+  return [...Array(n).keys()].slice(sel).concat([...Array(n).keys()].slice(0, sel));
+}
+
+/** valueRight is where every score's right edge sits; labelPx is the name's budget. */
+function scoreRows(counters: NonNullable<Widget['counters']>, valueRight: number, labelPx?: number): string[] {
+  const valueW = Math.max(...counters.map((c) => getTextWidth(String(c.value))));
+  const top = Math.max(...counters.map((c) => c.value));
+  const leads = counters.filter((c) => c.value === top).length === 1;
+  // Without a given budget, leave room for the gap and the mark under a long name.
+  const budget = Math.max(1, labelPx ?? valueRight - valueW - 2 * SPACE_PX);
+  return counters.map((c) => {
+    const value = String(c.value);
+    const label = fitWords(c.label, budget);
+    const gap = Math.max(1, Math.round((valueRight - getTextWidth(label) - getTextWidth(value)) / SPACE_PX));
+    return label + ' '.repeat(gap) + value + (leads && c.value === top ? ' ' + LEADER : '');
+  });
 }
 
 function lineCount(text: string): number {
@@ -279,7 +354,7 @@ export function bodyText(w: Widget, now = Date.now(), clockOffsetMs = 0): string
       return '\n'.repeat(bodyRows() - 3) + centre(fmtClock(left)) + '\n' + centre(rail);
     }
     case 'counter':
-      return (w.counters ?? []).map((c) => `${pxTruncate(c.label, 380)}  ${c.value}`).join('\n');
+      return counterRows(w).join('\n');
     case 'reader': {
       const pages = readerPages(w);
       return pages[Math.min(pages.length - 1, Math.max(0, w.page ?? 0))] ?? '';
@@ -319,6 +394,7 @@ export function hintText(w: Widget, opts: PageOptions = {}): string {
 }
 
 function listLabels(w: Widget): string[] {
+  if (w.type === 'counter') return counterListRows(w);
   const items = w.items ?? [];
   const order = itemOrder(w);
   return order.map((i) => {
@@ -330,7 +406,7 @@ function listLabels(w: Widget): string[] {
 }
 
 export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts: PageOptions = {}): LensPage {
-  const usesList = w.type === 'checklist' || w.type === 'list';
+  const usesList = usesListBody(w);
   const status = opts.status ?? titleStatus(w, now, clockOffsetMs);
   const title: TextBox = {
     xPosition: 0, yPosition: BANDS.title.y, width: CANVAS.width, height: BANDS.title.height,

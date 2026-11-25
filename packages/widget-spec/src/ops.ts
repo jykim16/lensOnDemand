@@ -1,5 +1,6 @@
 import type { Action, Widget } from './schema.js';
-import { paginateText, readerPages, remainingSec } from './render.js';
+import { SELECTED_COUNTER } from './schema.js';
+import { itemOrder, paginateText, readerPages, remainingSec, selectionRows } from './render.js';
 
 /**
  * Built-in ops, applied the same way on the lens (at once, optimistically) and
@@ -9,6 +10,26 @@ import { paginateText, readerPages, remainingSec } from './render.js';
 
 export type OpResult = { widget: Widget | null; closed?: boolean };
 const clone = <T>(v: T): T => structuredClone(v);
+
+/** Index of the counter an action names, with $selected read off the widget's selection. */
+export function counterIndex(w: Widget, counterId: string): number {
+  const counters = w.counters ?? [];
+  if (counterId === SELECTED_COUNTER) return Math.min(counters.length - 1, Math.max(0, w.selected ?? 0));
+  return counters.findIndex((c) => c.id === counterId);
+}
+
+/**
+ * Store the selection the firmware reports: a row of items, or a player on a
+ * scoreboard list. A scoreboard row is a display position, so it is resolved
+ * through the order the page was drawn in. Widgets with nothing to select are
+ * left alone.
+ */
+export function withSelection(w: Widget, selected: number): Widget {
+  const rows = selectionRows(w);
+  if (!rows) return w;
+  const row = Math.min(rows - 1, Math.max(0, Math.round(selected)));
+  return { ...w, selected: w.type === 'counter' ? (itemOrder(w)[row] ?? row) : row };
+}
 
 export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult {
   const w = clone(w0);
@@ -42,9 +63,13 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
       return { widget: w };
     }
     case 'counter.add': {
-      const c = w.counters?.find((x) => x.id === action.counterId);
+      const at = counterIndex(w, action.counterId);
+      const c = w.counters?.[at];
       if (c) {
         c.value += action.delta;
+        // The scoreboard list rebuilds from this selection, so the row border and
+        // the hint's player name survive the widget coming back from the backend.
+        w.selected = at;
         w.undo = [...(w.undo ?? []), { counterId: c.id, delta: action.delta }].slice(-50);
       }
       return { widget: w };

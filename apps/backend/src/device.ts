@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
   applyOp, fillParams, fallbackWidget, LIMITS, matchSaved, paginate, SavedWidgetSchema, WidgetSchema, withDefaults,
+  withSelection,
   type SavedWidget, type Widget,
 } from '@lod/widget-spec';
 import { PluginHttpError, type LensHint, type PluginManifest, type ToolContext } from '@lod/plugin-kit';
@@ -146,7 +147,7 @@ export class DeviceObject extends DurableObject<AppEnv> {
       if (w) console.warn(`widget ${w.id}: ignoring action for stale widget id ${widgetId}`);
       return { widget: w };
     }
-    if (input.selected != null && w.items) w = { ...w, selected: Math.min(input.selected, w.items.length - 1) };
+    if (input.selected != null) w = withSelection(w, input.selected);
 
     const resolved = resolveAction(w, input);
     if (resolved.kind === 'bad') return { widget: w, badMenu: resolved.message };

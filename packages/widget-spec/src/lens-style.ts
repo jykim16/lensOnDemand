@@ -1,4 +1,4 @@
-import type { Action, Gesture, Widget } from './schema.js';
+import { SELECTED_COUNTER, type Action, type Gesture, type Widget } from './schema.js';
 
 /**
  * Lens design rules (LENS-6 section 3). The renderer and apps/lens read these
@@ -68,9 +68,10 @@ export const HINT_SEPARATOR = '  ·  ';
  * One lowercase verb (or short value) per op, for `glyph verb` hint pairs.
  *
  * Where the op's effect depends on the widget's own state, the verb follows that
- * state and not the op: a press bound to timer.pause resumes a paused timer, and a
- * toggle unchecks the item the wearer is already on. Every surface asks here, so
- * the hint band and the studio's gesture keys cannot disagree.
+ * state and not the op: a press bound to timer.pause resumes a paused timer, a
+ * toggle unchecks the item the wearer is already on, and a point names the player
+ * it goes to. Every surface asks here, so the hint band and the studio's gesture
+ * keys cannot disagree.
  */
 export function hintVerb(action: Action, w?: Widget): string {
   switch (action.op) {
@@ -84,7 +85,14 @@ export function hintVerb(action: Action, w?: Widget): string {
     }
     case 'item.toggle': return w?.items?.[w.selected ?? 0]?.done ? 'uncheck' : 'check';
     case 'item.open': return 'open';
-    case 'counter.add': return action.delta < 0 ? String(action.delta) : `+${action.delta}`;
+    case 'counter.add': {
+      const base = action.delta < 0 ? String(action.delta) : `+${action.delta}`;
+      // Name the player the point goes to, when the action names one: "+1 priya".
+      const counters = w?.counters ?? [];
+      const at = action.counterId === SELECTED_COUNTER ? (w?.selected ?? 0) : counters.findIndex((c) => c.id === action.counterId);
+      const label = (at != null ? counters[at]?.label : undefined)?.trim();
+      return label ? `${base} ${label}` : base;
+    }
     case 'counter.undo': return 'undo';
     case 'page.next': return 'next';
     case 'page.prev': return 'back';
