@@ -157,6 +157,9 @@
       .lead { margin: 0; font-size: 15px; line-height: 20px; color: var(--text-2); }
       .field { display: block; }
       .field + .field { margin-top: 14px; }
+      /* A field that is not drawn is not a gap either: an author display rule beats the
+         [hidden] attribute, so a hidden field would still hold its line and its margin. */
+      .field[hidden] { display: none; }
       .field-label { display: block; margin-bottom: 6px; font: 600 13px/18px system-ui; letter-spacing: .3px;
         text-transform: uppercase; color: var(--section-label); }
       .field input { margin: 0; }
