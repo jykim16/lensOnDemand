@@ -152,7 +152,9 @@ A change to any of these is a change to all three apps.
    `item.toggle` writes back through `onToggle` (Tasks `complete`) and reverts on
    failure; `plugin.call` (Gmail `archive`) answers `needsConfirm` first when the action
    or tool demands it, the lens shows "press to confirm", and a second press runs it and
-   refreshes the list. Double press with no binding goes back one widget.
+   refreshes the list. A write that fails answers a "Couldn't <tool>" card carrying the
+   plugin's own message, so a refused archive never looks like a done one. Double press
+   with no binding goes back one widget.
 5. **Resume.** The WebView is suspended in the background and sockets drop. On
    `FOREGROUND_ENTER` the lens refetches `GET /api/lens/widget`; the socket reconnects
    with backoff and gets the current widget on connect.
@@ -283,6 +285,16 @@ Action semantics (`DeviceObject.action`):
   `destructive` (otherwise answers `needsConfirm: true` and does nothing). Replaces
   `"$selected.ref"` in args, runs the tool, then pops back (if there is a stack) and
   refreshes the widget from its `source` tool.
+- The prompt records the resolved call under the `confirm` kv key, and a press carrying
+  `confirmed: true` runs that record when the widget id it names is no longer current,
+  so a confirm survives an id that drifts mid-round-trip (eviction, refresh, a studio
+  send). One prompt, one write, and it expires after `CONFIRM_TTL_MS` (2 minutes).
+- An action whose args still need `"$selected.ref"` on a widget with no selected item
+  answers a card instead of calling the tool with `undefined` (which was a ZodError
+  escaping the DO and becoming a 500).
+- A failing `plugin.call`, `item.open` or `item.toggle` write-back answers a
+  "Couldn't <tool>" text widget whose body is the plugin's message, pushed on the stack
+  so double press returns to the list.
 - Everything else goes through `applyOp()`. `timer.cancel` closes and pops back.
 
 ### Lens WebSocket
@@ -327,11 +339,13 @@ equal `TELEGRAM_OWNER_ID`, else 401/403.
 It checks state, exchanges the code, seals the refresh token, and returns a plain HTML
 page ("Connected. Go back to Telegram.").
 
-Zod errors become 400 `{ error: 'bad request', issues }`; anything else 500.
+Zod errors become 400 `{ error: 'bad request', issues }`; anything else 500. A ZodError
+raised inside the DO crosses RPC as a plain `Error`, so `onError` also matches the name.
 
 ### Storage (DO SQLite, created in the constructor)
 
-- `kv(k, v)`: `current` (widget), `stack` (up to 10 widgets), `last4:<plugin>`.
+- `kv(k, v)`: `current` (widget), `stack` (up to 10 widgets), `confirm` (the pending
+  confirm prompt), `last4:<plugin>`.
 - `widgets(id, json, created)`: every widget ever shown (history; nothing reads it yet).
 - `saved_widgets(id, owner, name, triggers, description, params, spec, version, created, updated)`.
 - `connections(key, kind, scopes, secret, status, last_ok, updated)`: key is `google` for

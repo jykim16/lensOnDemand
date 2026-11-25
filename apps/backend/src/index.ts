@@ -148,6 +148,9 @@ app.get('/oauth/google/callback', async (c) => {
 
 app.onError((err, c) => {
   if (err instanceof z.ZodError) return c.json({ error: 'bad request', issues: err.issues }, 400);
+  // A ZodError raised inside the Durable Object crosses RPC as a plain Error, so
+  // instanceof no longer sees it: match the name too, and answer 400 rather than 500.
+  if (err.name === 'ZodError') return c.json({ error: 'bad request' }, 400);
   console.error(err);
   return c.json({ error: 'server error' }, 500);
 });

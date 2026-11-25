@@ -1,0 +1,251 @@
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WidgetSchema, type Widget } from '@lod/widget-spec';
+import gmail from '@lod/plugin-gmail';
+import type { ActionInput } from '../src/actions.js';
+import { DeviceObject } from '../src/device.js';
+import { seal } from '../src/crypto.js';
+import { sqlStorage } from './sql.js';
+
+/**
+ * The write path, driven through the real device object: a gmail connection row in a
+ * real SQLite, the real action()/callTool(), and only the plugin's network tool stubbed.
+ * These are the live failures from JON-67: a refused archive that looked like a
+ * success, a ZodError that became a 500, and a confirm dropped for a stale widget id.
+ */
+
+const KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+
+const archiveAction = {
+  op: 'plugin.call', plugin: 'gmail', tool: 'archive', args: { id: '$selected.ref' }, confirm: true,
+} as const;
+const starAction = {
+  op: 'plugin.call', plugin: 'gmail', tool: 'star', args: {}, confirm: false,
+} as const;
+
+/** A Gmail list as the agent builds it: two messages and an Archive menu item. */
+const inbox = (): Widget =>
+  WidgetSchema.parse({
+    id: 'w-inbox',
+    type: 'list',
+    title: 'Inbox',
+    bindings: {},
+    items: [
+      { id: 'i0', label: 'priya · invoice', ref: 'm1' },
+      { id: 'i1', label: 'sam · lunch', ref: 'm2' },
+    ],
+    menu: [{ label: 'Archive', action: archiveAction }],
+  });
+
+const emptyCard = (): Widget =>
+  WidgetSchema.parse({
+    id: 'w-empty',
+    type: 'text',
+    title: 'Nothing left here.',
+    body: '',
+    bindings: {},
+    menu: [{ label: 'Archive', action: archiveAction }],
+  });
+
+/** The DO surface these tests drive; setCurrent is private on the class but reachable at runtime. */
+type Device = {
+  action(widgetId: string, input: ActionInput): Promise<{ widget: Widget | null; needsConfirm?: boolean; badMenu?: string }>;
+  getCurrent(): Promise<{ widget: Widget | null; serverNow: number }>;
+  setCurrent(w: Widget | null, opts?: { push?: boolean }): Widget | null;
+};
+
+async function makeDevice(opts: { status?: 'connected' | 'needs_reconnecting' | null } = {}): Promise<Device> {
+  const db = new DatabaseSync(':memory:');
+  const sql = sqlStorage(db);
+  const device = new DeviceObject({ storage: { sql } } as never, {
+    OPENAI_API_KEY: 'test', OPENAI_MODEL: 'test', DEEPGRAM_API_KEY: 'test', DEEPGRAM_MODEL: 'test',
+    GOOGLE_CLIENT_ID: 'client', GOOGLE_CLIENT_SECRET: 'secret', TELEGRAM_BOT_TOKEN: 'test',
+    TELEGRAM_OWNER_ID: '1', DEVICE_TOKEN: 'test', CONNECTIONS_KEY: KEY, PUBLIC_BASE_URL: 'http://localhost:8787',
+  } as never) as unknown as Device;
+  const status = opts.status === undefined ? 'connected' : opts.status;
+  if (status) {
+    sql.exec(
+      `INSERT INTO connections (key, kind, scopes, secret, status, last_ok, updated)
+       VALUES ('google', 'oauth', '[]', ?, ?, 0, 0)`,
+      await seal('refresh-token', KEY),
+      status,
+    );
+    // A live access token, so a connected device never reaches Google for one.
+    (device as unknown as { accessCache: Map<string, { token: string; until: number }> }).accessCache
+      .set('google', { token: 'access-token', until: Date.now() + 60_000 });
+  }
+  return device;
+}
+
+const archiveTool = gmail.tools.find((t) => t.name === 'archive')!;
+const starTool = gmail.tools.find((t) => t.name === 'star')!;
+const originalArchive = archiveTool.run;
+const originalStar = starTool.run;
+
+afterEach(() => {
+  archiveTool.run = originalArchive;
+  starTool.run = originalStar;
+});
+
+describe('a write tool that fails', () => {
+  it('puts the plugin message on a card instead of returning a refreshed list', async () => {
+    archiveTool.run = async () => {
+      throw new Error('Gmail needs reconnecting in the Telegram studio.');
+    };
+    const device = await makeDevice();
+    const w = inbox();
+    device.setCurrent(w);
+
+    const r = await device.action(w.id, { menuItemId: 1, confirmed: true });
+
+    expect(r.needsConfirm).toBeUndefined();
+    expect(r.widget?.type).toBe('text');
+    expect(r.widget?.title).toBe("Couldn't archive");
+    expect(r.widget?.body).toMatch(/Gmail needs reconnecting in the Telegram studio/);
+    // The list is still behind the card, so double press gets the wearer back to it.
+    expect((await device.getCurrent()).widget?.id).toBe(r.widget?.id);
+  });
+
+  it('says to reconnect when the stored connection is not connected, and leaves the read path alone', async () => {
+    const device = await makeDevice({ status: 'needs_reconnecting' });
+    const w = inbox();
+    device.setCurrent(w);
+
+    const r = await device.action(w.id, { menuItemId: 1, confirmed: true });
+
+    expect(r.widget?.title).toBe("Couldn't archive");
+    expect(r.widget?.body).toBe('Gmail needs reconnecting in the Telegram studio.');
+  });
+
+  it('says to connect when there is no connection row at all', async () => {
+    const device = await makeDevice({ status: null });
+    const w = inbox();
+    device.setCurrent(w);
+
+    const r = await device.action(w.id, { menuItemId: 1, confirmed: true });
+
+    expect(r.widget?.body).toBe('Gmail is not connected. Connect it in the Telegram studio.');
+  });
+
+  it('reports a tool whose args fail its own schema instead of raising a ZodError', async () => {
+    const star = vi.fn();
+    starTool.run = star as never;
+    const device = await makeDevice();
+    // star needs an id and the action carries none, which used to parse-throw inside the DO.
+    const w = WidgetSchema.parse({
+      id: 'w-star', type: 'text', title: 'Receipt', body: '', bindings: {},
+      menu: [{ label: 'Star', action: starAction }],
+    });
+    device.setCurrent(w);
+
+    const r = await device.action(w.id, { menuItemId: 1 });
+
+    expect(star).not.toHaveBeenCalled();
+    expect(r.widget?.title).toBe("Couldn't star");
+    expect(r.widget?.body).toMatch(/got bad arguments: id/);
+  });
+
+  it('shows a failing read after a write succeeded, where it used to go quiet', async () => {
+    const search = gmail.tools.find((t) => t.name === 'search')!;
+    const originalSearch = search.run;
+    archiveTool.run = async () => ({ ok: true, id: 'm1' });
+    search.run = async () => {
+      throw new Error('Gmail needs reconnecting in the Telegram studio.');
+    };
+    const sent: { type?: string; text?: string }[] = [];
+    const device = await makeDevice();
+    (device as unknown as { sockets: Set<{ send: (m: string) => void }> }).sockets.add({
+      send: (m: string) => sent.push(JSON.parse(m) as { type?: string; text?: string }),
+    });
+    const w = WidgetSchema.parse({
+      ...inbox(),
+      source: { plugin: 'gmail', tool: 'search', args: { query: 'in:inbox', max: 5 } },
+    });
+    device.setCurrent(w);
+
+    try {
+      await device.action(w.id, { menuItemId: 1, confirmed: true });
+    } finally {
+      search.run = originalSearch;
+    }
+
+    expect(sent.filter((m) => m.type === 'state').map((m) => m.text)).toContain(
+      'Gmail needs reconnecting in the Telegram studio.',
+    );
+  });
+});
+
+describe('confirm round trip', () => {
+  it('archives the selected message once, after the widget id has changed', async () => {
+    const archive = vi.fn(async (args: { id: string }) => ({ ok: true, id: args.id }));
+    archiveTool.run = archive as never;
+    const device = await makeDevice();
+    const w = inbox();
+    device.setCurrent(w);
+
+    expect(await device.action(w.id, { menuItemId: 1 })).toMatchObject({ needsConfirm: true, widget: { id: 'w-inbox' } });
+    expect(archive).not.toHaveBeenCalled();
+
+    // The id drifts in the round trip (a rebuilt object, a refresh, a studio send), which
+    // used to make the confirming press land on "stale widget id" and do nothing.
+    device.setCurrent(WidgetSchema.parse({ id: 'w-newer', type: 'text', title: 'newer card', bindings: {} }));
+
+    const r = await device.action(w.id, { menuItemId: 1, confirmed: true });
+
+    expect(archive).toHaveBeenCalledTimes(1);
+    expect(archive.mock.calls[0]![0]).toEqual({ id: 'm1' });
+    expect(r.widget?.id).toBe('w-newer');
+
+    // One confirm, one write: a repeat of the same press does nothing.
+    const again = await device.action(w.id, { menuItemId: 1, confirmed: true });
+    expect(archive).toHaveBeenCalledTimes(1);
+    expect(again.widget?.id).toBe('w-newer');
+  });
+
+  it('archives and keeps the list when the widget id still matches', async () => {
+    const archive = vi.fn(async (args: { id: string }) => ({ ok: true, id: args.id }));
+    archiveTool.run = archive as never;
+    const device = await makeDevice();
+    const w = inbox();
+    device.setCurrent(w);
+
+    await device.action(w.id, { menuItemId: 1 });
+    const r = await device.action(w.id, { menuItemId: 1, confirmed: true });
+
+    expect(archive.mock.calls[0]![0]).toEqual({ id: 'm1' });
+    expect(r.widget?.id).toBe('w-inbox');
+  });
+
+  it('drops a confirm for a widget it never asked about', async () => {
+    const archive = vi.fn(async (args: { id: string }) => ({ ok: true, id: args.id }));
+    archiveTool.run = archive as never;
+    const device = await makeDevice();
+    const w = inbox();
+    device.setCurrent(w);
+    await device.action(w.id, { menuItemId: 1 });
+
+    const r = await device.action('w-other', { menuItemId: 1, confirmed: true });
+
+    expect(archive).not.toHaveBeenCalled();
+    expect(r.widget?.id).toBe('w-inbox');
+  });
+});
+
+describe('an action with nothing selected', () => {
+  it('calls no tool and shows a card, where the empty ref used to become a ZodError', async () => {
+    const archive = vi.fn();
+    archiveTool.run = archive as never;
+    const device = await makeDevice();
+    const w = emptyCard();
+    device.setCurrent(w);
+
+    // The cause: an unbound "$selected.ref" reaches the tool as undefined and its schema throws.
+    expect(() => archiveTool.input.parse({ id: undefined })).toThrow();
+
+    const r = await device.action(w.id, { menuItemId: 1, confirmed: true });
+
+    expect(archive).not.toHaveBeenCalled();
+    expect(r.widget?.title).toBe("Couldn't archive");
+    expect(r.widget?.body).toBe('nothing is selected on this widget');
+  });
+});
