@@ -17,6 +17,8 @@ export type HomeRow = { id: string; name: string };
 export type HomeState = {
   /** The saved library as the payload gave it. Ordering and the cap are this module's job. */
   rows: readonly HomeRow[];
+  /** How many widgets are saved in all, when the payload's rows were capped below that. */
+  count?: number;
   /** The widget the border is on, by id: a refresh cannot slide it onto a neighbour. */
   border: string | null;
   /** Row ids in the order on glass. Absent or stale means name order anchored on the border. */
@@ -94,7 +96,9 @@ export function homeRowAt(home: HomeState, row: number): HomeRow | null {
 export function homeStatus(home: HomeState): string {
   if (home.status) return home.status;
   const rows = homeRows(home);
-  return rows.length ? HOME_STATE_SAVED(rows.length) : '';
+  // The count is the library's, not this screen's: twenty rows can stand for thirty widgets.
+  const count = Math.max(rows.length, home.count ?? 0);
+  return count ? HOME_STATE_SAVED(count) : '';
 }
 
 /** Home's band: verbs with rows, the ask posture without. */

@@ -9,13 +9,14 @@ const widget = (id: string): Widget => withDefaults(WidgetSchema.parse({
   id, type: 'list', title: id, items: [{ id: 'a', label: 'milk' }], bindings: {},
 }));
 
-const home = (rows: Home['rows'], border: string | null = null): Home => withLibrary({ rows: [], border: null }, rows, border);
+const home = (rows: Home['rows'], border: string | null = null): Home =>
+  withLibrary({ rows: [], border: null }, { rows, total: rows.length }, border);
 
 /** A back end that answers Send and the home payload, and counts what it was asked. */
-function fake(saved: unknown[] = [], send: LibraryApi['send'] = async (id) => ({ widget: widget(id) })) {
-  const calls = { saved: 0, sent: [] as string[] };
+function fake(widgets: unknown[] = [], send: LibraryApi['send'] = async (id) => ({ widget: widget(id) })) {
+  const calls = { home: 0, sent: [] as string[] };
   const api: LibraryApi = {
-    saved: async () => { calls.saved++; return { rows: saved }; },
+    home: async () => { calls.home++; return { widgets, total: widgets.length }; },
     send: async (id) => { calls.sent.push(id); return send(id); },
   };
   return { api, calls };
@@ -23,19 +24,20 @@ function fake(saved: unknown[] = [], send: LibraryApi['send'] = async (id) => ({
 
 describe('the home payload', () => {
   it('reads { id, name } rows and drops anything that is not a row', () => {
-    const rows = libraryFrom({
-      rows: [
+    const { rows } = libraryFrom({
+      widgets: [
         { id: 'w1', name: ' groceries ' }, { id: '', name: 'nameless' }, { id: 'w2' },
         { id: 'w3', name: '   ' }, { id: 4, name: 'numbered' },
       ],
+      total: 5,
     });
     expect(rows).toEqual([{ id: 'w1', name: 'groceries' }]);
   });
 
   it('takes a bare array, and an empty one is a wearer with nothing saved', () => {
-    expect(libraryFrom([{ id: 'w1', name: 'groceries' }])).toEqual([{ id: 'w1', name: 'groceries' }]);
-    expect(libraryFrom({ widgets: [{ id: 'w1', name: 'tag' }] })).toEqual([{ id: 'w1', name: 'tag' }]);
-    expect(libraryFrom({ rows: [] })).toEqual([]);
+    expect(libraryFrom([{ id: 'w1', name: 'groceries' }])).toEqual({ rows: [{ id: 'w1', name: 'groceries' }], total: 1 });
+    expect(libraryFrom({ widgets: [{ id: 'w1', name: 'tag' }], total: 1 })).toEqual({ rows: [{ id: 'w1', name: 'tag' }], total: 1 });
+    expect(libraryFrom({ widgets: [], total: 0 })).toEqual({ rows: [], total: 0 });
   });
 
   it('fails loudly on a payload it cannot map, so a broken route never looks like an empty library', () => {
@@ -46,16 +48,24 @@ describe('the home payload', () => {
     // A list whose field names moved: rows arrived, none of them is a row.
     expect(() => libraryFrom({ rows: [{ key: 'w1', title: 'groceries' }] })).toThrow(LibraryPayloadError);
     // And it surfaces from the refresh rather than being swallowed into an empty home.
-    return expect(loadHome({ saved: async () => ({ rows: [{ key: 'w1', title: 'x' }] }) }, home([])))
+    return expect(loadHome({ home: async () => ({ widgets: [{ key: 'w1', title: 'x' }] }) }, home([])))
       .rejects.toThrow(LibraryPayloadError);
   });
 
-  it('caps a long library at twenty rows when drawing it', () => {
+  it('caps a long library at twenty rows when drawing it, and still states how many are saved', () => {
     const rows = [...Array(26).keys()].map((i) => ({ id: `w${i}`, name: `widget ${i}` }));
-    const page = withLibrary({ rows: [], border: null }, rows);
+    const page = withLibrary({ rows: [], border: null }, { rows, total: 26 });
     expect(page.rows).toHaveLength(26);
     // The cap is the page's: a longer payload never draws more than twenty rows.
     expect(homeRows(page)).toHaveLength(20);
+    // The indicator counts widgets, not rows on this screen.
+    expect(page.count).toBe(26);
+  });
+
+  it('takes the route\'s total for the capped library and falls back to the rows it got', () => {
+    expect(libraryFrom({ widgets: [{ id: 'a', name: 'agenda' }], total: 34 }).total).toBe(34);
+    expect(libraryFrom({ widgets: [{ id: 'a', name: 'agenda' }] }).total).toBe(1);
+    expect(libraryFrom({ widgets: [{ id: 'a', name: 'agenda' }], total: 0 }).total).toBe(1);
   });
 });
 
@@ -102,14 +112,14 @@ describe('a widget that is gone', () => {
     if (opened.kind !== 'gone') return;
     expect(opened.name).toBe('agenda');
     // The list was re-read, and the dead row is not on it.
-    expect(calls.saved).toBeGreaterThan(0);
+    expect(calls.home).toBeGreaterThan(0);
     expect(opened.home.rows.map((r) => r.id)).toEqual(['b']);
     expect(opened.home.border).toBe('b');
   });
 
   it('still drops the dead row when the refresh itself cannot land', async () => {
     const api: LibraryApi = {
-      saved: async () => { throw new Error('offline'); },
+      home: async () => { throw new Error('offline'); },
       send: async () => { throw new ApiError('/saved/a/send', 404, 'no_saved_widget'); },
     };
     const opened = await openBordered(api, home([{ id: 'a', name: 'agenda' }, { id: 'b', name: 'bins' }], 'a'));
@@ -131,7 +141,7 @@ describe('the library after a save', () => {
   it('is re-read, so a widget saved a moment ago is on the list when its widget closes', async () => {
     // The back end's library grows after the save; entering home asks for it again.
     let saved = [{ id: 'a', name: 'agenda' }];
-    const api = { saved: async () => ({ rows: saved }) };
+    const api = { home: async () => ({ widgets: saved, total: saved.length }) };
     const before = await loadHome(api, home([]));
     expect(before.rows.map((r) => r.id)).toEqual(['a']);
     saved = [...saved, { id: 'b', name: 'bins' }];
@@ -142,7 +152,7 @@ describe('the library after a save', () => {
   });
 
   it('keeps the border on a widget that was already there when the names change', async () => {
-    const api = { saved: async () => ({ rows: [{ id: 'a', name: 'zzz' }, { id: 'b', name: 'bins' }] }) };
+    const api = { home: async () => ({ widgets: [{ id: 'a', name: 'zzz' }, { id: 'b', name: 'bins' }], total: 2 }) };
     const state = home([{ id: 'a', name: 'agenda' }, { id: 'b', name: 'bins' }], 'a');
     const reloaded = await loadHome(api, state);
     expect(reloaded.border).toBe('a');

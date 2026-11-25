@@ -1,4 +1,4 @@
-import { SELECTED_COUNTER, type Action, type Gesture, type Widget } from './schema.js';
+import { LIMITS, SELECTED_COUNTER, type Action, type Gesture, type Widget } from './schema.js';
 
 /**
  * Lens design rules (LENS-6 section 3). The renderer and apps/lens read these
@@ -170,8 +170,8 @@ export const NO_MATCH_RESULT = `${GLYPHS.error.glyph} nothing here for that${HIN
  */
 export const HOME_TITLE = 'lens on demand';
 
-/** Saved widgets home draws, at most: the library's cap, so a long library still draws five rows. */
-export const HOME_LIBRARY_MAX = 20;
+/** Saved widgets home draws, at most: the row cap the home payload and the widget schema share. */
+export const HOME_LIBRARY_MAX = LIMITS.items;
 
 /** The state indicator when something is saved: the count, never a name (the rows say those). */
 export const HOME_STATE_SAVED = (count: number) => `${count} saved`;

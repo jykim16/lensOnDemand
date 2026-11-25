@@ -12,6 +12,9 @@ import { ApiError } from './net.js';
  */
 export type Home = HomeState;
 
+/** The library as the home route gives it: the rows it draws, and how many are saved in all. */
+export type Library = { rows: HomeRow[]; total: number };
+
 /**
  * A home payload the lens cannot read at all. It is thrown rather than answered with
  * an empty library, because an empty library and a broken route have to look different
@@ -20,14 +23,14 @@ export type Home = HomeState;
 export class LibraryPayloadError extends Error {}
 
 /**
- * The library out of a home payload: `{ id, name }` rows, whichever way the route
- * wraps them. A row without both is not a row, so it is dropped rather than drawn as
- * a blank line the wearer cannot press; a payload that carries rows and none of them
+ * The library out of `/api/lens/home`'s answer, `{ widgets: { id, name }[], total }`.
+ * A row without both fields is not a row, so it is dropped rather than drawn as a
+ * blank line the wearer cannot press; a payload that carries rows and none of them
  * mappable is a route whose shape moved, not a wearer with nothing saved.
  */
-export function libraryFrom(payload: unknown): HomeRow[] {
-  const wrapped = payload as { rows?: unknown; widgets?: unknown } | null;
-  const list = Array.isArray(payload) ? payload : wrapped?.rows ?? wrapped?.widgets;
+export function libraryFrom(payload: unknown): Library {
+  const wrapped = payload as { rows?: unknown; widgets?: unknown; total?: unknown } | null;
+  const list = Array.isArray(payload) ? payload : wrapped?.widgets ?? wrapped?.rows;
   if (!Array.isArray(list)) throw new LibraryPayloadError('the home route sent no list of saved widgets');
   const rows = list.flatMap((raw) => {
     const row = raw as { id?: unknown; name?: unknown } | null;
@@ -36,7 +39,8 @@ export function libraryFrom(payload: unknown): HomeRow[] {
     return id && name ? [{ id, name }] : [];
   });
   if (list.length && !rows.length) throw new LibraryPayloadError('the home rows are not { id, name }');
-  return rows;
+  const total = typeof wrapped?.total === 'number' && wrapped.total >= rows.length ? wrapped.total : rows.length;
+  return { rows, total };
 }
 
 /**
@@ -44,8 +48,8 @@ export function libraryFrom(payload: unknown): HomeRow[] {
  * refresh keeps it on the widget the wearer is looking at and a re-sorted or
  * renamed library cannot slide it onto a neighbour.
  */
-export function withLibrary(home: Home, rows: HomeRow[], remember: string | null = home.border): Home {
-  return anchorHome({ ...home, rows, order: undefined }, remember);
+export function withLibrary(home: Home, library: Library, remember: string | null = home.border): Home {
+  return anchorHome({ ...home, rows: library.rows, count: library.total, order: undefined }, remember);
 }
 
 /** The firmware moved its border: remember which widget it is on. */
@@ -56,13 +60,13 @@ export function moveBorder(home: Home, row: number): Home {
 
 /** The two routes home needs. The lens passes `api`; the tests pass a fake. */
 export type LibraryApi = {
-  saved: () => Promise<unknown>;
+  home: () => Promise<unknown>;
   send: (id: string) => Promise<{ widget: Widget | null; serverNow?: number }>;
 };
 
 /** Entering home: the library as the back end has it now, border kept where it was. */
-export async function loadHome(api: Pick<LibraryApi, 'saved'>, home: Home, remember?: string | null): Promise<Home> {
-  return withLibrary(home, libraryFrom(await api.saved()), remember ?? home.border);
+export async function loadHome(api: Pick<LibraryApi, 'home'>, home: Home, remember?: string | null): Promise<Home> {
+  return withLibrary(home, libraryFrom(await api.home()), remember ?? home.border);
 }
 
 export type Opened =
@@ -87,7 +91,8 @@ export async function openBordered(api: LibraryApi, home: Home): Promise<Opened>
       return { kind: 'failed', reason: e instanceof Error ? e.message : String(e) };
     }
     // The row goes whether or not the refresh lands, so it cannot be pressed twice.
-    const pruned = withLibrary(home, home.rows.filter((r) => r.id !== row.id));
+    const kept = home.rows.filter((r) => r.id !== row.id);
+    const pruned = withLibrary(home, { rows: kept, total: Math.max(kept.length, (home.count ?? home.rows.length) - 1) });
     try {
       return { kind: 'gone', home: await loadHome(api, pruned), name: row.name };
     } catch {

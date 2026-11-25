@@ -63,8 +63,8 @@ async function post<T>(path: string): Promise<{ ok: true; body: T } | { ok: fals
 
 export const api = {
   current: () => call<WidgetResponse>('/widget'),
-  /** The home payload: the saved library as `{ id, name }` rows, capped by the backend. */
-  saved: () => call<unknown>('/saved'),
+  /** The home payload: `{ widgets: { id, name }[], total }`, capped by the backend at 20 rows. */
+  home: () => call<unknown>('/home'),
   /** Launch a saved widget with no model call; a deleted id answers 404 with a reason. */
   send: (id: string) => call<WidgetResponse>(`/saved/${encodeURIComponent(id)}/send`, { method: 'POST' }),
   request: (text: string) => call<WidgetResponse>('/request', { method: 'POST', body: JSON.stringify({ text }) }),

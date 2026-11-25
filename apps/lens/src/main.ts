@@ -374,15 +374,16 @@ async function accept(r: WidgetResponse) {
   // instant, and a backend that has not cleared its current widget yet must not pull
   // it back onto the lens.
   if (!takesFrame(widget, r.widget, closedId)) return;
-  // A held state ends with the work it described; a flash about this widget stays
-  // readable even when the answer arrives a beat later (an error frame and the
-  // action's own response race each other).
   // A confirm prompt and an open panel belong to the widget that had them: a new one on
   // glass must not inherit "tap again to reset", and the overlay closes with it.
-  if (r.widget?.id !== widget?.id) {
-    hints.clear(); clearEcho(); closedId = null; pendingConfirm = null; closeSidebarState();
-  } else hints.release();
+  const changed = r.widget?.id !== widget?.id;
+  if (changed) { clearEcho(); closedId = null; pendingConfirm = null; closeSidebarState(); }
+  // The page is drawn before the band is touched, so the state channel never paints the
+  // page being replaced: a held state ends with the work it described, and a flash about
+  // this widget stays readable when the answer arrives a beat later (an error frame and
+  // the action's own response race each other).
   await draw(r.widget);
+  if (changed) hints.clear(); else hints.release();
   // The page for the new widget is on glass, so a gesture made while it was on its way
   // can be delivered now: routed afresh against the widget the wearer can see.
   held.deliver((gesture) => void onInput({ kind: 'gesture', gesture }));
