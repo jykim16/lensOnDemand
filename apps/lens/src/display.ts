@@ -99,11 +99,12 @@ export class EvenDisplay implements Display {
       return;
     }
     const ev = e.listEvent ?? e.textEvent ?? e.sysEvent;
-    if (!ev) return;
+    if (!ev) return logUnknown(e);
     // CLICK_EVENT is 0, and protobuf JSON drops zero values, so a missing eventType
-    // is a press on a list/text event, or on a sysEvent that names its touch source
-    // (the simulator sends a plain press as `{ sysEvent: { eventSource: 1 } }`).
-    const type = ev.eventType ?? (e.sysEvent && e.sysEvent.eventSource == null ? undefined : OsEventTypeList.CLICK_EVENT);
+    // is a press, unless a sysEvent carries some other payload. The simulator sends a
+    // text-body press as `{ sysEvent: { eventSource: 1 } }`.
+    const otherPayload = ev === e.sysEvent && (e.sysEvent.imuData != null || e.sysEvent.systemExitReasonCode != null);
+    const type = ev.eventType ?? (otherPayload ? undefined : OsEventTypeList.CLICK_EVENT);
     const selected = e.listEvent?.currentSelectItemIndex;
     switch (type) {
       case OsEventTypeList.CLICK_EVENT:
@@ -126,9 +127,13 @@ export class EvenDisplay implements Display {
       case OsEventTypeList.FOREGROUND_ENTER_EVENT:
         return this.emit({ kind: 'foreground' });
       default:
-        return;
+        return logUnknown(e);
     }
   }
+}
+
+function logUnknown(e: EvenHubEvent) {
+  if (import.meta.env.DEV) console.debug('unhandled lens event', JSON.stringify(e));
 }
 
 // ---------------- plain browser: a DOM stand-in for the lens ----------------
