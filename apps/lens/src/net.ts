@@ -45,7 +45,11 @@ export type Down =
 export class LensSocket {
   private ws: WebSocket | null = null;
   private retry = 500;
-  constructor(private onMessage: (m: Down) => void) {}
+  /** onClose fires on every dropped connection, so the lens can say it is offline on glass. */
+  constructor(
+    private onMessage: (m: Down) => void,
+    private hooks: { onOpen?: () => void; onClose?: () => void } = {},
+  ) {}
 
   connect() {
     const url = new URL(`${apiBase()}/api/lens/ws`);
@@ -53,10 +57,11 @@ export class LensSocket {
     url.searchParams.set('t', deviceToken());
     const ws = new WebSocket(url);
     ws.binaryType = 'arraybuffer';
-    ws.onopen = () => { this.retry = 500; };
+    ws.onopen = () => { this.retry = 500; this.hooks.onOpen?.(); };
     ws.onmessage = (ev) => { try { this.onMessage(JSON.parse(ev.data)); } catch { /* ignore */ } };
     ws.onclose = () => {
       this.ws = null;
+      this.hooks.onClose?.();
       setTimeout(() => this.connect(), this.retry);
       this.retry = Math.min(this.retry * 2, 10_000);
     };
