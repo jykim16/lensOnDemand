@@ -169,13 +169,37 @@ export function centre(line: string, width = INNER_W): string {
   return ' '.repeat(pad) + line;
 }
 
-/** Title on the left, status flush right, with the gap measured in pixels. */
-export function titleText(title: string, status = '', width = INNER_W): string {
-  if (!status) return fitWords(title, width);
-  const right = fitWords(status, Math.floor(width / 2));
-  const left = fitWords(title, Math.max(0, width - getTextWidth(right) - SPACE_PX));
-  const pad = Math.max(1, Math.floor((width - getTextWidth(left) - getTextWidth(right)) / SPACE_PX));
-  return left + ' '.repeat(pad) + right;
+/**
+ * One band line: text on the left, an indicator flush right. The gap is measured in
+ * pixels, never written as a fixed column, and the left text is fitted to the room the
+ * indicator leaves, so a long name or a long hint can never push the indicator off.
+ */
+function bandLine(left: string, right: string, width = INNER_W): string {
+  const rightW = getTextWidth(right);
+  const text = fitWords(left, Math.max(0, width - rightW - SPACE_PX));
+  // The gap is written in whole spaces, so it is rounded down and then walked back
+  // until the line really fits: a space is 5 px and the band is a fixed 568.
+  let pad = Math.max(1, Math.floor((width - getTextWidth(text) - rightW) / SPACE_PX));
+  while (pad > 1 && getTextWidth(text + ' '.repeat(pad) + right) > width) pad--;
+  return text + ' '.repeat(pad) + right;
+}
+
+/**
+ * How much of the title band the state indicator may take (glasses-interaction.md §1).
+ * The cap is why an indicator never crowds the name off the band, and why the name is
+ * the thing that truncates when the two cannot both fit.
+ */
+export const INDICATOR_MAX_PX = Math.floor(INNER_W * 0.4);
+
+/**
+ * Title on the left, one state indicator flush right. The indicator stays whole — a
+ * partial number is a lie and a partial name is not — so the name truncates at a word
+ * boundary first, and the indicator itself is only fitted when it alone exceeds the cap.
+ */
+export function titleText(title: string, indicator = '', width = INNER_W): string {
+  if (!indicator) return fitWords(title, width);
+  const right = fitWords(indicator, Math.min(INDICATOR_MAX_PX, Math.floor(width * 0.4)));
+  return bandLine(title, right, width);
 }
 
 export function fmtClock(totalSec: number): string {
@@ -296,6 +320,38 @@ export function usesListBody(w: Widget): boolean {
 /** Rows a selection points at: a widget's items, or a scoreboard's players. */
 export function selectionRows(w: Widget): number {
   return w.type === 'counter' ? (w.counters?.length ?? 0) : (w.items?.length ?? 0);
+}
+
+/**
+ * Which way the content continues past the current view: `[above, below]`. A list
+ * scrolls only as far as it must to keep the border on screen, so its window starts
+ * where the firmware would have to put it. A reader moves one page at a time.
+ */
+function overflow(w: Widget): [boolean, boolean] {
+  if (usesListBody(w)) {
+    const total = itemOrder(w).length;
+    const rows = listRows();
+    if (total <= rows) return [false, false];
+    const border = itemRow(w, w.selected ?? 0);
+    const start = Math.min(Math.max(0, border - (rows - 1)), total - rows);
+    return [start > 0, start + rows < total];
+  }
+  if (w.type === 'reader') {
+    const pages = readerPages(w).length;
+    const page = Math.min(pages - 1, Math.max(0, w.page ?? 0));
+    return [page > 0, page < pages - 1];
+  }
+  return [false, false];
+}
+
+/**
+ * The page indicator at the bottom right of the hint band (glasses-interaction.md §1):
+ * `▲` for content above, `▼` for content below, `▲ ▼` for both, nothing when the whole
+ * widget fits. It describes scroll position, not pages, and it never animates.
+ */
+export function pageIndicator(w: Widget): string {
+  const [above, below] = overflow(w);
+  return [above ? glyphFor('triUp') : '', below ? glyphFor('triDown') : ''].filter(Boolean).join(' ');
 }
 
 /**
@@ -423,12 +479,41 @@ export function readerPages(w: Widget): string[] {
   return pages.length ? pages : [''];
 }
 
-/** What the title band's status slot shows: where you are in a list or page, or timer state. */
-export function titleStatus(w: Widget, now = Date.now(), clockOffsetMs = 0): string {
+/**
+ * Something happening to the whole widget right now. It outranks any count, because a
+ * paused timer's total or a finished page's number would describe the wrong moment.
+ */
+function sessionState(w: Widget, now: number, clockOffsetMs: number): string {
+  if (w.type !== 'countdown' || !w.countdown) return '';
+  if (w.countdown.paused) return 'paused';
+  return remainingSec(w, now, clockOffsetMs) > 0.5 ? '' : "time's up";
+}
+
+/** A leader's name and score, or nothing when nobody leads: a tie names nobody. */
+function leaderOf(entries: { label: string; value?: number }[]): string {
+  const scored = entries.filter((e) => e.value != null);
+  if (!scored.length) return '';
+  const top = Math.max(...scored.map((e) => e.value!));
+  const at = scored.filter((e) => e.value === top);
+  if (at.length !== 1) return '';
+  const score = String(top);
+  const name = fitWords(at[0]!.label, Math.max(0, INDICATOR_MAX_PX - getTextWidth(score) - SPACE_PX));
+  return name ? `${name} ${score}` : score;
+}
+
+/**
+ * The title band's one state indicator (glasses-interaction.md §1): the widget's own
+ * session state first, else a value computed across all its items, else a value read
+ * off the bordered row. It is data, never a label for the input, and it never repeats
+ * what the body already says in full — a running countdown's time is the body, so an
+ * idle countdown shows nothing up here.
+ */
+export function stateIndicator(w: Widget, now = Date.now(), clockOffsetMs = 0): string {
+  const session = sessionState(w, now, clockOffsetMs);
+  if (session) return session;
   switch (w.type) {
     case 'countdown':
-      if (w.countdown?.paused) return 'paused';
-      return remainingSec(w, now, clockOffsetMs) > 0.5 ? '' : "time's up";
+      return '';
     case 'checklist': {
       const items = w.items ?? [];
       return items.length ? `${items.filter((i) => i.done).length}/${items.length}` : '';
@@ -436,6 +521,15 @@ export function titleStatus(w: Widget, now = Date.now(), clockOffsetMs = 0): str
     case 'reader': {
       const pages = readerPages(w);
       return `${Math.min(pages.length, Math.max(0, w.page ?? 0) + 1)}/${pages.length}`;
+    }
+    case 'counter':
+      return leaderOf((w.counters ?? []).map((c) => ({ label: c.label, value: c.value })));
+    case 'list': {
+      // A scored list is a scoreboard, so the leader is the value worth a glance; a
+      // plain list carries no tag of its own, so the border's place in it is the value.
+      const items = w.items ?? [];
+      if (isScoredList(w)) return leaderOf(items.map((it) => ({ label: it.label, value: it.value })));
+      return items.length ? `${Math.min(items.length, itemRow(w, w.selected ?? 0) + 1)}/${items.length}` : '';
     }
     default:
       return '';
@@ -464,9 +558,9 @@ export function bodyText(w: Widget, now = Date.now(), clockOffsetMs = 0, opts: P
 }
 
 /** A confirm prompt names what the action will do: "tap again to archive  ·  2× cancel". */
-export function confirmHint(label: string): string {
+export function confirmHint(label: string, width = INNER_W): string {
   const verb = label.trim().toLowerCase() || 'do that';
-  return fitWords(`${glyphFor('press')} again to ${verb}${HINT_SEPARATOR}${glyphFor('doublePress')} cancel`, INNER_W);
+  return fitWords(`${glyphFor('press')} again to ${verb}${HINT_SEPARATOR}${glyphFor('doublePress')} cancel`, width);
 }
 
 /** An action with nothing to act on gets no hint: an undo with no history would advertise a no-op. */
@@ -486,16 +580,29 @@ function showsHint(action: Action, w: Widget, now: number, clockOffsetMs: number
  * widget's state (lens-style hintVerb), so a paused timer says resume. A widget
  * with nothing bound falls back to the one gesture that always works: hold to ask.
  */
-export function hintText(w: Widget, opts: PageOptions = {}, now = Date.now(), clockOffsetMs = 0): string {
-  if (opts.confirm) return confirmHint(opts.confirm);
+export function hintText(w: Widget, opts: PageOptions = {}, now = Date.now(), clockOffsetMs = 0, width = INNER_W): string {
+  if (opts.confirm) return confirmHint(opts.confirm, width);
   const bound = withDefaults(w).bindings;
   const pairs = HINT_ORDER
     .filter((g) => bound[g] && showsHint(bound[g]!, w, now, clockOffsetMs))
     .map((g) => `${glyphFor(GESTURE_GLYPH[g])} ${hintVerb(bound[g]!, w)}`);
-  if (!pairs.length) return `${glyphFor('hold')} ask`;
+  if (!pairs.length) return fitWords(`${glyphFor('hold')} ask`, width);
   pairs.length = Math.min(pairs.length, MAX_HINT_PAIRS);
-  while (pairs.length > 1 && getTextWidth(pairs.join(HINT_SEPARATOR)) > INNER_W) pairs.pop();
-  return pairs.join(HINT_SEPARATOR);
+  while (pairs.length > 1 && getTextWidth(pairs.join(HINT_SEPARATOR)) > width) pairs.pop();
+  return fitWords(pairs.join(HINT_SEPARATOR), width);
+}
+
+/**
+ * The whole hint band (glasses-interaction.md §1): the gesture verbs, or a transient
+ * line, on the left, and the page indicator flush right. The verbs are fitted to the
+ * room the indicator's gutter leaves, and whole pairs are dropped rather than cut, so
+ * an indicator can never push a hint off the band or leave a verb half-written.
+ */
+export function hintBand(w: Widget, opts: PageOptions = {}, now = Date.now(), clockOffsetMs = 0): string {
+  const indicator = pageIndicator(w);
+  if (!indicator) return hintText(w, opts, now, clockOffsetMs);
+  const room = Math.max(0, INNER_W - getTextWidth(indicator) - SPACE_PX);
+  return bandLine(hintText(w, opts, now, clockOffsetMs, room), indicator);
 }
 
 /** Width one list row gives its text: the container inset plus the firmware's row inset. */
@@ -564,7 +671,7 @@ function listLabels(w: Widget): string[] {
 export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts: PageOptions = {}): LensPage {
   const usesList = usesListBody(w);
   const imageDigits = !usesList && usesImageDigits(w, opts);
-  const status = opts.status ?? titleStatus(w, now, clockOffsetMs);
+  const status = opts.status ?? stateIndicator(w, now, clockOffsetMs);
   const title: TextBox = {
     xPosition: 0, yPosition: BANDS.title.y, width: CANVAS.width, height: BANDS.title.height,
     containerID: IDS.title, containerName: NAMES.title,
@@ -573,7 +680,7 @@ export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts:
   };
   const hint: TextBox = {
     xPosition: 0, yPosition: BANDS.hint.y, width: CANVAS.width, height: BANDS.hint.height,
-    containerID: IDS.hint, containerName: NAMES.hint, content: fitWords(hintText(w, opts, now, clockOffsetMs), INNER_W),
+    containerID: IDS.hint, containerName: NAMES.hint, content: hintBand(w, opts, now, clockOffsetMs),
     textColor: BRIGHTNESS.chrome, isEventCapture: 0, paddingLength: PAD,
   };
   const page: LensPage = {

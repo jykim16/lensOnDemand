@@ -1,7 +1,7 @@
 import {
-  applyOp, bodyText, BRIGHTNESS, digitMinutes, fitWords, hintText, hintVerb, homeHint, IDS, INNER_W, isLifecycle,
+  applyOp, bodyText, BRIGHTNESS, digitMinutes, fitWords, hintBand, hintVerb, homeHint, IDS, INNER_W, isLifecycle,
   LIFECYCLE_REPORT_MS, minuteFrame, pulseBrightness, remainingSec, renderPage, rowToItem, SAVE_REFUSAL,
-  TIMES_UP_PULSE, titleStatus, titleText, usesListBody, type Action, type MenuRow, type PageOptions, type Widget,
+  TIMES_UP_PULSE, stateIndicator, titleText, usesListBody, type Action, type MenuRow, type PageOptions, type Widget,
 } from '@lod/widget-spec';
 import { EvenDisplay, IMAGE_BUDGET_MS, PreviewDisplay, type Display, type LensInput } from './display.js';
 import {
@@ -143,7 +143,7 @@ async function draw(w: Widget | null) {
   // widget's shape, and a timer that starts or stops drawing digits (time's up, a
   // fallback) needs a rebuild rather than a text upgrade.
   const key = `${w ? 'widget' : 'home'}:${shown.id}:${shown.type}:${shown.items?.length ?? 0}:${shown.page ?? 0}:`
-    + `${shown.menu?.length ?? 0}:${opts.status ?? titleStatus(page, now, clockOffset)}:${digits ? 'img' : 'txt'}`;
+    + `${shown.menu?.length ?? 0}:${opts.status ?? stateIndicator(page, now, clockOffset)}:${digits ? 'img' : 'txt'}`;
   if (key !== shownKey || usesListBody(shown)) {
     shownKey = key;
     // The lens is a black box once it is on glass, so a dev build says what page it
@@ -449,9 +449,11 @@ async function onInput(i: LensInput) {
   if (!widget) return; // home: nothing to move, nothing bound
   if (i.kind === 'select') {
     // Scrolling moves the border, not the anchor: the order on glass must not shuffle
-    // under the wearer, but the hint names whatever row the border is on now.
+    // under the wearer, but both bands name whatever row the border is on now — the
+    // hint its verbs, the title its state indicator — so they cannot disagree about
+    // which row the wearer is on.
     row = i.selected;
-    hints.refresh();
+    void refreshBands();
     return;
   }
 
@@ -535,6 +537,17 @@ async function send(body: SendBody, at = selected) {
   }
 }
 
+/**
+ * Repaint both bands for the row the border is on, without rebuilding the page: the
+ * hint its verbs and the title its one state indicator (glasses-interaction.md §1).
+ */
+async function refreshBands() {
+  if (!widget) return;
+  const at = { ...widget, selected: onGlass() };
+  await display.setText(IDS.title, titleText(at.title, stateIndicator(at, Date.now(), clockOffset)));
+  hints.refresh();
+}
+
 async function startListening() {
   if (listening) return;
   listening = true;
@@ -612,7 +625,7 @@ async function main() {
     // checks or unchecks, and paused decides pause vs resume. Home has its own hint,
     // the only one that names menu press.
     () => (widget
-      ? hintText(
+      ? hintBand(
         { ...widget, selected: onGlass() },
         { confirm: pendingConfirm?.label ?? null },
         Date.now(), clockOffset,

@@ -42,6 +42,16 @@ export const GLYPHS = {
   press: { glyph: 'tap', ascii: 'tap' },
   swipeUp: { glyph: '↑', ascii: 'up' },
   swipeDown: { glyph: '↓', ascii: 'dn' },
+  /**
+   * The page indicator's triangles (glasses-interaction.md §1). Measured in the Even
+   * Hub simulator 0.9.5 and in @evenrealities/pretext 0.1.4: the font has both, with a
+   * 20 px advance each against 4 px for a codepoint it lacks, and the simulator draws
+   * them as filled triangles rather than its placeholder box. That is evidence, not
+   * proof — the simulator re-implements font rendering — so the ASCII fallbacks stay
+   * beside them, and a glass-side surprise is this table's edit, not the renderer's.
+   */
+  triUp: { glyph: '▲', ascii: '^' },
+  triDown: { glyph: '▼', ascii: 'v' },
   doublePress: { glyph: '2×', ascii: '2x' },
   hold: { glyph: 'hold', ascii: 'hold' },
   done: { glyph: '●', ascii: '[x]' },

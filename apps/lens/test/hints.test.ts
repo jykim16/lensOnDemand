@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BRIGHTNESS, centre, fitWords, glyphFor, hintText, INNER_W, titleStatus } from '@lod/widget-spec';
+import { BRIGHTNESS, centre, fitWords, glyphFor, hintText, INNER_W, stateIndicator } from '@lod/widget-spec';
 import { ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, idleBody, idleWidget, type Hint } from '../src/hints.js';
 
 const CHECKLIST = {
@@ -95,7 +95,7 @@ describe('base hint', () => {
   });
 
   it('leaves the title band to the renderer, status slot and all', () => {
-    expect(titleStatus(CHECKLIST)).toBe('0/2');
+    expect(stateIndicator(CHECKLIST)).toBe('0/2');
     expect(hintText(CHECKLIST)).not.toContain('0/2');
   });
 });
