@@ -4,7 +4,7 @@ import {
   TextContainerProperty, TextContainerUpgrade, waitForEvenAppBridge,
   type EvenAppBridge, type EvenHubEvent,
 } from '@evenrealities/even_hub_sdk';
-import { IDS, type LensPage } from '@lod/widget-spec';
+import { drawLensPage, IDS, type LensPage } from '@lod/widget-spec';
 import type { Gesture } from '@lod/widget-spec';
 
 /** Normalized input from the glasses (or the browser preview). */
@@ -197,17 +197,6 @@ export class PreviewDisplay implements Display {
   private emit(i: LensInput) { for (const cb of this.inputCbs) cb(i); }
   private draw() {
     if (!this.page) return;
-    const shade = (c?: number) => `rgba(60,255,60,${0.3 + 0.175 * (c ?? 4)})`;
-    const html: string[] = [];
-    for (const t of this.page.textObject) {
-      html.push(`<div class="band" style="top:${t.yPosition}px;height:${t.height}px;color:${shade(t.textColor)}">${esc(t.content)}</div>`);
-    }
-    for (const l of this.page.listObject ?? []) {
-      const rows = l.itemContainer.itemName.map((n, i) => `<div class="${i === this.selected ? 'sel' : ''}">${esc(n)}</div>`).join('');
-      html.push(`<div class="band" style="top:${l.yPosition}px;height:${l.height}px">${rows}</div>`);
-    }
-    this.el.innerHTML = html.join('');
+    drawLensPage(this.page, this.el, 1, this.selected);
   }
 }
-
-const esc = (s: string) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!);

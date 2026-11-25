@@ -14,6 +14,29 @@ export type Brightness = (typeof BRIGHTNESS)[keyof typeof BRIGHTNESS];
 /** Whole rows the body may hold; never render a partial row. */
 export const MAX_BODY_ROWS = 6;
 
+/**
+ * The green a lens pixel shows for each brightness level, read off the
+ * simulator's framebuffer (v0.9.5 exports a constant green with the level in
+ * alpha: 255 / 230 / 197 / 179 over black). Previews and mocks draw these
+ * instead of inventing their own greens, so a preview frame can be compared
+ * with a glass frame pixel for pixel.
+ */
+export const LENS_GREEN: Record<Brightness, string> = {
+  4: '#00ff00',
+  3: '#00e600',
+  2: '#00c500',
+  1: '#00b300',
+  0: '#000000',
+};
+
+/** Non-selected list rows: the firmware dims them to a fixed level (alpha 131), whatever textColor they carry. */
+export const LENS_DIM_GREEN = '#008300';
+
+export function greenFor(level: number | undefined): string {
+  const clamped = Math.min(BRIGHTNESS.focal, Math.max(BRIGHTNESS.off, Math.round(level ?? BRIGHTNESS.content)));
+  return LENS_GREEN[clamped as Brightness];
+}
+
 /** Glyphs the G2 font renders, with the ASCII word to use where a glyph can't go. */
 export const GLYPHS = {
   press: { glyph: 'tap', ascii: 'tap' },
