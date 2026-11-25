@@ -1,8 +1,8 @@
 import { getTextWidth } from '@evenrealities/pretext';
 import { describe, expect, it } from 'vitest';
 import {
-  AgentOutputSchema, applyOp, BRIGHTNESS, GLYPHS, hintVerb, TIMES_UP_PULSE, fillParams, INNER_W, matchSaved, renderPage,
-  toWidget, withDefaults, WidgetSchema,
+  AgentOutputSchema, applyOp, BRIGHTNESS, GLYPHS, hintVerb, isScoredList, TIMES_UP_PULSE, fillParams, INNER_W, matchSaved,
+  renderPage, rowToItem, toWidget, withDefaults, WidgetSchema, withSelection,
   type SavedWidget, type Widget,
 } from './index.js';
 
@@ -126,6 +126,35 @@ describe('scored lists', () => {
       expect(getTextWidth(row)).toBeLessThanOrEqual(INNER_W - 16);
     }
     expect(renderPage(w).textObject.find((t) => t.containerName === 'hint')?.content).toBe('tap +1  ·  2× -1');
+  });
+
+  it('draws the scored row on row 1, where the firmware puts its border back', () => {
+    // Swipe to Cleo, tap: the rebuild puts the border on row 1, so Cleo has to be the
+    // row drawn there or the wearer watches the board jump back to Ana.
+    const once = applyOp({ ...four(), selected: 2 }, { op: 'item.add', delta: 1 }).widget!;
+    expect(once.items?.map((it) => it.value)).toEqual([0, 0, 1, 0]);
+    const page = renderPage(once);
+    expect(page.itemOrder).toEqual([2, 3, 0, 1]);
+    expect(page.listObject![0]!.itemContainer.itemName).toEqual(['Cleo   1', 'Dev  0', 'Ana  0', 'Ben  0']);
+    expect(rowToItem(once, 0)).toBe(2);
+  });
+
+  it('takes the second tap back off the row the border came back on, not the first player', () => {
+    const scored = applyOp({ ...four(), selected: 2 }, { op: 'item.add', delta: 1 }).widget!;
+    // The lens reads the border row and sends the item index back for the double tap.
+    const border = rowToItem(scored, 0);
+    const back = applyOp(withSelection(scored, border), { op: 'item.add', delta: -1 }).widget!;
+    expect(back.items?.map((it) => it.value)).toEqual([0, 0, 0, 0]);
+    expect(withSelection(scored, border).selected).toBe(2);
+  });
+
+  it('leaves an unscored list in the order it was given', () => {
+    const inbox = withDefaults(WidgetSchema.parse({
+      id: 'ib', type: 'list', title: 'Inbox', bindings: {}, selected: 1,
+      items: [{ id: 'i0', label: 'Priya: invoice' }, { id: 'i1', label: 'Sam: standup' }],
+    }));
+    expect(renderPage(inbox).itemOrder).toEqual([0, 1]);
+    expect(isScoredList(inbox)).toBe(false);
   });
 
   it('keeps a label at the 63-byte cap inside the row and still shows its score', () => {

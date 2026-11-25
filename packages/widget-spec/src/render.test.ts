@@ -201,21 +201,34 @@ describe('timer', () => {
     expect(text.textObject[1]!.content).toContain('06:00');
     const long = widget({ id: 'l', type: 'countdown', title: 'broth', countdown: { endsAt: '2026-11-25T13:30:00Z', durationSec: 7200 } });
     expect(renderPage(long, now).imageObject).toBeUndefined();
-    expect(usesImageDigits(long, now)).toBe(false);
+    expect(usesImageDigits(long)).toBe(false);
   });
 
-  it("stops drawing digits at all once time is up: that state is the pulse", () => {
+  it('holds the hero digits at 00 through time\'s up instead of shrinking to a text clock', () => {
     const up = widget({ id: 'u', type: 'countdown', title: 'tea', countdown: { endsAt: '2026-11-25T11:59:00Z', durationSec: 600 } });
-    expect(usesImageDigits(up, now)).toBe(false);
+    expect(usesImageDigits(up)).toBe(true);
     const page = renderPage(up, now);
-    expect(page.imageObject).toBeUndefined();
-    expect(page.textObject[1]!.content).toContain('00:00');
+    expect(page.containerTotalNum).toBe(4);
+    expect(page.imageObject?.[0]?.data).toEqual(minuteFrame(0));
+    const body = bodyText(up, now).split('\n');
+    expect(body).toHaveLength(2);
+    expect(body[0]!.trim()).toBe(':00');
+    expect(body[1]!.trim()).toBe(progressRail(0, 600));
     expect(titleStatus(up, now)).toBe("time's up");
+  });
+
+  it("offers only what still works once time is up: adding a minute or cancelling", () => {
+    const up = widget({ id: 'u', type: 'countdown', title: 'tea', countdown: { endsAt: '2026-11-25T11:59:00Z', durationSec: 600 } });
+    expect(hintText(up, {}, now, 0)).toBe(`↑ +1m${HINT_SEPARATOR}2× cancel`);
+    expect(renderPage(up, now).textObject.find((t) => t.containerName === 'hint')?.content).toBe(`↑ +1m${HINT_SEPARATOR}2× cancel`);
+    // A timer still running keeps all three, and so does a paused one at zero.
+    const running = widget({ id: 't', type: 'countdown', title: 'pasta', countdown: { endsAt: '2026-11-25T12:08:42Z', durationSec: 720 } });
+    expect(hintText(running, {}, now, 0)).toBe(`tap pause${HINT_SEPARATOR}↑ +1m${HINT_SEPARATOR}2× cancel`);
   });
 
   it('keeps the digits while paused and names the state in the title status', () => {
     const paused = widget({ id: 'p', type: 'countdown', title: 'tea', countdown: { endsAt: '2026-11-25T12:00:00Z', durationSec: 600, paused: { remainingSec: 394 } } });
-    expect(usesImageDigits(paused, now)).toBe(true);
+    expect(usesImageDigits(paused)).toBe(true);
     expect(renderPage(paused, now).imageObject?.[0]?.data).toEqual(minuteFrame(6));
     expect(titleStatus(paused, now)).toBe('paused');
     expect(renderPage(paused, now).textObject[0]!.content).toMatch(/tea +paused$/);

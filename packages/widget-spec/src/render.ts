@@ -158,13 +158,13 @@ export function fmtClock(totalSec: number): string {
 
 /**
  * Does this countdown draw its minutes as hero digits? Not when the caller asked
- * for text, not for a timer too long to say in two digits, and not once time is
- * up: that state is the pulse, and a pulse needs text it can flash.
+ * for text, and not for a timer too long to say in two digits. Time's up keeps
+ * them: 00 in the 96 px frame with the seconds and the rail under it, instead of
+ * shrinking the whole clock to one 27 px text line.
  */
-export function usesImageDigits(w: Widget, now = Date.now(), clockOffsetMs = 0, opts: PageOptions = {}): boolean {
+export function usesImageDigits(w: Widget, opts: PageOptions = {}): boolean {
   if (w.type !== 'countdown' || opts.digits === 'text') return false;
-  if ((w.countdown?.durationSec ?? 0) > IMAGE_MAX_SEC) return false;
-  return remainingSec(w, now, clockOffsetMs) > 0.5;
+  return (w.countdown?.durationSec ?? 0) <= IMAGE_MAX_SEC;
 }
 
 /** The image frame's word: the minutes left, two digits, as the frame's glyphs. */
@@ -193,20 +193,30 @@ export function progressRail(leftSec: number, durationSec: number): string {
 }
 
 /**
+ * A list whose rows carry scores is a scoreboard: a tap moves the value on the row
+ * the wearer is on (defaults.ts binds item.add), so its rows keep the scored row on
+ * the border the way a counter board's do.
+ */
+export function isScoredList(w: Widget): boolean {
+  return w.type === 'list' && !!w.items?.some((it) => it.value != null);
+}
+
+/**
  * Display order of a checklist. The list anchors on the item the wearer is on
  * (widget.selected, an index in widget.items): row 1 is the next open item after
  * it, the rest of the open items follow, and done items come last, starting with
  * the one just finished. So the firmware's selection border lands on the next
- * thing to do and nothing looks lost when a row is ticked. Lists keep their order.
+ * thing to do and nothing looks lost when a row is ticked. Plain lists keep their
+ * order; a scored list is a scoreboard and follows counterOrder's rule instead.
  *
  * `selected` is an item index, not a row: main.ts maps the firmware's row through
  * rowToItem() on the way in and is stored back as an item index.
  */
 export function itemOrder(w: Widget): number[] {
-  // A scoreboard list keeps its selected player on row 1.
   if (w.type === 'counter') return counterOrder(w);
   const items = w.items ?? [];
   const indexes = items.map((_, i) => i);
+  if (isScoredList(w)) return scoreboardOrder(items.length, w.selected ?? 0);
   if (w.type !== 'checklist' || !items.length) return indexes;
   const anchor = Math.min(items.length - 1, Math.max(0, w.selected ?? 0));
   const open = indexes.filter((i) => !items[i]?.done);
@@ -287,16 +297,22 @@ export function counterListRows(w: Widget): string[] {
 }
 
 /**
- * Display order of a scoreboard list: the selected player is row 1, the rest
- * follow in the order they were given. The firmware puts the selection border on
- * row 1 and 0.0.16 has no call to move it, so a rebuilt list would otherwise
- * jump back to the first player after every point and the border would disagree
- * with the hint. Everyone else keeps their cyclic order rather than reshuffling.
+ * Display order of a scoreboard's rows: the selected row is row 1, the rest follow
+ * in the order they were given. The firmware puts the selection border on row 1 and
+ * 0.0.16 has no call to move it, so a rebuilt list would otherwise jump back to the
+ * first row after every point and the border would disagree with the hint. Everyone
+ * else keeps their cyclic order rather than reshuffling.
  */
 export function counterOrder(w: Widget): number[] {
-  const n = w.counters?.length ?? 0;
-  const sel = Math.min(n - 1, Math.max(0, w.selected ?? 0));
-  return [...Array(n).keys()].slice(sel).concat([...Array(n).keys()].slice(0, sel));
+  return scoreboardOrder(w.counters?.length ?? 0, w.selected ?? 0);
+}
+
+/** Rows in scoreboard order: the selected one first, then the rest cyclically. */
+function scoreboardOrder(count: number, selected: number): number[] {
+  const indexes = [...Array(count).keys()];
+  if (!count) return indexes;
+  const at = Math.min(count - 1, Math.max(0, selected));
+  return [...indexes.slice(at), ...indexes.slice(0, at)];
 }
 
 /** valueRight is where every score's right edge sits; labelPx is the name's budget. */
@@ -403,7 +419,7 @@ export function bodyText(w: Widget, now = Date.now(), clockOffsetMs = 0, opts: P
       const rail = progressRail(left, w.countdown?.durationSec ?? 0);
       // With the minutes in the image above, the band only carries the seconds:
       // the rail keeps its 24 cells and both lines stay in the digits' column.
-      if (usesImageDigits(w, now, clockOffsetMs, opts)) return centre(secondsText(left)) + '\n' + centre(rail);
+      if (usesImageDigits(w, opts)) return centre(secondsText(left)) + '\n' + centre(rail);
       return '\n'.repeat(bodyRows() - 3) + centre(fmtClock(left)) + '\n' + centre(rail);
     }
     case 'counter':
@@ -424,8 +440,14 @@ export function confirmHint(label: string): string {
 }
 
 /** An action with nothing to act on gets no hint: an undo with no history would advertise a no-op. */
-function showsHint(action: Action, w: Widget): boolean {
-  return action.op !== 'counter.undo' || !!w.undo?.length;
+function showsHint(action: Action, w: Widget, now: number, clockOffsetMs: number): boolean {
+  if (action.op === 'counter.undo') return !!w.undo?.length;
+  // Nor does pausing a timer that has already run out: what is left then is adding
+  // a minute or cancelling, and the band should name only what the press would do.
+  if (action.op === 'timer.pause' || action.op === 'timer.resume') {
+    return !!w.countdown?.paused || remainingSec(w, now, clockOffsetMs) > 0.5;
+  }
+  return true;
 }
 
 /**
@@ -434,11 +456,11 @@ function showsHint(action: Action, w: Widget): boolean {
  * widget's state (lens-style hintVerb), so a paused timer says resume. A widget
  * with nothing bound falls back to the one gesture that always works: hold to ask.
  */
-export function hintText(w: Widget, opts: PageOptions = {}): string {
+export function hintText(w: Widget, opts: PageOptions = {}, now = Date.now(), clockOffsetMs = 0): string {
   if (opts.confirm) return confirmHint(opts.confirm);
   const bound = withDefaults(w).bindings;
   const pairs = HINT_ORDER
-    .filter((g) => bound[g] && showsHint(bound[g]!, w))
+    .filter((g) => bound[g] && showsHint(bound[g]!, w, now, clockOffsetMs))
     .map((g) => `${glyphFor(GESTURE_GLYPH[g])} ${hintVerb(bound[g]!, w)}`);
   if (!pairs.length) return `${glyphFor('hold')} ask`;
   pairs.length = Math.min(pairs.length, MAX_HINT_PAIRS);
@@ -511,7 +533,7 @@ function listLabels(w: Widget): string[] {
 
 export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts: PageOptions = {}): LensPage {
   const usesList = usesListBody(w);
-  const imageDigits = !usesList && usesImageDigits(w, now, clockOffsetMs, opts);
+  const imageDigits = !usesList && usesImageDigits(w, opts);
   const status = opts.status ?? titleStatus(w, now, clockOffsetMs);
   const title: TextBox = {
     xPosition: 0, yPosition: BANDS.title.y, width: CANVAS.width, height: BANDS.title.height,
@@ -521,7 +543,7 @@ export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts:
   };
   const hint: TextBox = {
     xPosition: 0, yPosition: BANDS.hint.y, width: CANVAS.width, height: BANDS.hint.height,
-    containerID: IDS.hint, containerName: NAMES.hint, content: fitWords(hintText(w, opts), INNER_W),
+    containerID: IDS.hint, containerName: NAMES.hint, content: fitWords(hintText(w, opts, now, clockOffsetMs), INNER_W),
     textColor: BRIGHTNESS.chrome, isEventCapture: 0, paddingLength: PAD,
   };
   const page: LensPage = {
