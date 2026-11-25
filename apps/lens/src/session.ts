@@ -49,6 +49,10 @@ export type Session = {
   /** The widget's sidebar drawn over the body, and the row its border is on. */
   sidebarOpen: boolean;
   sidebarSel: number;
+  /** The prose the open panel is hosting for the moment: a peek a row opened, or nothing. */
+  peek: Widget | null;
+  /** The prose a `region: 'body'` row opened, which replaced the page and pops back to it. */
+  bodyPeek: Widget | null;
   /** A prompt waiting on the next gesture, and the widget that asked for it. */
   pendingConfirm: Confirm | null;
   /** Home's library, and the page identity it was drawn as (the border is absent on purpose). */
@@ -84,6 +88,8 @@ export function freshSession(): Session {
     shownId: '',
     sidebarOpen: false,
     sidebarSel: 0,
+    peek: null,
+    bodyPeek: null,
     pendingConfirm: null,
     home: { rows: [], border: null, ask: IDLE_EXAMPLES[0] },
     homeKey: '',

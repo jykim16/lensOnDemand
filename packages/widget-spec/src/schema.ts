@@ -442,6 +442,20 @@ export const WidgetSchema = z
       !double,
       `doublePress is bound to ${double?.op}, but this widget has a sidebar: a double click has to open and close it`,
     );
+    // A sidebar that repeats a gesture or a menu row teaches the wearer that the gestures
+    // and the menu are optional (widget-types.md §4.7). Refused here rather than tie-broken
+    // while drawing, so a widget never reaches the glass with two ways to do one thing.
+    const shape = (a: Action) =>
+      JSON.stringify(a, (_, v) => (v && typeof v === 'object' && !Array.isArray(v)
+        ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => x.localeCompare(y)))
+        : v));
+    const menu = new Set((w.menu ?? []).map((m) => shape(m.action)));
+    for (const row of sidebar.rows) {
+      need(
+        !menu.has(shape(row.action)),
+        `sidebar row "${row.label}" repeats a menu row, and the menu is already the complete list`,
+      );
+    }
   });
 export type Widget = z.infer<typeof WidgetSchema>;
 export type WidgetType = Widget['type'];

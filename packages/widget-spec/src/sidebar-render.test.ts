@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  glyph, HINT_SEPARATOR, hintBand, hintText, LIST_ROW_PX, renderPage, SIDEBAR, sidebarOf, sidebarRows, withDefaults,
-  WidgetSchema, type Action, type Widget,
+  glyph, HINT_SEPARATOR, hintBand, hintText, LIST_ROW_PX, peekWidget, renderPage, rowPoint, SIDEBAR, sidebarOf, sidebarRows,
+  withDefaults, WidgetSchema, type Action, type Widget,
 } from './index.js';
 
 const now = Date.parse('2026-11-25T12:00:00Z');
@@ -133,3 +133,65 @@ describe('the band advertises the sidebar the way it advertises a binding', () =
 function gesture(): Action {
   return { op: 'plugin.call', plugin: 'gmail', tool: 'archive', args: {}, confirm: false };
 }
+
+describe('a sidebar can host prose, the same way the drill-in does', () => {
+  const ref = {
+    title: 'priya · invoice',
+    body: 'The invoice for the Q4 retainer is attached and finance has it now, so nothing needs your attention until the third.',
+  };
+  const withPoint = () => panel([
+    { label: 'archive', action: { op: 'item.open' } },
+    // The row's `open`/`region` land in the schema with the presenter-side change; until
+    // then the lens reads them through rowPoint, which is what this hands it.
+    { label: 'peek', action: { op: 'page.next' } } as { label: string; action: Action },
+  ]);
+  const pointed = () => ({ ...sidebarRows(withPoint())[1]!, open: ref });
+
+  it('reads a row that points, with the panel as its default region', () => {
+    expect(rowPoint(pointed())).toMatchObject({ region: 'sidebar' });
+    expect(rowPoint(pointed())!.open.body).toContain('Q4 retainer');
+    // A row with no viewRef is an action, not a point.
+    expect(rowPoint(sidebarRows(withPoint())[0]!)).toBeNull();
+  });
+
+  it('takes an explicit body region rather than inferring it', () => {
+    const row = { label: 'peek', action: { op: 'page.next' } as Action, open: { body: 'text' }, region: 'body' as const };
+    expect(rowPoint(row)?.region).toBe('body');
+  });
+
+  it('opens the prose presenter in the panel rectangle, over an untouched body', () => {
+    const w = withPoint();
+    const peek = peekWidget(w, ref);
+    const plain = renderPage(w, now, 0);
+    const page = renderPage(w, now, 0, { sidebar: true, sidebarPeek: peek });
+    const prose = page.textObject.find((t) => t.containerID === 5);
+    expect(prose, 'the panel draws prose, not a list').toBeTruthy();
+    expect(prose).toMatchObject({ xPosition: SIDEBAR.x, yPosition: SIDEBAR.y, width: 176, isEventCapture: 1 });
+    expect(prose!.content).toContain('Q4 retainer');
+    // One container of each kind, and the body's own box is exactly what it was.
+    expect(page.listObject?.some((l) => l.containerID === 5) ?? false).toBe(false);
+    expect(plain.listObject?.find((l) => l.containerID === 2)?.itemContainer.itemName)
+      .toEqual(page.listObject?.find((l) => l.containerID === 2)?.itemContainer.itemName);
+    expect(page.textObject[0]!.content).toBe(plain.textObject[0]!.content);
+  });
+
+  it('advertises back, not go, while a peek is open', () => {
+    const w = withPoint();
+    const peek = peekWidget(w, ref);
+    expect(hintText(w, { sidebar: true, sidebarPeek: peek }, now)).toBe([
+      `${glyph('swipeUp')} ${glyph('swipeDown')}`, `${glyph('doublePress')} back`,
+    ].join(HINT_SEPARATOR));
+    // The list level is unchanged, and the press keeps its verb there.
+    expect(hintText(w, { sidebar: true }, now)).toContain(`${glyph('press')} go`);
+  });
+});
+
+describe('a sidebar may not repeat the menu', () => {
+  it('refuses a row that repeats a menu row', () => {
+    expect(() => widget({
+      id: 'r', type: 'checklist', title: 't', items: [{ id: 'a', label: 'milk' }],
+      menu: [{ label: 'Archive', action: { op: 'item.open' } }],
+      sidebar: { rows: [{ label: 'archive', action: { op: 'item.open' } }] },
+    })).toThrow(/repeats a menu row/);
+  });
+});

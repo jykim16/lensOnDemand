@@ -187,4 +187,17 @@ export type PageOptions = {
   menu?: boolean;
   /** Draw the widget's sidebar open over the body. The lens holds which row is bordered. */
   sidebar?: boolean;
+  /**
+   * The prose the sidebar is hosting for the moment: a peek a row opened, or a summary the
+   * widget carries. Set, the panel draws this component instead of the rows, and the body
+   * is untouched (widget-types.md §3, §4.7).
+   */
+  sidebarPeek?: Widget | null;
+  /**
+   * The prose a `region: 'body'` row opened: it replaces the page rather than the panel,
+   * which is the rare case and has to be visible in the data (§4.7). The band describes
+   * it the way it describes a peek, because it is the same kind of thing on a bigger
+   * rectangle.
+   */
+  bodyPeek?: Widget | null;
 };

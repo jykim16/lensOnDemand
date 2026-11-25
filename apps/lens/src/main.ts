@@ -3,9 +3,9 @@ import {
   fitWords, hintBand, hintVerb, homeAskBody,
   homeBorderRow, homeHintBand, homeOrderIds, homePage, IDS, INNER_W, isLifecycle, LIFECYCLE_REPORT_MS, minuteFrame,
   PAIRING, PAIRING_FAILURE, PAIRING_PHONE, PAIRING_PHONE_RESULT, pulseBrightness, renderPage, rowsHost, rowToItem,
-  SAVE_REFUSAL, SIDEBAR_RESULT, sidebarRows, TIMES_UP_PULSE,
+  peekWidget, rowPoint, SAVE_REFUSAL, SIDEBAR_RESULT, sidebarRows, TIMES_UP_PULSE,
   stateIndicator, titleText,
-  type Action, type Frame, type MenuRow, type PageOptions, type Widget,
+  type Action, type Frame, type MenuRow, type PageOptions, type SidebarRowPoint, type Widget,
 } from '@lod/widget-spec';
 import { EvenDisplay, IMAGE_BUDGET_MS, PreviewDisplay, type Display, type LensInput } from './display.js';
 import { ERROR_MS, HINTS, HintChannel, IDLE_EXAMPLES, IDLE_ROTATE_MS, TRANSIENT_MS, type Hint } from './hints.js';
@@ -118,6 +118,8 @@ function pageOptions(): PageOptions {
     // Home is not a widget, so it gets no menu: a menu press there does nothing.
     menu: !!lens.widget,
     sidebar: lens.sidebarOpen,
+    sidebarPeek: lens.peek,
+    bodyPeek: lens.bodyPeek,
   };
 }
 
@@ -676,6 +678,7 @@ function wirePairForm() {
 function closeSidebarState() {
   lens.sidebarOpen = false;
   lens.sidebarSel = 0;
+  lens.peek = null;
 }
 
 /** Open or close the panel, repainting so the band describes what is on glass. */
@@ -703,6 +706,12 @@ async function runSidebarRow(at: number) {
   if (!w) return;
   const picked = sidebarRows(w)[at];
   if (!picked) return;
+  // A row that points opens what it points at instead of acting on the widget: into the
+  // panel by default, onto the page when the data says `region: 'body'` (§4.7). The
+  // widget's own state is untouched either way, so a peek closes back onto it exactly as
+  // it was.
+  const point = rowPoint(picked);
+  if (point) return openRow(point);
   if (picked.action.op === 'sidebar.more') {
     await closeSidebar();
     return hints.flash(HINTS.result(SIDEBAR_RESULT.more), LIFECYCLE_REPORT_MS.done);
@@ -710,6 +719,62 @@ async function runSidebarRow(at: number) {
   // A row speaks the same action language as the menu and the mic, so it goes out the
   // same way: the plugin runs it, and a confirm is asked through the same prompt.
   return send({ op: picked.action });
+}
+
+/**
+ * Open what a row points at. The panel hosts the prose by default; a row that names the
+ * body replaces the page instead, which is the rare case and is why the data says so.
+ */
+function openRow(point: SidebarRowPoint) {
+  const w = lens.widget;
+  if (!w) return;
+  const prose = peekWidget(w, point.open);
+  if (point.region === 'body') {
+    closeSidebarState();
+    lens.bodyPeek = prose;
+    return drawPeekBody();
+  }
+  lens.peek = prose;
+  void draw(w);
+}
+
+/** The page a `region: 'body'` row replaced: prose in the three bands, and nothing else. */
+async function drawPeekBody() {
+  const prose = lens.bodyPeek;
+  if (!prose) return;
+  const now = Date.now();
+  const rendered = renderPage(prose, now, lens.clockOffset, pageOptions());
+  lens.shown = rendered;
+  lens.shownId = prose.id;
+  lens.shownBody = bodyText(prose, now, lens.clockOffset, pageOptions());
+  await display.show(rendered);
+  hints.refresh();
+}
+
+/**
+ * One level in, one level out (§4.7): the double click pops the prose back to where it
+ * came from — the page first, then the panel's rows — and only then closes the panel.
+ * There is no third level, so nothing else can be popped.
+ */
+async function popPeek(): Promise<void> {
+  if (lens.bodyPeek) {
+    lens.bodyPeek = null;
+    return draw(lens.widget);
+  }
+  if (lens.peek) {
+    lens.peek = null;
+    return draw(lens.widget);
+  }
+}
+
+/** Turn a page of hosted prose: the directional pair is all a peek advertises. */
+async function turnPeek(direction: 'up' | 'down'): Promise<void> {
+  const prose = lens.peek ?? lens.bodyPeek;
+  if (!prose?.pages?.length) return; // short prose is one panel: nothing to turn
+  const at = Math.min(prose.pages.length - 1, Math.max(0, (prose.page ?? 0) + (direction === 'down' ? 1 : -1)));
+  const turned = { ...prose, page: at };
+  if (lens.peek) lens.peek = turned; else lens.bodyPeek = turned;
+  if (lens.peek) await draw(lens.widget); else await drawPeekBody();
 }
 
 // ---------- the menu: plugin rows first, then Save, Reset, Close ----------
@@ -902,6 +967,16 @@ async function onInput(i: LensInput) {
 
   if (!lens.widget) return homeInput(i); // home: the library's own inputs, nothing bound
   if (lens.sidebarOpen) {
+    // Inside a peek the panel has no border to move: the swipe turns the prose, the press
+    // is a working alias for the same turn (the directional pairs already name it), and
+    // the double click goes back one level rather than closing.
+    if (lens.peek) {
+      if (i.kind === 'select') return; // prose has no border to move
+      if (i.gesture === 'doublePress') return popPeek();
+      if (i.gesture === 'swipeDown' || i.gesture === 'press') return turnPeek('down');
+      if (i.gesture === 'swipeUp') return turnPeek('up');
+      return;
+    }
     // The panel's own border moves with up and down, exactly as a list's does; the
     // firmware reports it as a selection, and the widget behind it is not touched.
     if (i.kind === 'select') { lens.sidebarSel = i.selected; return; }
@@ -925,6 +1000,15 @@ async function onInput(i: LensInput) {
 
   const gesture = i.gesture;
   if (i.selected != null) lens.row = i.selected;
+
+  // A page a row opened owns the gestures it advertises: the double click pops it and the
+  // directional pair turns its prose, so neither reaches the widget behind it.
+  if (lens.bodyPeek) {
+    if (gesture === 'doublePress') return popPeek();
+    if (gesture === 'swipeDown' || gesture === 'press') return turnPeek('down');
+    if (gesture === 'swipeUp') return turnPeek('up');
+    return;
+  }
 
   // Fixed behaviour, not a binding: a widget with a sidebar gives it the double click
   // (schema), so the wearer's way in cannot be spent on something else.
