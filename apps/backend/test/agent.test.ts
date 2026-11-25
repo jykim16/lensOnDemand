@@ -76,4 +76,18 @@ describe('agent loop', () => {
     expect(error).toBeTruthy();
     expect(widget).toMatchObject({ type: 'text', title: "Couldn't build that", body: 'make me a sandwich' });
   });
+
+  it('describes the request that failed, not the one before it', async () => {
+    const junk: ModelResponse['output'] = [
+      { type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'not json' }] },
+    ];
+    const model = new ScriptedModel([junk, junk]);
+    const deps = { apiKey: 'x', model: 'x', mode: 'lens' as const, library: [], current: null, modelOverride: model, connected: [] };
+    const failed = 'Show my Google tasks.';
+    const first = await requestWidget('12-minute pasta timer', deps, () => 'w1');
+    const second = await requestWidget(failed, deps, () => 'w2');
+    expect(first.widget.body).toBe('12-minute pasta timer');
+    expect(second.widget.body).toBe(failed);
+    expect(second.widget.id).toBe('w2');
+  });
 });

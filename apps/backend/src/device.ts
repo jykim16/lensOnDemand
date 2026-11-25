@@ -1,12 +1,13 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  applyOp, fillParams, matchSaved, paginate, SavedWidgetSchema, WidgetSchema, withDefaults,
-  type Action, type Gesture, type SavedWidget, type Widget,
+  applyOp, fillParams, fallbackWidget, matchSaved, paginate, SavedWidgetSchema, WidgetSchema, withDefaults,
+  type SavedWidget, type Widget,
 } from '@lod/widget-spec';
 import { PluginHttpError, type LensHint, type PluginManifest, type ToolContext } from '@lod/plugin-kit';
 import type { AppEnv } from './env.js';
 import { requestWidget } from './agent.js';
 import { PLUGINS, bindSelected, findTool } from './plugins.js';
+import { resolveAction, type ActionInput } from './actions.js';
 import { open, seal } from './crypto.js';
 import { exchangeCode, refreshAccess, revoke, startLink } from './google.js';
 import { audioPipe, openDeepgram, type SttSession } from './deepgram.js';
@@ -16,13 +17,6 @@ import { audioPipe, openDeepgram, type SttSession } from './deepgram.js';
  * the lens WebSocket, the Deepgram stream, the agent run, the current widget and
  * its back stack, the saved library and plugin connections, all in its SQLite.
  */
-
-export type ActionInput = {
-  gesture?: Gesture;
-  menuItemId?: number;
-  selected?: number;
-  confirmed?: boolean;
-};
 
 export type ConnectionStatus = {
   plugin: string; title: string; kind: 'oauth' | 'apiKey';
@@ -42,6 +36,7 @@ export class DeviceObject extends DurableObject<AppEnv> {
   private sockets = new Set<WebSocket>();
   private stt: SttSession | null = null;
   private audio = audioPipe();
+  private requestSeq = 0;
   private accessCache = new Map<string, { token: string; until: number }>();
 
   constructor(ctx: DurableObjectState, env: AppEnv) {
@@ -96,31 +91,50 @@ export class DeviceObject extends DurableObject<AppEnv> {
 
   /** A request from the lens transcript or the typed box: fast path first, then the agent. */
   async request(text: string): Promise<Widget> {
+    // A spoken request can overlap the one before it (a failed turn the wearer talks
+    // over): only the newest request owns the screen, so a late failure can't replace
+    // a newer answer with a card about an older request.
+    const seq = ++this.requestSeq;
     this.broadcast({ type: 'transcript', text });
-    const library = this.listSaved();
-    const hit = matchSaved(text, library);
-    if (hit) return this.setCurrent(this.stamp(withDefaults(fillParams(hit.saved, this.newId(), hit.params))))!;
-
-    this.broadcast({ type: 'state', text: 'thinking...' });
-    const { widget, error } = await requestWidget(text, await this.agentDeps('lens', library), this.newId);
-    if (error) console.warn('agent fallback:', error);
+    let widget: Widget;
+    try {
+      const library = this.listSaved();
+      const hit = matchSaved(text, library);
+      if (hit) widget = withDefaults(fillParams(hit.saved, this.newId(), hit.params));
+      else {
+        this.broadcast({ type: 'state', text: 'thinking...' });
+        const r = await requestWidget(text, await this.agentDeps('lens', library), this.newId);
+        if (r.error) console.warn('agent fallback:', r.error);
+        widget = r.widget;
+      }
+    } catch (e) {
+      console.warn('request failed:', e);
+      widget = fallbackWidget(this.newId(), text);
+    }
+    if (seq !== this.requestSeq) return this.current() ?? widget;
     return this.setCurrent(this.stamp(widget))!;
   }
 
-  async action(widgetId: string, input: ActionInput): Promise<{ widget: Widget | null; needsConfirm?: boolean }> {
+  /**
+   * A press, swipe or menu pick from the lens. `badMenu` means the menuItemId names no
+   * item on this widget; the route turns that into a 400.
+   */
+  async action(
+    widgetId: string,
+    input: ActionInput,
+  ): Promise<{ widget: Widget | null; needsConfirm?: boolean; badMenu?: string }> {
     let w = this.current();
-    if (!w || w.id !== widgetId) return { widget: w };
+    if (!w || w.id !== widgetId) {
+      if (w) console.warn(`widget ${w.id}: ignoring action for stale widget id ${widgetId}`);
+      return { widget: w };
+    }
     if (input.selected != null && w.items) w = { ...w, selected: Math.min(input.selected, w.items.length - 1) };
 
-    let action: Action | undefined;
-    if (input.menuItemId != null) {
-      if (input.menuItemId === 99) return { widget: this.back() };
-      action = w.menu?.[input.menuItemId - 1]?.action;
-    } else if (input.gesture) {
-      action = w.bindings[input.gesture];
-      if (!action && input.gesture === 'doublePress') return { widget: this.back() };
-    }
-    if (!action) return { widget: w };
+    const resolved = resolveAction(w, input);
+    if (resolved.kind === 'bad') return { widget: w, badMenu: resolved.message };
+    if (resolved.kind === 'none') return { widget: w };
+    if (resolved.kind === 'close') return { widget: this.back() };
+    const action = resolved.action;
 
     switch (action.op) {
       case 'item.open':
@@ -133,7 +147,14 @@ export class DeviceObject extends DurableObject<AppEnv> {
       }
       case 'plugin.call': {
         const found = findTool(action.plugin, action.tool);
-        if (!found) return { widget: w };
+        if (!found) {
+          console.warn(`widget ${w.id}: action names ${JSON.stringify([action.plugin, action.tool])}, which no plugin provides`);
+          this.broadcast({ type: 'state', text: 'that action is not available' });
+          return { widget: w };
+        }
+        if (found.tool.name !== action.tool || found.manifest.name !== action.plugin) {
+          console.warn(`widget ${w.id}: action names ${action.plugin}.${action.tool}, resolved to ${found.manifest.name}.${found.tool.name}`);
+        }
         if ((action.confirm || found.tool.destructive) && !input.confirmed) return { widget: w, needsConfirm: true };
         const ref = w.items?.[w.selected ?? 0]?.ref;
         await this.callTool(found.manifest, found.tool.name, bindSelected(action.args, ref));
@@ -284,7 +305,13 @@ export class DeviceObject extends DurableObject<AppEnv> {
         this.send(ws, { type: 'state', text: 'pong' });
       }
     } catch (e) {
-      this.send(ws, { type: 'error', message: e instanceof Error ? e.message : String(e) });
+      const message = e instanceof Error ? e.message : String(e);
+      // A spoken turn that fails must not leave the previous request's card on screen
+      // as if it answered this one.
+      if (msg.type === 'listen.end') {
+        this.setCurrent(fallbackWidget(this.newId(), "the request didn't get through, so ask again"));
+      }
+      this.send(ws, { type: 'error', message });
     }
   }
 
