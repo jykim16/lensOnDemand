@@ -65,6 +65,17 @@ export const AgentOutputSchema = z.object({
   saved: n(z.object({ id: z.string(), paramsJson: z.string() })).describe(
     'set when kind is saved: the saved widget id and its params as a JSON object',
   ),
+  /**
+   * Additive, so an older reader of this schema keeps working: the studio fills
+   * its "Say" chips from these instead of a per-type phrase table, and the
+   * description is the one line the create flow shows about the widget it made.
+   */
+  triggers: n(z.array(z.string())).describe(
+    '2 to 4 short phrases the wearer could say to ask for this exact widget, in their own words and distinct from its title; null when none fit',
+  ),
+  description: n(z.string()).describe(
+    'one sentence, 120 chars max: what the widget does, or for a refinement what changed; null if unsure',
+  ),
 });
 export type AgentOutput = z.infer<typeof AgentOutputSchema>;
 

@@ -19,6 +19,7 @@ type DeviceApi = Pick<
   DeviceObject,
   | 'getCurrent' | 'request' | 'action' | 'listSaved' | 'saveWidget' | 'deleteSaved' | 'sendSaved' | 'draft'
   | 'saveCurrent' | 'resetCurrent'
+  | 'refine' | 'draftAction'
   | 'listConnections' | 'saveApiKey' | 'disconnect' | 'googleStart' | 'googleCallback' | 'fetch'
 >;
 
@@ -139,6 +140,47 @@ app.post('/studio/api/saved/:id/send', async (c) => c.json({ widget: await devic
 app.post('/studio/api/draft', async (c) => {
   const { description } = z.object({ description: z.string().min(1).max(2000) }).parse(await c.req.json());
   return c.json(await device(c.env).draft(description));
+});
+
+/**
+ * The studio's refine box: the draft it holds (unsaved edits included, which is why
+ * the widget travels in the body and not an id) plus one plain-language instruction.
+ * Nothing is stored, so an abandoned refinement costs the draft nothing.
+ */
+const RefineBody = z.object({
+  widget: z.record(z.string(), z.unknown()),
+  instruction: z.string().min(1).max(500),
+});
+app.post('/studio/api/draft/refine', async (c) => {
+  const body = RefineBody.parse(await c.req.json());
+  const r = await device(c.env).refine(body.widget, body.instruction);
+  // The widget only fails to come back when the caller's own draft was not a widget.
+  if (!r.widget) return c.json({ error: r.error ?? 'bad request' }, 400);
+  return c.json(r);
+});
+
+/**
+ * The studio's test buttons: one action against the draft it holds, resolved and
+ * applied by the DeviceObject's own code, with nothing written and nothing sent to
+ * the lens. A plugin.call is a dry run unless the body says dryRun: false.
+ */
+const DraftActionBody = z.object({
+  widget: z.record(z.string(), z.unknown()),
+  gesture: z.enum(GESTURES).optional(),
+  menuItemId: z.number().int().optional(),
+  selected: z.number().int().nonnegative().optional(),
+  confirmed: z.boolean().optional(),
+  // The same escape hatch the lens route has: an op it resolved itself, such as a
+  // countdown number said aloud, tested here without the widget being on the glasses.
+  op: ActionSchema.optional(),
+  dryRun: z.boolean().optional(),
+});
+app.post('/studio/api/draft/action', async (c) => {
+  const body = DraftActionBody.parse(await c.req.json());
+  const r = await device(c.env).draftAction(body.widget, body);
+  if (r.badMenu) return c.json({ error: r.badMenu }, 400);
+  if (!r.widget) return c.json({ error: r.error ?? 'bad request' }, 400);
+  return c.json(r);
 });
 
 app.get('/studio/api/connections', async (c) => c.json(await device(c.env).listConnections()));

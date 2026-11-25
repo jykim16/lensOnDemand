@@ -6,7 +6,7 @@ import {
 } from '@lod/widget-spec';
 import { PluginHttpError, type LensHint, type PluginManifest, type ToolContext } from '@lod/plugin-kit';
 import type { AppEnv } from './env.js';
-import { requestWidget } from './agent.js';
+import { refineWidget, requestWidget } from './agent.js';
 import { PLUGINS, bindSelected, findTool } from './plugins.js';
 import {
   CONFIRM_TTL_MS, failureTitle, matchConfirm, needsSelectedRef, resolveAction,
@@ -26,6 +26,59 @@ export type ConnectionStatus = {
   plugin: string; title: string; kind: 'oauth' | 'apiKey';
   status: 'connected' | 'not_connected' | 'needs_reconnecting'; last4?: string;
 };
+
+/**
+ * The studio's authoring replies. All three of them carry a widget in the shape
+ * POST /studio/api/draft returns, so the studio re-renders a draft it refined or
+ * pressed through one path.
+ */
+export type RefineReply = {
+  /** The revised draft, or the caller's own draft when the pass failed. */
+  widget?: Widget;
+  /** Suggested say-phrases for the revised draft; [] when the model offered none. */
+  triggers?: string[];
+  /** One sentence about what changed, when the model gave a usable one. */
+  description?: string | null;
+  error?: string;
+};
+
+export type DraftActionInput = ActionInput & { dryRun?: boolean };
+
+export type DraftActionReply = {
+  /** The draft after the action. null only when the caller's widget was not a widget. */
+  widget: Widget | null;
+  /** The action asks for a confirming press; nothing was run. */
+  needsConfirm?: boolean;
+  /** A plugin call was resolved and not performed. */
+  dryRun?: boolean;
+  /** The action closes the widget on the glasses; the draft is unchanged. */
+  closed?: boolean;
+  /** The action is the menu's Save row, which only the glasses can do; nothing was stored. */
+  wouldSave?: boolean;
+  /** The action is Reset and the draft carries no `start` to go back to. */
+  nothingToReset?: boolean;
+  /** The plugin call the action resolved to, whether or not it ran. */
+  wouldCall?: WouldCall;
+  /** Why the action could not run: an unknown tool, nothing selected, a call that failed. */
+  error?: string;
+  /** The menu id names no item on the draft; the route turns this into a 400. */
+  badMenu?: string;
+};
+
+/** The plugin call an action resolves to, before anything runs. */
+type WouldCall = { plugin: string; tool: string; args: Record<string, unknown>; destructive?: boolean; issue?: string };
+
+/** The first thing wrong with the arguments a write would get, in words the studio can show. */
+function argIssue(e: { issues: readonly { path: readonly PropertyKey[]; message: string }[] }): string {
+  const issue = e.issues[0];
+  return issue ? `${issue.path.join('.') || 'args'} ${issue.message}` : 'bad arguments';
+}
+
+/** The first thing wrong with a widget the studio sent, in words it can show. */
+function invalidWidget(e: { issues: readonly { path: readonly PropertyKey[]; message: string }[] }): string {
+  const issue = e.issues[0];
+  return `that widget isn't valid: ${issue ? `${issue.path.join('.') || 'widget'} ${issue.message}` : 'no detail'}`;
+}
 
 type Down =
   | { type: 'state'; text: string }
@@ -301,8 +354,105 @@ export class DeviceObject extends DurableObject<AppEnv> {
 
   /** Studio Create screen: the same agent drafts a widget in studio mode. */
   async draft(description: string) {
-    const { widget, error } = await requestWidget(description, await this.agentDeps('studio', []), this.newId);
-    return { widget, error };
+    const { widget, triggers, description: summary, error } = await requestWidget(description, await this.agentDeps('studio', []), this.newId);
+    return { widget, triggers, description: summary, error };
+  }
+
+  /**
+   * Studio refine: one agent pass over an unsaved draft, so the studio can iterate
+   * without starting over. Nothing is stored and nothing reaches the lens — the
+   * caller holds the draft, and gets it back unchanged if the pass fails.
+   */
+  async refine(draft: unknown, instruction: string): Promise<RefineReply> {
+    const parsed = WidgetSchema.safeParse(draft);
+    if (!parsed.success) return { error: invalidWidget(parsed.error) };
+    const original = withDefaults(parsed.data);
+    const r = await refineWidget(original, instruction, await this.agentDeps('studio', [], original));
+    return { widget: r.widget, triggers: r.triggers, description: r.description, ...(r.error ? { error: r.error } : {}) };
+  }
+
+  /**
+   * Studio test: run one press, swipe or menu pick against an unsaved draft, with
+   * the same resolution and ops the lens gets. It is stateless on purpose — no
+   * setCurrent, no back stack, no confirm record, no broadcast — so testing an
+   * Archive button cannot touch the glasses. A plugin call is rehearsed unless the
+   * caller passes dryRun: false.
+   */
+  async draftAction(draft: unknown, input: DraftActionInput): Promise<DraftActionReply> {
+    const parsed = WidgetSchema.safeParse(draft);
+    if (!parsed.success) return { widget: null, error: invalidWidget(parsed.error) };
+    let w = parsed.data;
+    if (input.selected != null) w = withSelection(w, input.selected);
+
+    const resolved = resolveAction(w, input);
+    if (resolved.kind === 'bad') return { widget: w, badMenu: resolved.message };
+    if (resolved.kind === 'none') return { widget: w };
+    if (resolved.kind === 'lifecycle') {
+      // Save, Reset and Close are the menu's last three rows on the glasses (LIFECYCLE_ROWS).
+      // A draft has nowhere to save to and has not opened anywhere to reset back to, so
+      // each one answers with what it would do instead of doing it.
+      if (resolved.op === 'widget.close') return { widget: w, closed: true };
+      if (resolved.op === 'widget.save') return { widget: w, wouldSave: true };
+      const reset = applyOp(w, { op: 'widget.reset' });
+      return reset.nothingToReset ? { widget: w, nothingToReset: true } : { widget: reset.widget ?? w };
+    }
+    const action = resolved.action;
+
+    switch (action.op) {
+      case 'item.open': {
+        const item = w.items?.[w.selected ?? 0];
+        const src = this.hintFor(w);
+        if (!item?.ref || !src?.hint.onOpen) {
+          console.warn(`draft ${w.id}: asked to open a row, but it has ${item?.ref ? 'no open route' : 'nothing to open'}`);
+          return { widget: w, dryRun: true, error: 'Nothing to open' };
+        }
+        const { tool, args } = src.hint.onOpen(item.ref, w.source!.args);
+        if (input.dryRun !== false) return { widget: w, dryRun: true, wouldCall: { plugin: src.manifest.name, tool, args } };
+        const opened = await this.readItem(w);
+        return { widget: opened.widget, dryRun: false, wouldCall: { plugin: src.manifest.name, tool, args }, ...(opened.error ? { error: opened.error } : {}) };
+      }
+      case 'item.toggle': {
+        // No write-back: a test tap must not tick the real task in Google Tasks.
+        return { widget: applyOp(w, action).widget ?? w };
+      }
+      case 'plugin.call': {
+        const found = findTool(action.plugin, action.tool);
+        if (!found) {
+          console.warn(`draft ${w.id}: action names ${JSON.stringify([action.plugin, action.tool])}, which no plugin provides`);
+          return { widget: w, dryRun: true, error: 'that action is not available' };
+        }
+        const ref = w.items?.[w.selected ?? 0]?.ref;
+        const args = bindSelected(action.args, ref);
+        const wouldCall: WouldCall = {
+          plugin: found.manifest.name, tool: found.tool.name, args,
+          destructive: !!found.tool.destructive,
+        };
+        if (needsSelectedRef(action.args) && ref == null) {
+          return { widget: w, dryRun: true, wouldCall, error: 'nothing is selected on this widget' };
+        }
+        // The tool's own input schema, without calling it: the studio finds out here
+        // that a draft hands a write the wrong arguments instead of on the glasses.
+        const parsedArgs = found.tool.input.safeParse(args);
+        const call: WouldCall = parsedArgs.success ? wouldCall : { ...wouldCall, issue: argIssue(parsedArgs.error) };
+        if ((action.confirm || found.tool.destructive) && !input.confirmed) {
+          return { widget: w, needsConfirm: true, dryRun: true, wouldCall: call };
+        }
+        if (input.dryRun !== false) return { widget: w, dryRun: true, wouldCall: call };
+        if (!parsedArgs.success) return { widget: w, dryRun: false, wouldCall: call, error: `bad arguments: ${call.issue ?? ''}` };
+        try {
+          await this.callTool(found.manifest, found.tool.name, args);
+          return { widget: w, dryRun: false, wouldCall: call };
+        } catch (e) {
+          console.warn(`draft action ${found.manifest.name}.${found.tool.name} failed:`, e);
+          return { widget: w, dryRun: false, wouldCall: call, error: errorText(e) };
+        }
+      }
+      default: {
+        // A timer that ends closes the widget on the glasses; the draft stays as it is.
+        const r = applyOp(w, action);
+        return r.closed ? { widget: w, closed: true } : { widget: r.widget ?? w };
+      }
+    }
   }
 
   listConnections(): ConnectionStatus[] {
@@ -506,20 +656,23 @@ export class DeviceObject extends DurableObject<AppEnv> {
   }
 
   /** The lens already renders a text widget, so a failed action speaks in the widget the wearer is looking at. */
-  private failCard(title: string, message: string): Widget {
-    const card = withDefaults(WidgetSchema.parse({
+  private card(title: string, message: string): Widget {
+    return withDefaults(WidgetSchema.parse({
       id: this.newId(), type: 'text', title: title.slice(0, LIMITS.titleChars),
       body: message.slice(0, LIMITS.bodyChars), bindings: {},
     }));
-    return this.setCurrent(card, { push: true })!;
   }
 
-  private async agentDeps(mode: 'lens' | 'studio', library: SavedWidget[]) {
+  private failCard(title: string, message: string): Widget {
+    return this.setCurrent(this.card(title, message), { push: true })!;
+  }
+
+  private async agentDeps(mode: 'lens' | 'studio', library: SavedWidget[], current: Widget | null = this.current()) {
     const connected = PLUGINS.filter((m) => this.listConnections().some((c) => c.plugin === m.name && c.status === 'connected'));
     return {
       apiKey: this.env.OPENAI_API_KEY, model: this.env.OPENAI_MODEL,
       connected: connected.map((manifest) => ({ manifest, ctx: this.toolCtx(manifest) })),
-      library, current: this.current(), mode,
+      library, current, mode,
     };
   }
 
@@ -543,13 +696,24 @@ export class DeviceObject extends DurableObject<AppEnv> {
   }
 
   private async openItem(w: Widget): Promise<Widget | null> {
+    const r = await this.readItem(w);
+    return this.setCurrent(r.widget, { push: true });
+  }
+
+  /**
+   * The reader an item.open press shows, or the card that says why it can't: built
+   * without touching the screen, so a studio test can look at it and the lens press
+   * can still put it up.
+   */
+  private async readItem(w: Widget): Promise<{ widget: Widget; error?: string }> {
     const item = w.items?.[w.selected ?? 0];
     const src = this.hintFor(w);
     // A press that cannot open anything used to hand back the same list, so the wearer
     // pressed a row again while the hint band kept promising "open". Say so instead.
     if (!item?.ref || !src?.hint.onOpen) {
       console.warn(`widget ${w.id}: asked to open a row, but it has ${item?.ref ? 'no open route' : 'nothing to open'}`);
-      return this.failCard('Nothing to open', "this list's rows aren't linked to anything I can open, so there's nothing behind them");
+      const message = "this list's rows aren't linked to anything I can open, so there's nothing behind them";
+      return { widget: this.card('Nothing to open', message), error: message };
     }
     const { tool, args } = src.hint.onOpen(item.ref, w.source!.args);
     let result: unknown;
@@ -557,17 +721,18 @@ export class DeviceObject extends DurableObject<AppEnv> {
       result = await this.callTool(src.manifest, tool, args);
     } catch (e) {
       console.warn(`opening an item on ${w.id} failed:`, e);
-      return this.failCard(failureTitle(tool), errorText(e));
+      return { widget: this.card(failureTitle(tool), errorText(e)), error: errorText(e) };
     }
     const present = findTool(src.manifest.name, tool)?.tool.lens?.present;
     const view = present ? present(result) : { title: item.label, body: JSON.stringify(result) };
     const pages = paginate(view.body);
-    const reader = withDefaults(WidgetSchema.parse({
-      id: this.newId(), type: 'reader', title: view.title.slice(0, 40), pages, page: 0, bindings: {},
-      items: [{ id: 'self', label: item.label, ref: item.ref }], selected: 0,
-      menu: (w.menu ?? []).filter((m) => m.action.op === 'plugin.call'),
-    }));
-    return this.setCurrent(reader, { push: true });
+    return {
+      widget: withDefaults(WidgetSchema.parse({
+        id: this.newId(), type: 'reader', title: view.title.slice(0, 40), pages, page: 0, bindings: {},
+        items: [{ id: 'self', label: item.label, ref: item.ref }], selected: 0,
+        menu: (w.menu ?? []).filter((m) => m.action.op === 'plugin.call'),
+      })),
+    };
   }
 
   private async writeBackToggle(w: Widget) {
