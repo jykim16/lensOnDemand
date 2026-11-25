@@ -1,8 +1,8 @@
 import {
-  anchorHome, applyOp, bodyText, BRIGHTNESS, digitMinutes, fitWords, hintBand, hintVerb, homeAskBody, homeBorderRow,
-  homeHintBand, homeOrderIds, homePage, IDS, INNER_W, isLifecycle, LIFECYCLE_REPORT_MS, minuteFrame, pulseBrightness,
-  remainingSec, renderPage, rowToItem, SAVE_REFUSAL, SIDEBAR_RESULT, sidebarRows, TIMES_UP_PULSE, stateIndicator,
-  titleText, usesListBody,
+  anchorHome, applyOp, bodyText, bootPage, BRIGHTNESS, digitMinutes, fitWords, hintBand, hintVerb, homeAskBody,
+  homeBorderRow, homeHintBand, homeOrderIds, homePage, IDS, INNER_W, isLifecycle, LIFECYCLE_REPORT_MS, minuteFrame,
+  pulseBrightness, remainingSec, renderPage, rowToItem, SAVE_REFUSAL, SIDEBAR_RESULT, sidebarRows, TIMES_UP_PULSE,
+  stateIndicator, titleText, usesListBody,
   type Action, type MenuRow, type PageOptions, type Widget,
 } from '@lod/widget-spec';
 import { EvenDisplay, IMAGE_BUDGET_MS, PreviewDisplay, type Display, type LensInput } from './display.js';
@@ -99,6 +99,8 @@ let tickGeneration = 0;
 let pulses = 0;
 /** How long a +1m echo holds the status slot, so the press is visible on glass. */
 const ECHO_MS = 1500;
+/** How long the boot mark holds the panel before the home page draws over it. */
+const BOOT_MS = 700;
 /**
  * How long the band holds the transcript of a spoken turn before its result replaces
  * it, so the wearer reads what was heard and then what happened (§4).
@@ -854,7 +856,14 @@ async function main() {
   status(even ? 'connected to glasses' : 'browser preview (not inside the Even app)');
   display.onInput((i) => void onInput(i));
   display.onAudio((pcm) => { if (listening) socket.sendAudio(pcm); });
-  await draw(null); // the startup page must exist before the glasses mic can open
+  // The startup page is the mark, alone on the panel while the socket and the library
+  // arrive. A page rebuild clears every image container, so the display re-pushes a
+  // page's images after both a create and a rebuild (display.ts); when the glasses will
+  // not take the image at all, the beat is skipped and the plain home page draws, rather
+  // than holding a blank frame. The startup page must exist before the mic can open, and
+  // this one does.
+  if (await display.show(bootPage())) await new Promise<void>((resolve) => setTimeout(resolve, BOOT_MS));
+  await draw(null);
   socket.connect();
   await refetch();
   void reloadLibrary();

@@ -29,6 +29,21 @@ for (const level of [1, 2, 3, 4] as const) {
   document.documentElement.style.setProperty(`--lens-ink-${level}`, LENS_GREEN[level]);
 }
 
+/**
+ * The header's mark is brand, not chrome: it keeps the artwork's own green and only
+ * swaps which file reads on this theme (mark.svg is drawn for black, mark-light.svg for
+ * white). Telegram's colorScheme is the truth inside the app; a plain browser falls back
+ * to the system preference.
+ */
+const markEl = document.getElementById('brand-mark') as HTMLImageElement | null;
+function paintMark() {
+  if (!markEl) return;
+  const scheme = tg?.colorScheme ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  markEl.src = scheme === 'dark' ? '/logo/mark.svg' : '/logo/mark-light.svg';
+}
+paintMark();
+tg?.onEvent?.('themeChanged', paintMark);
+
 const app = document.getElementById('app')!;
 const titleEl = document.getElementById('screen-title')!;
 const tabsEl = document.getElementById('tabs')!;

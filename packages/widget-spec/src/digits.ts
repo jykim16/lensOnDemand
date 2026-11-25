@@ -29,33 +29,36 @@ const decoder = (() => {
 })();
 
 /** One row of runs -> greyscale bytes; null when the data is malformed. */
-function decodeRow(row: string, width: number): Uint8Array | null {
+function decodeRow(row: string, width: number, levels: number): Uint8Array | null {
   const out = new Uint8Array(width);
   let x = 0;
   for (let i = 0; i < row.length; i += 2) {
     const level = decoder.levels.get(row.charAt(i));
     const count = decoder.counts.get(row.charAt(i + 1));
     if (level == null || count == null) return null;
-    const value = Math.round((level / (DIGIT_BITMAP.levels - 1)) * 255);
+    const value = Math.round((level / (levels - 1)) * 255);
     out.fill(value, x, Math.min(width, x + count));
     x += count;
   }
   return x === width ? out : null;
 }
 
-/** The glyph as greyscale rows, decoded once per session and reused for every minute. */
-const glyphs = (() => {
-  const out: Uint8Array[] = [];
-  for (const rows of DIGIT_ROWS) {
-    const glyph = new Uint8Array(DIGIT_BITMAP.width * DIGIT_BITMAP.height);
-    rows.forEach((row, y) => {
-      const line = decodeRow(row, DIGIT_BITMAP.width);
-      if (line) glyph.set(line, y * DIGIT_BITMAP.width);
-    });
-    out.push(glyph);
+/**
+ * Baked run rows -> one greyscale frame of `width * height` bytes. scripts/gen-digits.py
+ * and scripts/gen-logo.py write the same alphabet, so both sets of baked ink decode here.
+ * A malformed row stays black rather than shifting the rows under it.
+ */
+export function decodeRuns(rows: readonly string[], width: number, height: number, levels: number): Uint8Array {
+  const frame = new Uint8Array(width * height);
+  for (let y = 0; y < Math.min(height, rows.length); y++) {
+    const line = decodeRow(rows[y]!, width, levels);
+    if (line) frame.set(line, y * width);
   }
-  return out;
-})();
+  return frame;
+}
+
+/** The glyph as greyscale rows, decoded once per session and reused for every minute. */
+const glyphs = DIGIT_ROWS.map((rows) => decodeRuns(rows, DIGIT_BITMAP.width, DIGIT_BITMAP.height, DIGIT_BITMAP.levels));
 
 /**
  * The word the image carries: minutes with no leading blank, but always two
