@@ -19,11 +19,14 @@
         --action: var(--tg-theme-button-color, #2481cc);
         --on-action: var(--tg-theme-button-text-color, #ffffff);
         --danger: var(--tg-theme-destructive-text-color, #ff3b30);
-        --lens-bg: #000;
-        --lens-ink-1: #1f5a1f;
-        --lens-ink-2: #2f8f2f;
-        --lens-ink-3: #3fbf3f;
-        --lens-ink-4: #5fff5f;
+        /* The lens's own pixels, read off the simulator framebuffer: these are
+           LENS_GREEN[0…4] in packages/widget-spec, which the shared lens preview
+           imports. Keep them equal to it until the sketch is replaced by that. */
+        --lens-bg: #000000;
+        --lens-ink-1: #00b300;
+        --lens-ink-2: #00c500;
+        --lens-ink-3: #00e600;
+        --lens-ink-4: #00ff00;
       }
       * { -webkit-tap-highlight-color: transparent; }
       html, body { background: var(--bg); }
