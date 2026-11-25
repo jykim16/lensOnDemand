@@ -2,6 +2,7 @@ import {
   CANVAS, drawLensPage, fillParams, LENS_GREEN, renderPage, type SavedWidget, type Widget,
 } from '@lod/widget-spec';
 import { create, type CreateScreen } from './create.js';
+import { editSavedWidget, type EditScreen } from './edit.js';
 import { HttpError, LivePoll, type LiveState } from './live.js';
 
 /**
@@ -196,7 +197,7 @@ function widgetCard(s: SavedWidget, index: number, isNew: boolean): string {
         <div class="thumb" data-thumb="${index}"></div>
         <div class="head-main">
           <div class="card-head">
-            <h2>${esc(s.name)}</h2>
+            <button class="card-name" type="button" data-open="${esc(s.id)}">${esc(s.name)}</button>
             <span class="menu-wrap">
               <button class="more" data-more aria-label="More actions for ${esc(s.name)}" aria-haspopup="true">⋯</button>
               <span class="menu" role="menu" hidden><button role="menuitem" data-delete="${esc(s.id)}">Delete</button></span>
@@ -206,7 +207,10 @@ function widgetCard(s: SavedWidget, index: number, isNew: boolean): string {
         </div>
       </div>
       ${say.length ? `<div class="say"><span class="say-label">Say</span>${say.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}
-      <div class="actions"><button class="btn primary" data-send="${esc(s.id)}">Send to glasses</button></div>
+      <div class="actions">
+        <button class="btn" data-open="${esc(s.id)}">Edit</button>
+        <button class="btn primary" data-send="${esc(s.id)}">Send to glasses</button>
+      </div>
       <p class="err" hidden></p>
     </div>`;
 }
@@ -263,9 +267,13 @@ async function library() {
         err.hidden = false;
       }
     }));
+    app.querySelectorAll<HTMLElement>('[data-open]').forEach((b) => b.addEventListener('click', () => {
+      closeMenus();
+      openEditor(b.dataset.open!);
+    }));
     app.querySelectorAll<HTMLButtonElement>('[data-delete]').forEach((b) => b.addEventListener('click', async () => {
       const card = b.closest('.card')!;
-      const name = card.querySelector('h2')!.textContent ?? 'this widget';
+      const name = card.querySelector('.card-name')?.textContent ?? 'this widget';
       closeMenus();
       if (!(await confirmInTelegram(`Delete “${name}”? This can't be undone.`))) return;
       try {
@@ -282,6 +290,41 @@ async function library() {
   } catch (e) {
     errorCard(why(e, 'load your widgets'), () => void library());
   }
+}
+
+// ---------- Edit ----------
+/** Runs while a saved widget is open in the editor. */
+let editScreen: EditScreen | null = null;
+
+/**
+ * Edit sits under Library, not in the tab bar: one saved widget, opened from its card,
+ * with the tab pill left where the person came from so Back lands there.
+ */
+function openEditor(id: string) {
+  if (editScreen) {
+    editScreen.destroy();
+    editScreen = null;
+  }
+  createScreen?.destroy();
+  createScreen = null;
+  hideMain();
+  pauseLive();
+  current = null;
+  titleEl.textContent = 'Edit widget';
+  window.scrollTo(0, 0);
+  editScreen = editSavedWidget({
+    api,
+    why,
+    haptic,
+    showMain,
+    hasMainButton: Boolean(tg?.MainButton),
+    id,
+    onSaved: (savedId) => {
+      justSaved = savedId;
+      show('library');
+    },
+    onClose: () => show('library'),
+  });
 }
 
 // ---------- Create ----------
@@ -458,6 +501,10 @@ function show(id: TabId) {
   if (createScreen) {
     createScreen.destroy();
     createScreen = null;
+  }
+  if (editScreen) {
+    editScreen.destroy();
+    editScreen = null;
   }
   hideMain();
   pauseLive();
