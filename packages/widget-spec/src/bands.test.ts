@@ -1,7 +1,7 @@
 import { getTextWidth, measureTextWrap } from '@evenrealities/pretext';
 import { describe, expect, it } from 'vitest';
 import {
-  bodyText, glyph, glyphFor, HINT_SEPARATOR, MAX_BODY_ROWS, hintBand, hintText, INDICATOR_MAX_PX, INNER_W, pageIndicator, PROSE_ROWS, readerPages,
+  bindingsFor, bodyText, glyph, glyphFor, HINT_SEPARATOR, MAX_BODY_ROWS, hintBand, hintText, INDICATOR_MAX_PX, INNER_W, pageIndicator, PROSE_ROWS, readerPages,
   renderPage, stateIndicator, titleText, withDefaults, WidgetSchema, type Widget,
 } from './index.js';
 
@@ -163,6 +163,52 @@ describe('the hint band fits around the page indicator', () => {
     expect(getTextWidth(hint)).toBeLessThanOrEqual(INNER_W);
     // And the title band carries the bordered row's place, capped.
     expect(page.textObject[0]!.content.trimEnd().endsWith('7/9')).toBe(true);
+  });
+});
+
+describe('the hint band names one gesture per action', () => {
+  // Three short pages, so the first, a middle and the last one are all reachable.
+  const paged = (page = 0) => widget({ id: 'r', type: 'reader', title: 'invoice', pages: ['one', 'two', 'three'], page });
+
+  it('advertises one pair where the click and the swipe both turn the page forward', () => {
+    // Both reach page.next, and the press stays a working alias rather than a second
+    // sentence about the same thing.
+    expect(bindingsFor(paged(0)).press).toEqual({ op: 'page.next' });
+    expect(hintText(paged(0))).toBe(`${glyphFor('swipeDown')} next`);
+  });
+
+  it('keeps both pairs on a page that can go either way', () => {
+    expect(hintText(paged(1))).toBe(`${glyphFor('swipeUp')} prev${HINT_SEPARATOR}${glyphFor('swipeDown')} next`);
+  });
+
+  it('advertises one pair on the last page, where up and the double click agree', () => {
+    expect(bindingsFor(paged(2)).doublePress).toEqual({ op: 'page.prev' });
+    expect(hintText(paged(2))).toBe(`${glyphFor('swipeUp')} prev`);
+  });
+
+  it("keeps a click that does something of its own, whatever the band's order says", () => {
+    // A scored list: the click gives a point and the double click takes one back.
+    expect(hintText(many(3, true))).toBe(`${glyphFor('press')} +1${HINT_SEPARATOR}${glyphFor('doublePress')} -1`);
+    // A reader whose press is its own action: an email that opens on a click and pages on
+    // a swipe advertises both, because they are different actions.
+    const gmail = { ...paged(1), bindings: { press: { op: 'plugin.call', plugin: 'gmail', tool: 'archive', args: {}, confirm: false } } } as Widget;
+    expect(hintText(gmail)).toBe(
+      `${glyphFor('press')} run${HINT_SEPARATOR}${glyphFor('swipeUp')} prev${HINT_SEPARATOR}${glyphFor('swipeDown')} next`,
+    );
+  });
+
+  it('keeps the tap, ↑, ↓, 2× order for the actions that survive', () => {
+    const w = widget({
+      id: 'x', type: 'list', title: 'inbox',
+      items: [{ id: 'a', label: 'one' }, { id: 'b', label: 'two' }],
+      bindings: {
+        press: { op: 'page.prev' }, swipeUp: { op: 'page.prev' },
+        swipeDown: { op: 'page.next' }, doublePress: { op: 'widget.save' },
+      },
+    });
+    expect(hintText(w)).toBe(
+      `${glyphFor('swipeUp')} prev${HINT_SEPARATOR}${glyphFor('swipeDown')} next${HINT_SEPARATOR}${glyphFor('doublePress')} save`,
+    );
   });
 });
 

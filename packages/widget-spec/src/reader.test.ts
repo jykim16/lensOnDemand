@@ -148,15 +148,16 @@ describe('the gestures', () => {
   it('names page turns prev and next, and never says back', () => {
     const pages = readerPages(reader());
     const band = hintText(reader(1));
-    expect(band).toContain(`${GLYPHS.press.glyph} next`);
+    // The press and the down swipe both turn the page forward, so the band names the
+    // swipe once (chrome.ts: one gesture per action, the directional one first) and the
+    // press and the double click stay working aliases.
+    expect(band).toContain(`${GLYPHS.swipeDown.glyph} next`);
     expect(band).toContain(`${GLYPHS.swipeUp.glyph} prev`);
     expect(band).not.toContain('back');
-    // Page one has nothing to go back to, so the band offers only the way forward.
-    expect(hintText(reader(0))).toBe(`${GLYPHS.press.glyph} next${HINT_SEPARATOR}${GLYPHS.swipeDown.glyph} next`);
-    // The last page offers only the way back.
-    expect(hintText(reader(pages.length - 1))).toBe(
-      `${GLYPHS.swipeUp.glyph} prev${HINT_SEPARATOR}${GLYPHS.doublePress.glyph} prev`,
-    );
+    // Page one has nothing to go back to, so the band offers the way forward, once.
+    expect(hintText(reader(0))).toBe(`${GLYPHS.swipeDown.glyph} next`);
+    // The last page offers only the way back, once.
+    expect(hintText(reader(pages.length - 1))).toBe(`${GLYPHS.swipeUp.glyph} prev`);
   });
 
   it('is the page\'s undo on a double click when it is not a child view', () => {

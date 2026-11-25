@@ -64,9 +64,10 @@ describe('hints come from the bindings', () => {
 
   it('has no per-type strings left: a reader hint carries pages, and never says "back"', () => {
     const w = widget({ id: 'r', type: 'reader', title: 'invoice', body: readerBody });
-    // The press turns the page forward and the down swipe does the same; the up swipe has
-    // nothing to go back to from page one, so the band does not offer it.
-    expect(hintText(w)).toBe(`tap next${HINT_SEPARATOR}↓ next`);
+    // The press turns the page forward and the down swipe does the same, so the band names
+    // the swipe once and the press stays a working alias; the up swipe has nothing to go
+    // back to from page one, so the band does not offer it.
+    expect(hintText(w)).toBe(`↓ next`);
     expect(hintText(w)).not.toContain('back');
     const list = widget({ id: 'l', type: 'list', title: 'inbox', items: [{ id: 'a', label: 'one' }] });
     expect(hintText(list)).toBe('tap open');
