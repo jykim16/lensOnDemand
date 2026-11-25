@@ -37,6 +37,9 @@ export const tasks: PluginManifest = {
         widget: 'checklist',
         itemLabel: '{title}',
         maxItems: 20,
+        // Ticked from the phone as often as from the glasses, so the ticks are worth a
+        // couple of minutes and no more.
+        ttlSec: 120,
         onToggle: (ref, done, src) => ({ tool: 'complete', args: { list: src.list, task: ref, done } }),
       },
       async run({ list }, ctx) {
