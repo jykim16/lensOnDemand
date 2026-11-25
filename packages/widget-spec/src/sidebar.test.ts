@@ -120,6 +120,25 @@ describe('defaults yield to a sidebar', () => {
     expect(withDefaults(build(type)).bindings.doublePress).toEqual(today[type]);
   });
 
+  it('leaves a reader its prev, on the swipe it already had, and spends no row on a copy', () => {
+    const w = withDefaults(build('reader', { sidebar }));
+    // The double click is the panel's now, but `page.prev` is still reachable: the swipe up
+    // already runs it, so the panel gets no `prev` row duplicating a gesture (§4.7).
+    expect(w.bindings.doublePress).toBeUndefined();
+    expect(w.bindings.swipeUp).toEqual({ op: 'page.prev' });
+    expect(w.sidebar?.rows).toEqual([{ label: 'archive', action: { op: 'item.open' } }]);
+  });
+
+  it('moves the double press only when the remaining gestures do not already reach it', () => {
+    // The same type twice, differing only in whether a swipe still performs the double
+    // click's action: the rule is about the gestures the widget keeps, not about its type.
+    const swiped = build('reader', { sidebar, bindings: { swipeUp: { op: 'page.next' } } });
+    expect(withDefaults(swiped).sidebar?.rows[0]).toEqual({ label: 'prev', action: { op: 'page.prev' } });
+
+    const unswiped = withDefaults(build('reader', { sidebar }));
+    expect(unswiped.sidebar?.rows).toEqual([{ label: 'archive', action: { op: 'item.open' } }]);
+  });
+
   it("leaves a countdown's Reset in the menu, which is where Reset always lives", () => {
     const w = withDefaults(build('countdown', { sidebar }));
     // Save, Reset and Close are the menu's, so the double click it lost is not a row here:
