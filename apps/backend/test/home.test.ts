@@ -247,6 +247,48 @@ describe('POST /api/lens/saved/:id/send', () => {
     expect((await h.current()).widget?.id).toBe(first.widget.id);
   });
 
+  it('opens the row pressed second inside the launch window, not the one already on glass', async () => {
+    const h = harness();
+    const first = save(h, 'Pasta timer');
+    const second = save(h, 'Groceries');
+
+    const a = (await (await launch(h, first.id)).json()) as { widget: Widget; already: boolean };
+    const b = (await (await launch(h, second.id)).json()) as { widget: Widget; already: boolean };
+
+    // The guard is per row: the record says the last row opened was the other one.
+    expect(b.already).toBe(false);
+    expect(b.widget.id).not.toBe(a.widget.id);
+    expect(b.widget.savedFrom).toBe(second.id);
+    expect(b.widget.title).toBe('Groceries');
+    expect((await h.current()).widget?.id).toBe(b.widget.id);
+  });
+
+  it('saves a launched widget back into the entry it came from', async () => {
+    const h = harness();
+    // The entry's name and the widget's own title differ on purpose: only the row the
+    // launch recorded can say which entry this widget belongs to, so a Save that lands
+    // on this entry proves the record, and a Save that matched on title would add a twin.
+    const saved = h.device.saveWidget({
+      name: 'Pasta timer', triggers: [], description: '', params: [],
+      spec: { type: 'text', title: 'Timer', body: '9 minutes', bindings: {} },
+    });
+
+    const opened = (await (await launch(h, saved.id)).json()) as { widget: Widget };
+    expect(opened.widget.savedFrom).toBe(saved.id);
+
+    const res = await h.call('/api/lens/widget/save', { method: 'POST' });
+    const body = (await res.json()) as {
+      widget: Widget; saved: { id: string; version: number }; again: boolean;
+    };
+
+    expect(res.status).toBe(200);
+    expect(body.saved.id).toBe(saved.id);
+    expect(body.saved.version).toBe(2);
+    expect(body.again).toBe(true);
+    expect(body.widget.savedFrom).toBe(saved.id);
+    expect(h.saved()).toHaveLength(1);
+  });
+
   it('answers 404 with a reason when the row names a widget that is gone', async () => {
     const h = harness();
     const saved = save(h, 'Pasta timer');
