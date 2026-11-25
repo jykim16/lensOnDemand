@@ -168,11 +168,36 @@ export class DeviceObject extends DurableObject<AppEnv> {
     // stored or sent without it (legacy, or an older client) is given one as it opens,
     // and a widget that already has one keeps it (withStart).
     w = w ? this.openable(withStart(w)) : null;
+    this.rememberPosition(w);
     if (w) this.sql.exec('INSERT OR REPLACE INTO widgets (id, json, created) VALUES (?, ?, ?)', w.id, JSON.stringify(w), Date.now());
     this.kvSet('current', w);
     this.broadcast({ type: 'widget', widget: w, serverNow: Date.now() });
     return w;
   }
+  /**
+   * Reading positions, by library id: prose resumes where the wearer left it.
+   *
+   * The position is session state and not part of the definition — `saveCurrent` keeps
+   * the page out of the stored spec, so a saved widget still opens at its own start —
+   * and closing throws away the widget that carried it. The one place it survives a
+   * close is here, beside the library: `setCurrent` records the page of every reader
+   * that came from a library row, and `openSaved` puts it back when that row opens again
+   * (widget-types.md §4.5: "reading position remembered per widget and restored on
+   * return").
+   */
+  private positions(): Record<string, number> {
+    return this.kvGet<Record<string, number>>('positions') ?? {};
+  }
+
+  private rememberPosition(w: Widget | null) {
+    const from = w?.savedFrom;
+    if (!from || w.type !== 'reader') return;
+    const page = Math.max(0, w.page ?? 0);
+    const positions = this.positions();
+    if (positions[from] === page) return;
+    this.kvSet('positions', { ...positions, [from]: page });
+  }
+
   private back(): Widget | null {
     const stack = this.kvGet<Widget[]>('stack') ?? [];
     const prev = stack.pop() ?? null;
@@ -374,6 +399,8 @@ export class DeviceObject extends DurableObject<AppEnv> {
 
   deleteSaved(id: string) {
     this.sql.exec('DELETE FROM saved_widgets WHERE id = ?', id);
+    const { [id]: _gone, ...rest } = this.positions();
+    this.kvSet('positions', rest);
   }
 
   /** Send to lens: make it the current widget and push it down the socket. */
@@ -393,7 +420,12 @@ export class DeviceObject extends DurableObject<AppEnv> {
    * this entry instead of taking over whichever entry shares the widget's title.
    */
   private openSaved(saved: SavedWidget): Widget {
-    const w = this.setCurrent(this.stamp(withDefaults(fillParams(saved, this.newId()))), { push: true })!;
+    const base = fillParams(saved, this.newId());
+    // A reader comes back to the page the wearer left it on; anything else opens on its
+    // own start, because the only position a widget has is prose's.
+    const at = this.positions()[saved.id];
+    const resumed = at != null && base.type === 'reader' ? { ...base, page: at } : base;
+    const w = this.setCurrent(this.stamp(withDefaults(resumed)), { push: true })!;
     this.sql.exec('UPDATE saved_widgets SET last_used = ? WHERE id = ?', Date.now(), saved.id);
     return w;
   }

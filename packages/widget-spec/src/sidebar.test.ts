@@ -105,7 +105,8 @@ describe('defaults yield to a sidebar', () => {
     checklist: undefined,
     counter: { op: 'counter.undo' },
     list: { op: 'item.add', delta: -1 },
-    reader: undefined,
+    // A reader's double click is the undo of its last forward turn (widget-types.md §4.5).
+    reader: { op: 'page.prev' },
   };
 
   it.each(WIDGET_TYPES)('leaves a %s widget with no doublePress binding', (type) => {

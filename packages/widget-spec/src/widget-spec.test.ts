@@ -229,7 +229,7 @@ describe('lens style', () => {
     expect(hintVerb({ op: 'timer.add', seconds: 60 })).toBe('+1m');
     expect(hintVerb({ op: 'timer.add', seconds: -30 })).toBe('-30s');
     expect(hintVerb({ op: 'counter.add', counterId: 'a', delta: 1 })).toBe('+1');
-    expect(hintVerb({ op: 'page.prev' })).toBe('back');
+    expect(hintVerb({ op: 'page.prev' })).toBe('prev');
   });
 
   it("keeps the time's-up digits visible", () => {
