@@ -12,9 +12,6 @@ export interface Secrets {
 
 export type AppEnv = Env & Secrets;
 
-/** One owner for the hackathon: the lens token and the Telegram owner map to the same Durable Object. */
-export const OWNER = 'owner';
-
 export function missingSecrets(env: Partial<Secrets>): string[] {
   const names: (keyof Secrets)[] = [
     'OPENAI_API_KEY', 'DEEPGRAM_API_KEY', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET',

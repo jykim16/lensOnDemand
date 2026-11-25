@@ -12,7 +12,8 @@ import {
   CONFIRM_TTL_MS, failureTitle, matchConfirm, needsSelectedRef, resolveAction,
   type ActionInput, type LifecycleOp, type PendingConfirm,
 } from './actions.js';
-import { open, seal } from './crypto.js';
+import { open, randomToken, seal } from './crypto.js';
+import { LEGACY_OWNER, encodeOwnerState } from './owner.js';
 import { exchangeCode, refreshAccess, revoke, startLink } from './google.js';
 import { audioPipe, openDeepgram, type SttSession } from './deepgram.js';
 
@@ -124,7 +125,8 @@ export class DeviceObject extends DurableObject<AppEnv> {
       CREATE TABLE IF NOT EXISTS connections (
         key TEXT PRIMARY KEY, kind TEXT NOT NULL, scopes TEXT NOT NULL, secret TEXT NOT NULL,
         status TEXT NOT NULL, last_ok INTEGER, updated INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS oauth_states (state TEXT PRIMARY KEY, verifier TEXT NOT NULL, expires INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS oauth_states (
+        state TEXT PRIMARY KEY, owner TEXT NOT NULL, verifier TEXT NOT NULL, expires INTEGER NOT NULL);
     `);
     // Launching from the home page records when a saved widget was last used, which the
     // library orders on. Rows written before this column existed have no use time, and
@@ -133,6 +135,14 @@ export class DeviceObject extends DurableObject<AppEnv> {
       "SELECT COUNT(*) AS n FROM pragma_table_info('saved_widgets') WHERE name = 'last_used'",
     ).toArray()[0]?.n;
     if (!hasUsed) this.sql.exec('ALTER TABLE saved_widgets ADD COLUMN last_used INTEGER');
+    // Every link started before multi-user was the single owner's, so a state already
+    // in flight keeps redeeming into this object instead of being stranded by the column.
+    const hasStateOwner = this.sql.exec<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM pragma_table_info('oauth_states') WHERE name = 'owner'",
+    ).toArray()[0]?.n;
+    if (!hasStateOwner) {
+      this.sql.exec(`ALTER TABLE oauth_states ADD COLUMN owner TEXT NOT NULL DEFAULT '${LEGACY_OWNER}'`);
+    }
   }
 
   // ---------- small storage helpers ----------
@@ -593,19 +603,36 @@ export class DeviceObject extends DurableObject<AppEnv> {
     this.accessCache.delete(key);
   }
 
-  /** Google sign-in link covering every Google plugin's scopes, so one sign-in connects Gmail and Tasks. */
-  async googleStart(): Promise<string> {
+  /**
+   * Google sign-in link covering every Google plugin's scopes, so one sign-in connects
+   * Gmail and Tasks. The state names the owner that started it: the callback arrives
+   * from Google with no credential of its own, so that name is how it finds this object.
+   */
+  async googleStart(ownerId: string): Promise<string> {
     const scopes = [...new Set(PLUGINS.flatMap((p) => (p.auth.kind === 'oauth' && p.auth.provider === 'google' ? p.auth.scopes : [])))];
-    const link = await startLink({ clientId: this.env.GOOGLE_CLIENT_ID, redirectUri: this.redirectUri(), scopes });
+    const state = `${encodeOwnerState(ownerId)}.${randomToken(24)}`;
+    const link = await startLink({ clientId: this.env.GOOGLE_CLIENT_ID, redirectUri: this.redirectUri(), scopes, state });
     this.sql.exec('DELETE FROM oauth_states WHERE expires < ?', Date.now());
-    this.sql.exec('INSERT INTO oauth_states (state, verifier, expires) VALUES (?, ?, ?)', link.state, link.verifier, link.expiresAt);
+    this.sql.exec(
+      'INSERT INTO oauth_states (state, owner, verifier, expires) VALUES (?, ?, ?, ?)',
+      link.state, ownerId, link.verifier, link.expiresAt,
+    );
     return link.url;
   }
 
-  async googleCallback(state: string, code: string): Promise<{ ok: boolean; reason?: string }> {
-    const row = this.sql.exec<{ verifier: string; expires: number }>('SELECT verifier, expires FROM oauth_states WHERE state = ?', state).toArray()[0];
+  /**
+   * `ownerId` is the owner the callback resolved from the state's own name, and this
+   * object is that owner's. The row has to agree: a state minted in one person's object
+   * can then never deposit a refresh token in another's, even if the two ever shared a
+   * storage area by mistake.
+   */
+  async googleCallback(ownerId: string, state: string, code: string): Promise<{ ok: boolean; reason?: string }> {
+    const row = this.sql.exec<{ verifier: string; expires: number; owner: string }>(
+      'SELECT verifier, expires, owner FROM oauth_states WHERE state = ?', state,
+    ).toArray()[0];
     this.sql.exec('DELETE FROM oauth_states WHERE state = ?', state);
     if (!row || row.expires < Date.now()) return { ok: false, reason: 'sign-in link expired, start again from the studio' };
+    if (row.owner !== ownerId) return { ok: false, reason: 'that sign-in belongs to another account' };
     const tokens = await exchangeCode({
       code, verifier: row.verifier, clientId: this.env.GOOGLE_CLIENT_ID,
       clientSecret: this.env.GOOGLE_CLIENT_SECRET, redirectUri: this.redirectUri(),
