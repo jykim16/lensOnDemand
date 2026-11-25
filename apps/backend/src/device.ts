@@ -9,7 +9,7 @@ import { requestWidget } from './agent.js';
 import { PLUGINS, bindSelected, findTool } from './plugins.js';
 import { open, seal } from './crypto.js';
 import { exchangeCode, refreshAccess, revoke, startLink } from './google.js';
-import { openDeepgram, type SttSession } from './deepgram.js';
+import { audioPipe, openDeepgram, type SttSession } from './deepgram.js';
 
 /**
  * One Durable Object per pair of glasses (one owner for the hackathon). It holds
@@ -41,6 +41,7 @@ export class DeviceObject extends DurableObject<AppEnv> {
   private sql: SqlStorage;
   private sockets = new Set<WebSocket>();
   private stt: SttSession | null = null;
+  private audio = audioPipe();
   private accessCache = new Map<string, { token: string; until: number }>();
 
   constructor(ctx: DurableObjectState, env: AppEnv) {
@@ -250,6 +251,7 @@ export class DeviceObject extends DurableObject<AppEnv> {
     if (req.headers.get('Upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 });
     const { 0: client, 1: server } = new WebSocketPair();
     server.accept();
+    server.binaryType = 'arraybuffer';
     this.sockets.add(server);
     server.addEventListener('message', (ev) => this.onSocketMessage(server, ev.data));
     server.addEventListener('close', () => this.sockets.delete(server));
@@ -258,9 +260,9 @@ export class DeviceObject extends DurableObject<AppEnv> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  private async onSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
+  private async onSocketMessage(ws: WebSocket, data: string | ArrayBuffer | Blob) {
     if (typeof data !== 'string') {
-      this.stt?.send(data);
+      this.audio.push(this.stt, data);
       return;
     }
     let msg: { type?: string; text?: string };
@@ -273,6 +275,7 @@ export class DeviceObject extends DurableObject<AppEnv> {
       } else if (msg.type === 'listen.end') {
         const stt = this.stt;
         this.stt = null;
+        await this.audio.drained();
         const transcript = stt ? await stt.finish() : '';
         stt?.close();
         if (!transcript) this.broadcast({ type: 'state', text: "didn't catch that" });
