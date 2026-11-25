@@ -1,0 +1,72 @@
+import type { Action, Gesture } from './schema.js';
+
+/**
+ * Lens design rules (LENS-6 section 3). The renderer and apps/lens read these
+ * instead of magic numbers. Glyphs were checked against the G2 font in the
+ * Even Hub simulator 0.9.5: ✓ (U+2713) and ✕ (U+2715) have no glyph, so done
+ * and error use ● and × instead.
+ */
+
+/** textColor levels: 4 the one focal value, 3 content, 2 secondary, 1 chrome. */
+export const BRIGHTNESS = { focal: 4, content: 3, secondary: 2, chrome: 1, off: 0 } as const;
+export type Brightness = (typeof BRIGHTNESS)[keyof typeof BRIGHTNESS];
+
+/** Whole rows the body may hold; never render a partial row. */
+export const MAX_BODY_ROWS = 6;
+
+/** Glyphs the G2 font renders, with the ASCII word to use where a glyph can't go. */
+export const GLYPHS = {
+  press: { glyph: 'tap', ascii: 'tap' },
+  swipeUp: { glyph: '↑', ascii: 'up' },
+  swipeDown: { glyph: '↓', ascii: 'dn' },
+  doublePress: { glyph: '2×', ascii: '2x' },
+  hold: { glyph: 'hold', ascii: 'hold' },
+  done: { glyph: '●', ascii: '[x]' },
+  open: { glyph: '○', ascii: '[ ]' },
+  error: { glyph: '×', ascii: 'x' },
+  listening: { glyph: '●', ascii: '*' },
+  thinking: { glyph: '…', ascii: '...' },
+  ellipsis: { glyph: '…', ascii: '...' },
+  railOn: { glyph: '━', ascii: '=' },
+  railOff: { glyph: '─', ascii: '-' },
+} as const;
+export type GlyphName = keyof typeof GLYPHS;
+
+export function glyph(name: GlyphName, ascii = false): string {
+  return ascii ? GLYPHS[name].ascii : GLYPHS[name].glyph;
+}
+
+/** Order gestures appear in the hint band. */
+export const HINT_ORDER: readonly Gesture[] = ['press', 'swipeUp', 'swipeDown', 'doublePress'];
+export const MAX_HINT_PAIRS = 3;
+export const HINT_SEPARATOR = '  ·  ';
+
+/** One lowercase verb (or short value) per op, for `glyph verb` hint pairs. */
+export function hintVerb(action: Action): string {
+  switch (action.op) {
+    case 'timer.pause': return 'pause';
+    case 'timer.resume': return 'resume';
+    case 'timer.cancel': return 'cancel';
+    case 'timer.add': {
+      const s = action.seconds;
+      const v = s % 60 === 0 ? `${Math.abs(s / 60)}m` : `${Math.abs(s)}s`;
+      return (s < 0 ? '-' : '+') + v;
+    }
+    case 'item.toggle': return 'check';
+    case 'item.open': return 'open';
+    case 'counter.add': return action.delta < 0 ? String(action.delta) : `+${action.delta}`;
+    case 'counter.undo': return 'undo';
+    case 'page.next': return 'next';
+    case 'page.prev': return 'back';
+    case 'plugin.call': return 'run';
+  }
+}
+
+/** Time's up: 1 Hz between focal and chrome for 10 s, then steady focal. Never 0, so the digits stay readable. */
+export const TIMES_UP_PULSE = {
+  on: BRIGHTNESS.focal,
+  off: BRIGHTNESS.chrome,
+  periodMs: 1000,
+  durationMs: 10_000,
+  settle: BRIGHTNESS.focal,
+} as const;

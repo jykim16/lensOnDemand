@@ -7,19 +7,38 @@
     <!-- Telegram's Mini App script, loaded from Telegram as its docs say. -->
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
-      :root { color-scheme: light dark; }
-      body { margin: 0; font: 16px system-ui; background: var(--tg-theme-bg-color, #fff); color: var(--tg-theme-text-color, #111); }
-      nav { display: flex; gap: 4px; padding: 8px; position: sticky; top: 0; background: var(--tg-theme-secondary-bg-color, #f2f2f2); }
+      :root {
+        color-scheme: light dark;
+        --bg: var(--tg-theme-secondary-bg-color, #efeff3);
+        --surface: var(--tg-theme-section-bg-color, #ffffff);
+        --separator: var(--tg-theme-section-separator-color, #c8c7cc);
+        --text: var(--tg-theme-text-color, #000000);
+        --text-2: var(--tg-theme-hint-color, var(--tg-theme-subtitle-text-color, #999999));
+        --section-label: var(--tg-theme-section-header-text-color, #6d6d72);
+        --accent: var(--tg-theme-accent-text-color, var(--tg-theme-link-color, #2481cc));
+        --action: var(--tg-theme-button-color, #2481cc);
+        --on-action: var(--tg-theme-button-text-color, #ffffff);
+        --danger: var(--tg-theme-destructive-text-color, #ff3b30);
+        --lens-bg: #000;
+        --lens-ink-1: #1f5a1f;
+        --lens-ink-2: #2f8f2f;
+        --lens-ink-3: #3fbf3f;
+        --lens-ink-4: #5fff5f;
+      }
+      body { margin: 0; font: 16px system-ui; background: var(--bg); color: var(--text); }
+      nav { display: flex; gap: 4px; padding: 8px; position: sticky; top: 0; background: var(--bg); }
       nav button { flex: 1; }
       main { padding: 12px; }
       button { font: inherit; padding: 8px 12px; border: 0; border-radius: 8px;
-        background: var(--tg-theme-button-color, #2a7); color: var(--tg-theme-button-text-color, #fff); }
-      button.secondary { background: var(--tg-theme-secondary-bg-color, #ddd); color: inherit; }
-      textarea, input { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; margin: 4px 0 8px; }
-      .card { border: 1px solid #8884; border-radius: 10px; padding: 10px; margin-bottom: 10px; }
-      .muted { opacity: .7; font-size: 14px; }
-      pre { white-space: pre-wrap; font-size: 12px; background: #8881; padding: 8px; border-radius: 8px; }
-      .lens { width: 288px; height: 144px; background: #000; color: #3f3; font: 10px/13.5px ui-monospace, monospace;
+        background: var(--action); color: var(--on-action); }
+      button.secondary { background: var(--bg); color: var(--accent); }
+      textarea, input { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; margin: 4px 0 8px;
+        background: var(--surface); color: var(--text); border: 1px solid var(--separator); border-radius: 10px; }
+      textarea::placeholder, input::placeholder { color: var(--text-2); }
+      .card { background: var(--surface); border: 1px solid var(--separator); border-radius: 10px; padding: 10px; margin-bottom: 10px; }
+      .muted { color: var(--text-2); font-size: 14px; }
+      pre { white-space: pre-wrap; font-size: 12px; background: var(--surface); padding: 8px; border-radius: 8px; }
+      .lens { width: 288px; height: 144px; background: var(--lens-bg); color: var(--lens-ink-3); font: 10px/13.5px ui-monospace, monospace;
         white-space: pre; overflow: hidden; position: relative; border-radius: 6px; }
       .lens div { position: absolute; left: 2px; right: 2px; overflow: hidden; }
     </style>
