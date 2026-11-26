@@ -15,6 +15,8 @@ const agent = () => buildAgent({
   apiKey: 'unused', model: 'unused', mode: 'studio', library: [], current: null, connected: [],
 });
 const instructions = String(agent().instructions);
+/** The same words with the array's line breaks flattened: wrapping is not part of what is pinned. */
+const flat = instructions.replace(/\s+/g, ' ');
 
 /** The strict shape, filled: a model emits every key, so only what a case sets is spelled here. */
 const output = (spec: Record<string, unknown>): AgentWidget => AgentWidgetSchema.parse({
@@ -146,9 +148,9 @@ describe('every capability the prompt teaches is one the schema accepts', () => 
     // The rule the runtime enforces (withDefaults): the panel spends the double click, the type's
     // old double-click action moves to the panel's first row only when nothing else reaches it,
     // and a moved default is the host's row — an authored one would be a second way to do it.
-    expect(instructions).toContain('A widget with a panel owns the double click both ways: bind no doublePress on it');
-    expect(instructions).toContain(
-      'the type\'s old double-click action moves into the panel\'s first row only when no other\nremaining gesture reaches it',
+    expect(flat).toContain('A widget with a panel owns the double click both ways: bind no doublePress on it');
+    expect(flat).toContain(
+      "the type's old double-click action moves into the panel's first row only when no other remaining gesture reaches it",
     );
   });
 

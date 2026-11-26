@@ -22,7 +22,8 @@
     "build": "pnpm -r --workspace-concurrency=1 build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
-    "deploy": "pnpm build && pnpm --filter @lod/backend run deploy"
+    "deploy": "pnpm build && pnpm --filter @lod/backend run deploy",
+    "agent:intent": "node scripts/agent-intent.mjs"
   },
   "devDependencies": {
     "@types/node": "26.6.7",

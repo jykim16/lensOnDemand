@@ -197,8 +197,10 @@ describe('a selected row field moves the rows', () => {
 });
 
 describe('a selected figure field moves the clock', () => {
+  // The figure's own zone, stated: a clock reading is a locale question, so the fixture says UTC
+  // rather than inheriting whichever zone the test runner happens to be set to.
   const clock = (extra: Record<string, unknown> = {}) => widget({
-    id: 'c', type: 'countdown', title: 'home',
+    id: 'c', type: 'countdown', title: 'home', timezone: 'UTC',
     countdown: { mode: 'clock' },
     sidebar: {
       rows: [{ label: 'home', action: { op: 'data.refresh' }, value: 'Asia/Tokyo' }],
@@ -216,8 +218,11 @@ describe('a selected figure field moves the clock', () => {
     // 12:00 UTC is 21:00 in Tokyo; the device's own clock is whatever this machine is set to.
     expect(reading.whole).toBe('21:00');
     expect(figureReading(w, now).whole).not.toBe(reading.whole);
-    // A zone this runtime does not know falls back to the device rather than drawing a wrong hour.
-    expect(figureReading(withSidebarSelect(w, 'timezone', 'Mars/Olympus'), now).whole).toBe(figureReading(w, now).whole);
+    // A zone this runtime does not know falls back to the device rather than drawing a wrong hour,
+    // so the comparison is against a clock that names no zone — the device's own reading.
+    const ambient = clock({ timezone: undefined });
+    expect(figureReading(withSidebarSelect(ambient, 'timezone', 'Mars/Olympus'), now).whole)
+      .toBe(figureReading(ambient, now).whole);
     // And the all row clears it.
     expect(withSidebarSelect(tokyo, 'timezone', null).timezone).toBeUndefined();
   });
