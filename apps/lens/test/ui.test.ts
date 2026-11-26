@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { WidgetSchema, withDefaults, type Widget } from '@lod/widget-spec';
-import { liveConfirm, menuFor, menuId, menuPick, takesFrame } from '../src/ui.js';
+import { cardPress, liveConfirm, menuFor, menuId, menuPick, takesFrame } from '../src/ui.js';
 
 const widget = (extra: Record<string, unknown> = {}): Widget => withDefaults(WidgetSchema.parse({
   id: 'w1', type: 'checklist', title: 'groceries', items: [{ id: 'a', label: 'milk' }], bindings: {}, ...extra,
@@ -57,5 +57,33 @@ describe('a confirm prompt belongs to the widget that asked for it', () => {
 
   it('reports no prompt when none was asked', () => {
     expect(liveConfirm(null, widget())).toBeNull();
+  });
+});
+
+describe('a press on a card that carries its own panel rows', () => {
+  const deck = (rows: unknown[] | null) => withDefaults(WidgetSchema.parse({
+    id: 'd', type: 'list', title: 'maths', selected: 0, bindings: {},
+    items: [
+      { id: 'a', label: 'what is 7 × 8', ...(rows ? { rows } : {}) },
+      { id: 'b', label: 'what is 9 × 6', rows: [{ label: 'answer', open: { body: '54' } }] },
+    ],
+  }));
+
+  it('reads the answer at once when the card has exactly one thing to show', () => {
+    expect(cardPress(deck([{ label: 'answer', open: { body: '56' } }]), 0)).toEqual({ answer: { body: '56' } });
+  });
+
+  it('opens the card’s panel without reading anything when it holds several rows', () => {
+    const rows = [
+      { label: 'archive', action: { op: 'plugin.call', plugin: 'gmail', tool: 'archive', args: {}, confirm: false } },
+      { label: 'snooze', open: { body: 'until tomorrow' } },
+    ];
+    expect(cardPress(deck(rows), 0)).toEqual({ answer: null });
+    expect(cardPress(deck(null), 0)).toBeNull();
+  });
+
+  it('follows the border, so every card reads its own answer', () => {
+    const w = deck([{ label: 'answer', open: { body: '56' } }]);
+    expect(cardPress(w, 1)).toEqual({ answer: { body: '54' } });
   });
 });

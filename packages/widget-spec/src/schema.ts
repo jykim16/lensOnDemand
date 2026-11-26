@@ -106,6 +106,13 @@ export const ViewRefSchema = z.object({
   title: z.string().max(LIMITS.titleChars).optional(),
   body: z.string().max(LIMITS.bodyChars).optional(),
   pages: z.array(z.string().max(LIMITS.bodyChars)).optional(),
+  /**
+   * Where a press on this prose shows it: the panel (§4.7, the peek) or the page (the drill-in
+   * of §4.4, which is what a ref meant before the field existed). It belongs to the ref and not
+   * to a new op, because it is the same prose in the same place on glass either way — only the
+   * rectangle differs, and the row that carries it already says what it opens.
+   */
+  target: z.enum(['sidebar', 'body']).optional(),
 });
 export type ViewRef = z.infer<typeof ViewRefSchema>;
 
@@ -119,6 +126,13 @@ export const ActionSchema = z.discriminatedUnion('op', [
    */
   z.object({ op: z.literal('timer.toggle') }),
   z.object({ op: z.literal('timer.add'), seconds: z.number().int() }),
+  /**
+   * Start a countdown over from a duration the wearer picked: `value.set` for a figure, and
+   * what a preset row is (widget-types.md §4.7). `timer.add` is the ramp — one minute more
+   * than whatever is left — and a preset that added instead of set would say `5 min` and
+   * mean "five more", which is the one thing a preset must never do.
+   */
+  z.object({ op: z.literal('timer.set'), seconds: z.number().int().positive() }),
   /** Record a lap on a stopwatch at the time the press lands. */
   z.object({ op: z.literal('timer.lap') }),
   z.object({ op: z.enum(['item.toggle', 'item.open']) }),
@@ -171,6 +185,13 @@ export const LIFECYCLE_OPS: readonly Action['op'][] = ['widget.save', 'widget.re
 /** The label of the sidebar's overflow row, the one row that runs nothing. */
 export const SIDEBAR_MORE_LABEL = 'more…';
 
+/**
+ * A card's own panel rows, read lazily: the row schema is declared below the item that may carry
+ * it (a sidebar row can carry an item's open, never the other way round), and a deck's cards use
+ * exactly the rows a widget's panel does. The cap is the panel's, because that is what it draws.
+ */
+const ItemRowsSchema = z.array(z.lazy(() => SidebarRowSchema)).max(LIMITS.sidebarRows);
+
 export const ItemSchema = z.object({
   id: z.string(),
   label: z.string().max(63), // simulator caps list item text at 63 bytes
@@ -185,8 +206,14 @@ export const ItemSchema = z.object({
   format: z.string().optional(),
   done: z.boolean().optional(),
   ref: z.string().optional(), // the plugin's own id, e.g. a Gmail message id
-  /** The child view a click on this row pushes (§4.4). */
+  /** The prose a click on this row shows (§4.4, or in the panel when its ref says so). */
   open: ViewRefSchema.optional(),
+  /**
+   * The panel's rows for this row alone (§4.7): a deck's cards each carry their answer, so the
+   * panel follows the border while the widget's own rows stay the fallback. The cap is four per
+   * card for the same reason it is four for a widget — that is what the panel draws.
+   */
+  rows: ItemRowsSchema.optional(),
   /** A plugin call, for a row with nothing to modify. */
   action: ActionSchema.optional(),
 });
@@ -385,12 +412,17 @@ export type ChildView = z.infer<typeof ChildViewSchema>;
  * has no rows of its own, so nothing can open from inside it — which is why this is one
  * entry rather than a stack, and why closing it goes back to the panel's rows.
  */
-export const PeekSchema = z.object({
-  row: z.number().int().nonnegative(),
-  page: z.number().int().nonnegative().optional(),
-  /** Where the prose is drawn: the panel (the usual) or the page a `region: 'body'` row asked for. */
-  region: z.enum(['sidebar', 'body']).optional(),
-});
+export const PeekSchema = z
+  .object({
+    /** The panel row whose `open` is showing; absent when a card's own prose is (the deck, §4.7). */
+    row: z.number().int().nonnegative().optional(),
+    /** The body row whose own `open` targets the panel: a deck's card, read on the card's press. */
+    itemId: z.string().optional(),
+    page: z.number().int().nonnegative().optional(),
+    /** Where the prose is drawn: the panel (the usual) or the page a `region: 'body'` row asked for. */
+    region: z.enum(['sidebar', 'body']).optional(),
+  })
+  .refine((p) => (p.row == null) !== (p.itemId == null), 'a peek is a panel row\'s prose or a card\'s, and never both');
 export type Peek = z.infer<typeof PeekSchema>;
 
 export const WidgetStateSchema = z.object({
@@ -526,11 +558,10 @@ export const WidgetSchema = z
     }
 
     const sidebar = w.sidebar;
-    if (!sidebar) return;
-    need(sidebar.rows.length > 0, 'sidebar needs at least one row: an empty one would draw nothing');
+    if (sidebar) need(sidebar.rows.length > 0, 'sidebar needs at least one row: an empty one would draw nothing');
     // The field a `select` hook points has to be one the widget's own presenter can use, or
     // the row would be a wish: a reader has no rows to filter and a figure has no border.
-    const hook = sidebar.hook;
+    const hook = sidebar?.hook;
     if (hook && 'select' in hook) {
       const presenter = presenterOf(w.type);
       const fields = PRESENTER_SELECT_FIELDS[presenter];
@@ -539,11 +570,43 @@ export const WidgetSchema = z
         `sidebar select "${hook.select}" on a ${w.type} widget: its ${presenter} presenter selects ${fields.join(', ')}`,
       );
     }
-    for (const [i, row] of sidebar.rows.entries()) {
+    const selecting = !!hook && 'select' in hook;
+    // The panel hosts the bordered card's rows when it has any, and the widget's rows otherwise
+    // (§4.7), so a card's rows are panel rows too and are held to the same rules. A widget whose
+    // only rows are its cards' is still a widget with a panel.
+    const cardRows = (w.items ?? []).filter((it) => it.rows?.length);
+    const allRows = [...(sidebar?.rows ?? []), ...cardRows.flatMap((it) => it.rows!)];
+    // A peek is checked before the rows are counted: it can be a card's own prose, which is a
+    // peek with no panel rows behind it at all.
+    if (w.peek) {
+      if (w.peek.itemId != null) {
+        // A card's own prose, which is only a peek when its ref says the panel is where it goes.
+        const card = w.items?.find((it) => it.id === w.peek!.itemId);
+        need(
+          !!card?.open && card.open.target === 'sidebar',
+          `peek item ${w.peek.itemId} has no open targeted at the sidebar: a card shows prose in the panel only when its ref says so`,
+        );
+      } else {
+        const rows = (w.items ?? [])[w.selected ?? 0]?.rows?.length
+          ? w.items![w.selected ?? 0]!.rows!
+          : sidebar?.rows ?? [];
+        need(
+          !!rows[w.peek.row ?? 0]?.open,
+          `peek row ${w.peek.row} has no open: a peek shows the prose a sidebar row carries`,
+        );
+      }
+    }
+    if (!allRows.length) return;
+    for (const [i, row] of allRows.entries()) {
       // A row is a command or a peek, never both: one press cannot run something and show
       // the prose something else is about.
+      //
+      // Under a `select` hook a row may carry neither, because that is what a row does there:
+      // §4.7's filters, contents and timezones are rows that *point* the body and run nothing.
+      // Requiring a filler action made every such row press something it did not mean, and the
+      // intent routes the select first, so the filler was dead data that only looked like a command.
       need(
-        (!!row.action || !!row.open) && !(row.action && row.open),
+        !(row.action && row.open) && (selecting || !!row.action || !!row.open),
         `sidebar row "${row.label}" needs an action or an open, and not both`,
       );
       if (row.action) {
@@ -553,7 +616,7 @@ export const WidgetSchema = z
         );
         // It is the last of the four rendered rows by definition, so nothing can follow it.
         need(
-          row.action.op !== 'sidebar.more' || i === sidebar.rows.length - 1,
+          row.action.op !== 'sidebar.more' || i === allRows.length - 1,
           `sidebar row "${row.label}" is sidebar.more: the overflow row is the last row of a sidebar and nothing follows it`,
         );
       }
@@ -565,12 +628,6 @@ export const WidgetSchema = z
       !double,
       `doublePress is bound to ${double?.op}, but this widget has a sidebar: a double click has to open and close it`,
     );
-    if (w.peek) {
-      need(
-        !!sidebar.rows[w.peek.row]?.open,
-        `peek row ${w.peek.row} has no open: a peek shows the prose a sidebar row carries`,
-      );
-    }
     // A sidebar that repeats a gesture or a menu row teaches the wearer that the gestures
     // and the menu are optional (widget-types.md §4.7). Refused here rather than tie-broken
     // while drawing, so a widget never reaches the glass with two ways to do one thing.
@@ -580,7 +637,7 @@ export const WidgetSchema = z
         : v));
     const menu = new Set((w.menu ?? []).map((m) => shape(m.action)));
     const gestures = new Map(Object.entries(w.bindings).flatMap(([g, a]) => (a ? [[shape(a), g] as const] : [])));
-    for (const row of sidebar.rows) {
+    for (const row of allRows) {
       if (!row.action) continue; // a row that peeks runs nothing, so it can repeat nothing
       need(
         !menu.has(shape(row.action)),

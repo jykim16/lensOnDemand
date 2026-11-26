@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
-  FIGURE_MODES, GESTURES, LIMITS, WIDGET_TYPES, WidgetSchema,
-  type Action, type Sidebar, type ViewRef, type Widget,
+  FIGURE_MODES, GESTURES, LIMITS, SIDEBAR_SELECT_FIELDS, WIDGET_TYPES, WidgetSchema,
+  type Action, type Domain, type Sidebar, type ViewRef, type Widget,
 } from './schema.js';
 import { createWidget } from './ops.js';
 
@@ -17,18 +17,83 @@ import { createWidget } from './ops.js';
 
 const n = <T extends z.ZodType>(t: T) => t.nullable();
 
+/**
+ * The formats a row may name (widget-types.md §4.3), as the model's own menu. It is the
+ * registry's key list and a test holds the two together: a name the output type accepts but
+ * `formats.ts` does not draw would be a cell that silently falls back, and a format the
+ * registry draws but the model cannot name is an experience only a fixture can reach.
+ */
+export const AGENT_FORMATS = [
+  'glyphPair', 'integer', 'pips', 'letter', 'bar', 'clock', 'duration', 'percent', 'enumLabel',
+] as const;
+
+/** A value the strict twin can carry: the same union the runtime row holds. */
+const AgentValueSchema = z.union([z.string(), z.number(), z.boolean()]);
+
+/**
+ * A row's domain (§4.1), flattened for strict mode: one object, `kind` picking the shape, and
+ * every field present so the model always emits it. `min`/`max`/`step` belong to `range`,
+ * `options` to `enum`, and `wrap` to either — the conversion in `toWidget` reads only the
+ * fields the kind owns, so an irrelevant null costs the widget nothing.
+ */
+export const AgentDomainSchema = z.object({
+  kind: z.enum(['bool', 'range', 'enum']).describe(
+    'bool: a check or a switch. range: a number between min and max, moved by step. enum: a closed menu of options',
+  ),
+  min: n(z.number()).describe('range only; null otherwise'),
+  max: n(z.number()).describe('range only; null otherwise'),
+  step: n(z.number()).describe('range only, above zero; null otherwise'),
+  wrap: n(z.boolean()).describe('range or enum: past the last value, continue at the first; null to stop at the end'),
+  options: n(
+    z.array(
+      z.object({
+        id: z.string().describe('the value the row holds'),
+        label: z.string().describe('what the option is called on glass'),
+        glyph: n(z.string()).describe('one character to draw instead of the word, when the font has it; null otherwise'),
+      }),
+    ),
+  ).describe('enum only: the menu, in order; null otherwise'),
+});
+export type AgentDomain = z.infer<typeof AgentDomainSchema>;
+
+/**
+ * The prose a row opens (§4.4, and a sidebar row's peek §4.7): the child view's own text, so
+ * nothing has to be fetched to open it. `pages` is how a reader is authored one page at a
+ * time; `body` is one block of prose.
+ */
+export const AgentViewRefSchema = z.object({
+  title: n(z.string()).describe('the title band while the prose shows; null keeps the widget’s title'),
+  body: n(z.string()).describe('one page of prose; null when pages is set'),
+  pages: n(z.array(z.string())).describe('the prose one page at a time; null when body is set'),
+  target: n(z.enum(['sidebar', 'body'])).describe(
+    'where a press shows this prose: "sidebar" puts it in the panel (a deck answers on the card), "body" replaces the page; null is the page',
+  ),
+});
+export type AgentViewRef = z.infer<typeof AgentViewRefSchema>;
+
 export const AgentActionSchema = z.discriminatedUnion('op', [
   z.object({ op: z.enum(['timer.pause', 'timer.resume', 'timer.cancel']) }),
-  z.object({ op: z.literal('timer.add'), seconds: z.number().int() }),
+  z.object({ op: z.literal('timer.toggle') }).describe('a stopwatch’s one press: starts it, pauses it, resumes it'),
+  z.object({ op: z.literal('timer.add'), seconds: z.number().int() }).describe(
+    'moves a countdown by seconds, negative to take time off: the ramp (+1m, -1m)',
+  ),
+  z.object({ op: z.literal('timer.set'), seconds: z.number().int() }).describe(
+    'starts a countdown over at this duration: a preset row (1 min, 5 min, 25 min)',
+  ),
+  z.object({ op: z.literal('timer.lap') }).describe('a stopwatch records a lap at the press'),
   z.object({ op: z.enum(['item.toggle', 'item.open']) }),
   z.object({ op: z.literal('item.add'), delta: z.number().int() }).describe(
     'adds delta to the selected row\'s value: press delta 1, doublePress delta -1',
+  ),
+  z.object({ op: z.enum(['value.next', 'value.prev']) }).describe(
+    'moves the selected row forward or back inside its domain: checks a bool, +/- step a range, next/previous an enum',
   ),
   z.object({ op: z.literal('counter.add'), counterIndex: z.number().int(), delta: z.number().int() }).describe(
     'legacy counter widgets only; score a list row with item.add instead',
   ),
   z.object({ op: z.literal('counter.undo') }),
   z.object({ op: z.enum(['page.next', 'page.prev']) }),
+  z.object({ op: z.literal('data.refresh') }).describe('asks the widget’s source again: the refresh row of a sidebar'),
   z.object({
     op: z.literal('plugin.call'),
     plugin: z.string(),
@@ -39,52 +104,70 @@ export const AgentActionSchema = z.discriminatedUnion('op', [
 ]);
 export type AgentAction = z.infer<typeof AgentActionSchema>;
 
-/**
- * One row of the panel the drafter may author, in the two shapes a row can have that are
- * the widget's own content: prose to open (the peek) or an action from the vocabulary the
- * agent already has. The model never writes the things the host owns — the `select` hook,
- * a row's `value`, its `region` and the format fields — because a host or a person picks
- * those, and a model-authored one is a new way for a panel to quietly point elsewhere.
- */
-export const AgentSidebarRowSchema = z.object({
-  label: z.string().describe('one or two words; the lens draws it as the row'),
-  open: n(
-    z.object({
-      title: n(z.string()).describe(`what the prose is about, ${LIMITS.titleChars} chars max; null to reuse the widget's title`),
-      body: n(z.string()).describe(`the prose itself, ${LIMITS.bodyChars} chars max`),
-      pages: n(z.array(z.string())).describe('a long body split into pages a swipe turns; null to keep it in body'),
-    }),
-  ).describe('the prose this row opens in the panel, and nowhere else: a row with this is a peek'),
-  action: n(AgentActionSchema).describe('what a press runs when the row is a command; a row has open or action, never both'),
-});
-export type AgentSidebarRow = z.infer<typeof AgentSidebarRowSchema>;
-
-export const AgentSidebarSchema = z.object({
-  rows: z.array(AgentSidebarRowSchema).describe(
-    `1 to ${LIMITS.sidebarRows} rows: the panel draws ${LIMITS.sidebarRows}, and a fifth action would be replaced by \`more…\``,
+export /** A row of the sidebar (§3, §4.7): a command, a peek, or a row that points a field. */
+const AgentSidebarRowSchema = z.object({
+  label: z.string(),
+  action: n(AgentActionSchema).describe('what the press runs; null when the row opens prose or only selects'),
+  open: n(AgentViewRefSchema).describe('the prose this row shows in the panel (the peek); null when it acts'),
+  region: n(z.enum(['sidebar', 'body'])).describe(
+    'where that prose goes: "sidebar" (the peek) or "body" for the rare row that deliberately replaces the page; null means the sidebar',
+  ),
+  value: n(AgentValueSchema).describe(
+    'what a select row points its field at; null means the row’s place in the panel for page/selected, and clears a named field',
   ),
 });
+
+/** One row of a widget's body (§4.1): a label, an optional value in a domain, and what a press does. */
+const AgentItemSchema = z.object({
+  label: z.string(),
+  done: n(z.boolean()).describe('the checklist’s legacy spelling of a bool value; prefer value with a bool domain'),
+  ref: n(z.string()).describe('the plugin’s own id for this row, so a press can call a write tool on it; null otherwise'),
+  value: n(AgentValueSchema).describe('the value the row carries: the score, the grade, the status; null for a plain row'),
+  domain: n(AgentDomainSchema).describe('what values this row may take; null for a row with no cell'),
+  format: n(z.enum(AGENT_FORMATS)).describe('how the value is drawn; null lets the domain pick'),
+  open: n(AgentViewRefSchema).describe('the prose a press on this row opens; null for a row that does not drill in'),
+  action: n(AgentActionSchema).describe('a plugin call or op this row runs; null when the gesture map handles it'),
+  /**
+   * The panel's rows for this row alone (§4.7): a deck's cards each carry their answer, so the
+   * panel follows the border. Null falls back to the widget's own sidebar rows.
+   */
+  rows: n(z.array(AgentSidebarRowSchema)).describe(
+    `this card's own panel rows, ${LIMITS.sidebarRows} max, with the widget's sidebar as the fallback; null when the card has none`,
+  ),
+});
+
+const AgentSidebarSchema = z.object({
+  rows: z.array(AgentSidebarRowSchema).describe(
+    `the panel's rows, ${LIMITS.sidebarRows} max, chosen for the bordered item; the fourth becomes more… when actions run past`,
+  ),
+  hook: n(
+    z.object({
+      applyTo: n(z.literal('main')).describe('set to "main" when the rows act on the body; null otherwise'),
+      select: n(z.enum(SIDEBAR_SELECT_FIELDS)).describe(
+        'the field a press points instead: rows → selected, filter, sort, format; prose → page, format; figure → timezone, format',
+      ),
+    }),
+  ).describe('the one hook the rows reach the body through; null is applyTo "main"'),
+});
 export type AgentSidebar = z.infer<typeof AgentSidebarSchema>;
+export type AgentSidebarRow = z.infer<typeof AgentSidebarRowSchema>;
+export type AgentItem = z.infer<typeof AgentItemSchema>;
 
 export const AgentWidgetSchema = z.object({
   type: z.enum(WIDGET_TYPES),
   title: z.string().describe(`One line, ${LIMITS.titleChars} chars max`),
-  body: n(z.string()).describe(`text and reader only, ${LIMITS.bodyChars} chars max`),
-  countdownSeconds: n(z.number().int()).describe('countdown only'),
+  body: n(z.string()).describe(`text and reader only, ${LIMITS.bodyChars} chars max; null when pages carries the prose`),
+  pages: n(z.array(z.string())).describe(
+    `reader only: the prose one page at a time, each ${LIMITS.bodyChars} chars max, so a flashcard's question and answer are two pages and an article's sections are one each; null otherwise`,
+  ),
+  countdownSeconds: n(z.number().int()).describe(
+    'a countdown’s duration in seconds; null for a stopwatch and a clock',
+  ),
   figureMode: n(z.enum(FIGURE_MODES)).describe(
     'countdown widget only: "countdown" (the default), "stopwatch" (counts up, no duration) or "clock" (the time of day); null otherwise',
   ),
-  items: n(
-    z.array(
-      z.object({
-        label: z.string(),
-        done: n(z.boolean()),
-        ref: n(z.string()),
-        value: n(z.number().int()).describe('the score this row keeps, for a scorekeeper; null otherwise'),
-      }),
-    ),
-  ).describe(
-    `checklist and list only, ${LIMITS.items} max; a list whose items have values is a scoreboard that item.add scores`,
+  items: n(z.array(AgentItemSchema)).describe(
+    `checklist and list only, ${LIMITS.items} max; a list whose items carry values is a scoreboard that item.add scores`,
   ),
   counters: n(z.array(z.object({ label: z.string(), value: z.number().int() }))).describe(
     'legacy counter widgets only, 2 to 4; never set this: a tally is a list with a value per row',
@@ -99,7 +182,16 @@ export const AgentWidgetSchema = z.object({
     'the widget\'s own actions on a second surface; null for a plain card. A double click opens and closes it, so never bind doublePress on a widget that has one',
   ),
   menu: n(z.array(z.object({ label: z.string(), action: AgentActionSchema }))),
-  source: n(z.object({ plugin: z.string(), tool: z.string(), argsJson: z.string() })),
+  source: n(
+    z.object({
+      plugin: z.string().describe('the plugin this widget reads, e.g. gmail or tasks'),
+      tool: z.string().describe('its read-only tool, e.g. search or list_tasks'),
+      argsJson: z.string().describe('that tool’s args as JSON, the same ones the tool was called with'),
+      ttlSec: n(z.number().int()).describe(
+        'how long its rows stay fresh, from the tool’s lens hint; null when what it returns does not decay',
+      ),
+    }),
+  ).describe('the read that fills a plugin-backed list, so the lens can refresh it; null for a widget you write yourself'),
 });
 export type AgentWidget = z.infer<typeof AgentWidgetSchema>;
 
@@ -144,28 +236,60 @@ function toAction(a: AgentAction, counterIds: string[]): Action {
 }
 
 /**
- * The drafter's rows, as the runtime's. A row is the prose it opens or the action it runs,
- * and a row that would draw an empty panel is dropped rather than authored: a peek whose
- * prose is missing opens nothing on glass, so it is a row the wearer presses for silence.
+ * A domain, from the flattened strict shape. Each kind reads only its own fields, so the
+ * nulls strict mode forces on the other kinds cost nothing. A range without both ends, or
+ * an enum without options, is a domain that cannot be moved inside or drawn, so it is a
+ * refusal rather than a silently dropped value — the backend's fallback is honest about a
+ * lost widget, and a checklist that silently stopped checking would not be.
  */
-function toSidebarRows(a: AgentSidebar, counterIds: string[]): Sidebar['rows'] {
+function toDomain(d: AgentDomain | null): Domain | undefined {
+  if (!d) return undefined;
+  switch (d.kind) {
+    case 'bool':
+      return { kind: 'bool' };
+    case 'range':
+      if (d.min == null || d.max == null) throw new Error('a range domain needs min and max');
+      return { kind: 'range', min: d.min, max: d.max, step: d.step && d.step > 0 ? d.step : 1, ...(d.wrap ? { wrap: true } : {}) };
+    case 'enum': {
+      if (!d.options?.length) throw new Error('an enum domain needs at least one option');
+      const options = d.options.map((o) => ({ id: o.id, label: o.label, ...(o.glyph ? { glyph: o.glyph } : {}) }));
+      return { kind: 'enum', options, ...(d.wrap ? { wrap: true } : {}) };
+    }
+  }
+}
+
+/** The prose a row opens, cut to the lengths the runtime holds. */
+function toViewRef(v: AgentViewRef | null): ViewRef | undefined {
+  if (!v) return undefined;
+  const ref: ViewRef = {};
+  if (v.title != null) ref.title = v.title.slice(0, LIMITS.titleChars);
+  if (v.body != null) ref.body = v.body.slice(0, LIMITS.bodyChars);
+  if (v.pages?.length) ref.pages = v.pages.map((p) => p.slice(0, LIMITS.bodyChars));
+  if (v.target) ref.target = v.target;
+  return Object.keys(ref).length ? ref : undefined;
+}
+
+/**
+ * The drafter's rows, as the runtime's. A row is the prose it opens or the action it runs, and a
+ * row that would draw an empty panel is dropped rather than authored: a peek whose prose is
+ * missing opens nothing on glass, so it is a row the wearer presses for silence.
+ */
+function toSidebarRows(a: AgentSidebarRow[] | null, counterIds: string[]): Sidebar['rows'] {
   const rows: Sidebar['rows'] = [];
-  for (const r of a.rows.slice(0, LIMITS.sidebarRows)) {
+  for (const r of (a ?? []).slice(0, LIMITS.sidebarRows)) {
     const label = r.label.trim().slice(0, LIMITS.titleChars);
     if (!label) continue;
     if (r.open) {
-      const body = r.open.body?.trim();
-      const pages = (r.open.pages ?? []).map((p) => p.trim()).filter(Boolean);
-      if (!body && pages.length === 0) continue;
-      const open: ViewRef = {};
-      const title = r.open.title?.trim();
-      if (title) open.title = title.slice(0, LIMITS.titleChars);
-      if (body) open.body = body.slice(0, LIMITS.bodyChars);
-      if (pages.length) open.pages = pages.map((p) => p.slice(0, LIMITS.bodyChars));
-      rows.push({ label, open });
+      const open = toViewRef(r.open);
+      if (!open || (!open.body && !open.pages?.length)) continue;
+      rows.push({ label, open, ...(r.region ? { region: r.region } : {}) });
       continue;
     }
-    if (r.action) rows.push({ label, action: toAction(r.action, counterIds) });
+    rows.push({
+      label,
+      ...(r.action ? { action: toAction(r.action, counterIds) } : {}),
+      ...(r.value != null ? { value: r.value } : {}),
+    });
   }
   return rows;
 }
@@ -186,12 +310,19 @@ export function toWidget(a: AgentWidget, opts: { id: string; now?: Date }): Widg
   // The double click is the panel's when a widget has one (schema.ts refuses a widget that
   // spends it, and defaults.ts leaves it out), so a binding the model wrote for it is
   // dropped here rather than failing the whole widget: the sidebar has to stay reachable.
-  const rows = a.sidebar ? toSidebarRows(a.sidebar, counterIds) : [];
+  const rows = toSidebarRows(a.sidebar?.rows ?? null, counterIds);
   if (rows.length) {
     draft.sidebar = { rows };
+    if (a.sidebar?.hook?.select) draft.sidebar.hook = { select: a.sidebar.hook.select };
     delete draft.bindings.doublePress;
   }
   if (a.body != null) draft.body = a.body.slice(0, LIMITS.bodyChars);
+  // Pages are what the reader's presenter draws one at a time, so they are authored as
+  // pages rather than as prose the backend has to guess the breaks in.
+  if (a.pages?.length) {
+    draft.pages = a.pages.map((p) => p.slice(0, LIMITS.bodyChars));
+    draft.page = 0;
+  }
   if (a.type === 'countdown') {
     // The figure's mode is data (widget-types.md §4.3): a stopwatch counts from nothing
     // and a clock reads the device, so only a countdown is given a deadline here.
@@ -205,13 +336,23 @@ export function toWidget(a: AgentWidget, opts: { id: string; now?: Date }): Widg
     }
   }
   if (a.items) {
-    draft.items = a.items.slice(0, LIMITS.items).map((it, i) => ({
-      id: `i${i}`,
-      label: it.label.slice(0, 63),
-      ...(it.done != null ? { done: it.done } : {}),
-      ...(it.ref != null ? { ref: it.ref } : {}),
-      ...(it.value != null ? { value: it.value } : {}),
-    }));
+    draft.items = a.items.slice(0, LIMITS.items).map((it, i) => {
+      const domain = toDomain(it.domain);
+      const open = toViewRef(it.open);
+      const cardRows = toSidebarRows(it.rows, counterIds);
+      return {
+        id: `i${i}`,
+        label: it.label.slice(0, 63),
+        ...(it.done != null ? { done: it.done } : {}),
+        ...(it.ref != null ? { ref: it.ref } : {}),
+        ...(it.value != null ? { value: it.value } : {}),
+        ...(domain ? { domain } : {}),
+        ...(it.format != null ? { format: it.format } : {}),
+        ...(open ? { open } : {}),
+        ...(it.action ? { action: toAction(it.action, counterIds) } : {}),
+        ...(cardRows.length ? { rows: cardRows } : {}),
+      };
+    });
     draft.selected = 0;
   }
   if (a.counters) {
@@ -220,6 +361,13 @@ export function toWidget(a: AgentWidget, opts: { id: string; now?: Date }): Widg
   if (a.menu) {
     draft.menu = a.menu.slice(0, LIMITS.menuItems).map((m) => ({ label: m.label, action: toAction(m.action, counterIds) }));
   }
-  if (a.source) draft.source = { plugin: a.source.plugin, tool: a.source.tool, args: parseArgs(a.source.argsJson) };
+  if (a.source) {
+    draft.source = {
+      plugin: a.source.plugin,
+      tool: a.source.tool,
+      args: parseArgs(a.source.argsJson),
+      ...(a.source.ttlSec != null ? { ttlSec: a.source.ttlSec } : {}),
+    };
+  }
   return createWidget(WidgetSchema.parse(draft));
 }

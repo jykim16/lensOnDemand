@@ -11,7 +11,8 @@ describe('toWidget', () => {
     const now = new Date('2026-11-25T12:00:00Z');
     const w = toWidget(
       {
-        type: 'countdown', title: 'Pasta', body: null, countdownSeconds: 720, figureMode: null, items: null, counters: null,
+        type: 'countdown', title: 'Pasta', body: null, pages: null, countdownSeconds: 720, figureMode: null, items: null,
+        counters: null,
         bindings: [{ gesture: 'swipeUp', action: { op: 'timer.add', seconds: 60 } }], menu: null, source: null, sidebar: null,
       },
       { id: 'w1', now },
@@ -23,7 +24,7 @@ describe('toWidget', () => {
   it('maps counter indexes to ids and parses plugin args', () => {
     const w = toWidget(
       {
-        type: 'counter', title: 'Score', body: null, countdownSeconds: null, figureMode: null, items: null, sidebar: null,
+        type: 'counter', title: 'Score', body: null, pages: null, countdownSeconds: null, figureMode: null, items: null, sidebar: null,
         counters: [{ label: 'me', value: 0 }, { label: 'Sam', value: 0 }],
         bindings: [{ gesture: 'swipeDown', action: { op: 'counter.add', counterIndex: 1, delta: 1 } }],
         menu: [{ label: 'Archive', action: { op: 'plugin.call', plugin: 'gmail', tool: 'archive', argsJson: '{"id":"$selected.ref"}', confirm: true } }],
@@ -38,7 +39,7 @@ describe('toWidget', () => {
   it('rejects a checklist with no items', () => {
     expect(() =>
       toWidget(
-        { type: 'checklist', title: 'x', body: null, countdownSeconds: null, figureMode: null, items: [], counters: null, bindings: [], menu: null, source: null, sidebar: null },
+        { type: 'checklist', title: 'x', body: null, pages: null, countdownSeconds: null, figureMode: null, items: [], counters: null, bindings: [], menu: null, source: null, sidebar: null },
         { id: 'w3' },
       ),
     ).toThrow();
@@ -57,9 +58,13 @@ describe('the panel the drafter may author', () => {
     type: 'list' as const,
     title: 'Math cards',
     body: null,
+    pages: null,
     countdownSeconds: null,
     figureMode: null,
-    items: [{ label: '7 × 8', done: null, ref: null, value: null }, { label: '9 × 6', done: null, ref: null, value: null }],
+    items: [
+      { label: '7 × 8', done: null, ref: null, value: null, domain: null, format: null, open: null, action: null, rows: null },
+      { label: '9 × 6', done: null, ref: null, value: null, domain: null, format: null, open: null, action: null, rows: null },
+    ],
     counters: null,
     bindings: [],
     sidebar,
@@ -70,10 +75,11 @@ describe('the panel the drafter may author', () => {
   it('turns a deck\'s answer rows into a panel that draws and peeks', () => {
     const w = withDefaults(toWidget(deck({
       rows: [
-        { label: 'card 1', open: { title: '7 × 8', body: '56', pages: null }, action: null },
-        { label: 'card 2', open: { title: '9 × 6', body: null, pages: null }, action: null },
-        { label: 'card 2', open: { title: '9 × 6', body: '54', pages: ['54', 'six nines are 54'] }, action: null },
+        { label: 'card 1', open: { title: '7 × 8', body: '56', pages: null, target: null }, action: null, region: null, value: null },
+        { label: 'card 2', open: { title: '9 × 6', body: null, pages: null, target: null }, action: null, region: null, value: null },
+        { label: 'card 2', open: { title: '9 × 6', body: '54', pages: ['54', 'six nines are 54'], target: null }, action: null, region: null, value: null },
       ],
+      hook: null,
     }), { id: 'w-deck' }));
 
     // The row that said nothing opens nothing, so it is not a row the wearer presses for silence.
@@ -104,7 +110,7 @@ describe('the panel the drafter may author', () => {
 
   it('keeps the double click the panel needs, and drops a binding the model wrote for it', () => {
     const w = withDefaults(toWidget({
-      ...deck({ rows: [{ label: 'card 1', open: { title: null, body: '56', pages: null }, action: null }] }),
+      ...deck({ hook: null, rows: [{ label: 'card 1', open: { title: null, body: '56', pages: null, target: null }, action: null, region: null, value: null }] }),
       bindings: [{ gesture: 'doublePress', action: { op: 'page.next' } }],
     }, { id: 'w-dp' }));
     expect(w.bindings.doublePress).toBeUndefined();
@@ -114,8 +120,10 @@ describe('the panel the drafter may author', () => {
   });
 
   it('keeps four rows at most, the panel\'s own cap', () => {
-    const rows = Array.from({ length: 6 }, (_, i) => ({ label: `card ${i + 1}`, open: { title: null, body: `a${i}`, pages: null }, action: null }));
-    const w = toWidget(deck({ rows }), { id: 'w-cap' });
+    const rows = Array.from({ length: 6 }, (_, i) => ({
+      label: `card ${i + 1}`, open: { title: null, body: `a${i}`, pages: null, target: null }, action: null, region: null, value: null,
+    }));
+    const w = toWidget(deck({ hook: null, rows }), { id: 'w-cap' });
     expect(w.sidebar?.rows.map((r) => r.label)).toEqual(['card 1', 'card 2', 'card 3', 'card 4']);
   });
 
@@ -266,9 +274,12 @@ describe('scored lists', () => {
   it('lets the agent author one from the strict schema', () => {
     const w = toWidget(
       {
-        type: 'list', title: 'Scores', body: null, countdownSeconds: null, figureMode: null, counters: null, menu: null,
-        source: null, sidebar: null,
-        items: [{ label: 'Ana', done: null, ref: null, value: 0 }, { label: 'Ben', done: null, ref: null, value: 0 }],
+        type: 'list', title: 'Scores', body: null, pages: null, countdownSeconds: null, figureMode: null, counters: null,
+        menu: null, source: null, sidebar: null,
+        items: [
+          { label: 'Ana', done: null, ref: null, value: 0, domain: null, format: null, open: null, action: null, rows: null },
+          { label: 'Ben', done: null, ref: null, value: 0, domain: null, format: null, open: null, action: null, rows: null },
+        ],
         bindings: [
           { gesture: 'press', action: { op: 'item.add', delta: 1 } },
           { gesture: 'doublePress', action: { op: 'item.add', delta: -1 } },

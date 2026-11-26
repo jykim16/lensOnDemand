@@ -147,7 +147,11 @@ export function withDefaults(w: Widget): Widget {
     ? mergeCounter(w)
     : { ...(w.type === 'list' ? listDefaults(w) : base), ...w.bindings };
   const { doublePress, ...rest } = bindings;
-  if (!w.sidebar) return { ...w, bindings };
+  // The panel exists when there are rows to draw, whether the widget declares them or its cards do
+  // (§4.7). A deck is the second kind: every card carries its answer, so the double click is still
+  // the panel's and must not be spent on a default of the type's.
+  const cardsPanelled = (w.items ?? []).some((it) => it.rows?.length);
+  if (!w.sidebar && !cardsPanelled) return { ...w, bindings };
   // The sidebar owns the double click, both ways (glasses-interaction.md section 2),
   // so no default fills it on a widget that has one. The *capability* moves onto the
   // sidebar's first row when the panel is the only place left that reaches it: a counter
@@ -163,21 +167,28 @@ export function withDefaults(w: Widget): Widget {
   // Save, Reset and Close are the other exception, because they are never sidebar rows: the
   // menu already carries them, in its own constant order, so a countdown's Reset loses its
   // gesture and keeps its home rather than becoming a row the schema refuses.
+  const rows = w.sidebar?.rows ?? [];
+  const reached = Object.values(rest).some((action) => canonical(action) === canonical(doublePress));
   //
   // And the page's own navigation is never a row: a deck whose press opens a card's prose
   // keeps that prose's double click, so a row for `close` would be a row the widget never
   // had and the wearer never needs.
-  const rows = w.sidebar.rows;
-  const reached = Object.values(rest).some((action) => canonical(action) === canonical(doublePress));
   const keepable = !!doublePress && !reached && !LIFECYCLE_OPS.includes(doublePress.op)
     && !NAVIGATION_OPS.includes(doublePress.op);
   // A row that peeks carries no action, and the moved double click is always an action, so
   // only a row with one can already be the action being moved.
+  // A card's rows are that card's: a default inserted among them would appear on the bordered
+  // card and nowhere else, so the move stays within the rows the widget itself declares. The
+  // capability is not lost — a deck's press reads the card and its double click is the panel's.
   const moved = keepable && !rows.some((r) => canonical(r.action) === canonical(doublePress))
     ? [{ label: hintVerb(doublePress, w), action: doublePress }, ...rows]
     : rows;
+  const next = overflowing(moved);
+  // A widget whose only panel rows are its cards' has no sidebar of its own to fill: writing one
+  // with no rows would be a panel the schema refuses, and a panel with nothing to draw.
+  if (!next.length) return { ...w, bindings: rest };
   // The hook is part of the widget's declaration, so filling rows keeps it.
-  return { ...w, bindings: rest, sidebar: { ...w.sidebar, rows: overflowing(moved) } };
+  return { ...w, bindings: rest, sidebar: { ...w.sidebar, rows: next } };
 }
 
 /**
