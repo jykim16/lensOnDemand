@@ -29,8 +29,10 @@ rules.
 }
 ```
 
-- **A row is a command or a peek.** `action` runs through the hook; `open` shows a `ViewRef` and
-  runs nothing. One row cannot be both, and neither is refused.
+- **A row is a command, a peek, or a pointer.** `action` runs through the hook; `open` shows a
+  `ViewRef` and runs nothing; under a `select` hook a row may carry neither, because pointing the
+  body at a field is what it does. One row cannot be a command and a peek at once, and only a
+  `select` hook makes an empty row meaningful — anything else is still refused.
 - **`region` says where the prose goes.** The panel by default; `region: 'body'` replaces the
   page instead, which is the rare case — a pick that deliberately changes the screen — and it is
   written in the data rather than inferred from where the row sits.
@@ -38,6 +40,31 @@ rules.
   take the row's place in the panel when it names none; the four named ones (`filter`, `sort`,
   `format`, `timezone`) take the string it names, and a row that names none clears the field —
   that is the "all" row of a filter.
+
+## A card's own rows, and prose that lands in the panel
+
+Two additions make a deck a deck (§4.7): a card can carry its answer, and a press can read it
+without the wearer opening anything first.
+
+```jsonc
+"items": [{
+  "label": "what is 7 × 8",
+  "rows": [{ "label": "answer", "open": { "body": "56" } }],   // this card's panel, 4 max
+  "open": { "body": "56", "target": "sidebar" }                // or the whole card is the peek
+}]
+```
+
+- **`items[].rows` is the panel for that card.** The bordered card's rows are what the panel
+  draws; the widget's `sidebar.rows` is the fallback for a card that has none. The cap is four
+  per card, because four is what the panel draws, and the row rules above apply unchanged — a
+  card's rows are panel rows.
+- **A ref's `target` says which rectangle its prose lands in.** Absent or `"body"` is the drill-in
+  a row's `open` has always been; `"sidebar"` puts the same prose in the panel, keyed to the card
+  rather than to a row, so the press on a bordered card reads its answer and a double click comes
+  back with the border and the scroll exactly where they were.
+- **The double click is still the panel's.** A widget whose only panel rows are its cards' does
+  not spend it, and `withDefaults` never inserts a default action among a card's rows: a row that
+  appeared on one card and vanished on the next would be the panel inventing content.
 
 ## The six select fields, and who owns them
 
@@ -50,6 +77,11 @@ selects page, format`).
 | `rows` | list, checklist, counter | `selected`, `filter`, `sort`, `format` | the border; which rows draw (their `value` matches); `name` or `value` order; the cell format the whole list draws with |
 | `prose` | reader, text | `page`, `format` | the reading position; the unit a prose widget counts in |
 | `figure` | countdown | `timezone`, `format` | the zone a clock reads (`Asia/Tokyo`); `clock24` / `clock12` / `clock24s` / `clock12s` |
+
+A figure's presets and ramp are rows too, and they are the two timer ops: `{op: 'timer.set',
+seconds}` starts the countdown over at that duration (what a preset row means) and `{op:
+'timer.add', seconds}` moves it by that much (what a ramp means). A preset that added would say
+`5 min` and mean "five more".
 
 All six live on the widget root (`widget.page`, `widget.filter`, …) and in `start`, so Reset
 puts the wearer's view back the way it puts their border back.

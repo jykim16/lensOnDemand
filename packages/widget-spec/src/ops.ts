@@ -3,7 +3,9 @@ import { LIMITS, SELECTED_COUNTER } from './schema.js';
 import { coerceIn, itemDomain, itemValue, rowDomain, stepIn } from './domains.js';
 import { withDefaults } from './defaults.js';
 import { childPages } from './render/child.js';
-import { figureMode, itemOrder, itemRow, paginateText, peekPages, readerPages, remainingSec, selectionRows, stopwatchSec } from './render.js';
+import {
+  figureMode, itemOrder, itemRow, paginateText, panelRowsFor, peekPages, readerPages, remainingSec, selectionRows, stopwatchSec,
+} from './render.js';
 
 /**
  * Built-in ops, applied the same way on the lens (at once, optimistically) and
@@ -122,10 +124,19 @@ function moveRow(w: Widget, steps: number, itemId?: string): boolean {
   return true;
 }
 
-/** Push the child view the row opens (widget-types.md §4.4), replacing one that is open. */
+/**
+ * Push the child view the row opens (widget-types.md §4.4), replacing one that is open — or, when
+ * the ref says the panel is where its prose goes, show it there as a peek instead (§4.7). A card
+ * that answers itself is the deck: the press reads the answer without leaving the cards, and the
+ * page, the border and the scroll are all still there when the double click comes back.
+ */
 function openChild(w: Widget, itemId?: string): boolean {
   const it = w.items?.[rowAt(w, itemId)];
   if (!it?.open) return false;
+  if (it.open.target === 'sidebar') {
+    w.peek = { itemId: it.id, page: 0, region: 'sidebar' };
+    return true;
+  }
   w.child = { itemId: it.id, page: 0 };
   return true;
 }
@@ -138,7 +149,9 @@ function openChild(w: Widget, itemId?: string): boolean {
  * second open replaces the first so the peek is never two deep.
  */
 function openPeek(w: Widget, row?: number, target?: 'body' | 'sidebar'): boolean {
-  const rows = w.sidebar?.rows ?? [];
+  // The panel's rows are the bordered card's when it has any, so the row the press named is read
+  // off the panel that is on glass (§4.7), not off the widget's fallback.
+  const rows = panelRowsFor(w);
   const at = Math.min(rows.length - 1, Math.max(0, Math.round(row ?? 0)));
   const picked = rows[at];
   if (!picked?.open) return false;
@@ -207,6 +220,15 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
         w.countdown.endsAt = new Date(base + action.seconds * 1000).toISOString();
       }
       w.countdown.durationSec = Math.max(1, (w.countdown.durationSec ?? 0) + action.seconds);
+      return { widget: w };
+    }
+    case 'timer.set': {
+      // A preset is a pick, not a ramp: the countdown starts over at that duration, so what
+      // the wearer picked is what they get whether the timer was fresh, part-run or paused.
+      if (!w.countdown || figureMode(w) !== 'countdown') return { widget: w };
+      const seconds = Math.max(1, Math.round(action.seconds));
+      w.countdown = { mode: 'countdown', durationSec: seconds, endsAt: new Date(now + seconds * 1000).toISOString() };
+      w.page = 0;
       return { widget: w };
     }
     case 'timer.lap': {

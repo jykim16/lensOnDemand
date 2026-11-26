@@ -30,11 +30,26 @@ export type SidebarRow = Sidebar['rows'][number];
 export const SIDEBAR_GESTURE = 'doublePress' as const;
 
 /**
+ * The panel's rows for what is on glass, in one seam: the bordered card's own rows when it
+ * carries any, and the widget's rows otherwise (§4.7). A deck is a list whose cards each hold
+ * their answer, so the panel follows the border without the widget having to know which card
+ * the wearer is on — and every reader of the panel below reads this one function, so the rows
+ * drawn, the row a press runs and the row a peek shows cannot disagree.
+ */
+export function panelRowsFor(w: Widget): SidebarRow[] {
+  const card = w.items?.[w.selected ?? 0];
+  return card?.rows?.length ? card.rows : w.sidebar?.rows ?? [];
+}
+
+/**
  * The one way anything reads a widget's sidebar. An empty row list is no sidebar: the
- * schema already rejects it, and a panel with nothing in it would draw nothing.
+ * schema already rejects it, and a panel with nothing in it would draw nothing. The hook is
+ * the widget's, because a card's rows act on the same body the widget's rows do.
  */
 export function sidebarOf(w: Widget): Sidebar | null {
-  return w.sidebar?.rows.length ? w.sidebar : null;
+  const rows = panelRowsFor(w);
+  if (!rows.length) return null;
+  return { rows, ...(w.sidebar?.hook ? { hook: w.sidebar.hook } : {}) };
 }
 
 /**
@@ -95,9 +110,15 @@ export function peekWidget(w: Widget, ref: ViewRef, type: 'reader' | 'text' = 'r
   };
 }
 
-/** The prose the peek is showing: the `open` of the row the wearer pressed, if any. */
+/**
+ * The prose the peek is showing: the `open` of the row the wearer pressed, or the card's own
+ * prose when the press was on the card itself (§4.7). One function, so a peek that came from a
+ * row and one that came from a card read the same afterwards.
+ */
 export function peekView(w: Widget): ViewRef | null {
-  return w.peek ? (sidebarRows(w)[w.peek.row]?.open ?? null) : null;
+  if (!w.peek) return null;
+  if (w.peek.itemId != null) return w.items?.find((it) => it.id === w.peek!.itemId)?.open ?? null;
+  return sidebarRows(w)[w.peek.row ?? 0]?.open ?? null;
 }
 
 /** The peek's pages, measured into the panel's rectangle: what a swipe inside the panel turns. */
@@ -111,9 +132,9 @@ export function peekPages(w: Widget, width = innerWidth(REGIONS.sidebar), rows =
  * page it is on: one projection, so the state is the truth and the drawing is derived from it.
  */
 export function peekOf(w: Widget): { widget: Widget; region: 'sidebar' | 'body' } | null {
-  const row = w.peek ? sidebarRows(w)[w.peek.row] : undefined;
-  const point = row ? rowPoint(row) : null;
-  if (!point) return null;
+  const view = peekView(w);
+  if (!view) return null;
+  const point: SidebarRowPoint = { open: view, region: view.target ?? 'sidebar' };
   const region = w.peek?.region ?? point.region;
   const page = w.peek?.page;
   return { widget: { ...peekWidget(w, point.open), ...(page != null ? { page } : {}) }, region };

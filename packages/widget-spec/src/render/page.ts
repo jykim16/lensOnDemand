@@ -63,7 +63,10 @@ export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts:
   if (body.list) page.listObject = [body.list];
   if (body.image) page.imageObject = [body.image];
 
-  if (opts.sidebar && sidebarOf(w)) {
+  // A card's own prose can put the panel on glass with no rows behind it (the deck, §4.7), so the
+  // panel is drawn when it has rows or when a peek in its own region is what the wearer is reading.
+  const statePeek = peekOf(w);
+  if (opts.sidebar && (sidebarOf(w) || opts.sidebarPeek || statePeek?.region === 'sidebar')) {
     // The overlay draws above the body and takes the border while it is open; the body
     // keeps rendering to its left, with nothing dimmed and nothing re-laid, because
     // opening a panel is not a state change (widget-types.md §3).
@@ -73,7 +76,7 @@ export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts:
     // peek comes from the widget's own state, so the drawing follows the state; `sidebarPeek`
     // is an override for a caller already holding the projected widget. A peek a row asked to
     // put on the *page* is not drawn here — it replaces the body, which is the lens's render.
-    const peek = opts.sidebarPeek ?? (peekOf(w)?.region === 'sidebar' ? peekOf(w)!.widget : null);
+    const peek = opts.sidebarPeek ?? (statePeek?.region === 'sidebar' ? statePeek.widget : null);
     const panel = sidebarComponent(REGIONS.sidebar, state, peek);
     if (panel.list) page.listObject = [...(page.listObject ?? []), panel.list];
     if (panel.text) page.textObject = [...page.textObject, panel.text];

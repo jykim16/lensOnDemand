@@ -185,7 +185,8 @@ describe('a row may open into the sidebar', () => {
 
   it('keeps a row’s prose to a view, so it cannot carry rows of its own', () => {
     // A ViewRef is prose and nothing else: there is no field on it a second view could hang from.
-    expect(Object.keys(ViewRefSchema.shape).sort()).toEqual(['body', 'pages', 'title']);
+    // `target` says which rectangle the prose lands in, which is the same prose either way.
+    expect(Object.keys(ViewRefSchema.shape).sort()).toEqual(['body', 'pages', 'target', 'title']);
     expect(Object.keys(ItemSchema.shape)).toContain('open');
   });
 });

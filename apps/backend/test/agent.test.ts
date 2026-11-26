@@ -38,10 +38,10 @@ describe('agent loop', () => {
           text: JSON.stringify({
             kind: 'widget', saved: null, triggers: ['show my groceries', 'what do I need'], description: 'A shopping list.',
             widget: {
-              type: 'checklist', title: 'Groceries', body: null, countdownSeconds: null, figureMode: null, counters: null, menu: null,
+              type: 'checklist', title: 'Groceries', body: null, pages: null, countdownSeconds: null, figureMode: null, counters: null, menu: null,
               sidebar: null,
-              items: [{ label: 'eggs', done: false, ref: 't1', value: null }, { label: 'milk', done: true, ref: 't2', value: null }],
-              bindings: [], source: { plugin: 'tasks', tool: 'list_tasks', argsJson: '{"list":"L1"}' },
+              items: [{ label: 'eggs', done: false, ref: 't1', value: null, domain: null, format: null, open: null, action: null, rows: null }, { label: 'milk', done: true, ref: 't2', value: null, domain: null, format: null, open: null, action: null, rows: null }],
+              bindings: [], source: { plugin: 'tasks', tool: 'list_tasks', argsJson: '{"list":"L1"}', ttlSec: null },
             },
           }),
         }],
@@ -77,7 +77,7 @@ describe('agent loop', () => {
       text: JSON.stringify({
         kind: 'widget', saved: null, triggers: ['quiz me', 'maths flashcards'], description: null,
         widget: {
-          type: 'reader', title: 'Math flashcards', body, countdownSeconds: null, figureMode: null, items: null, counters: null,
+          type: 'reader', title: 'Math flashcards', body, pages: null, countdownSeconds: null, figureMode: null, items: null, counters: null,
           menu: null, source: null, sidebar: null,
           bindings: [{ gesture: 'swipeDown', action: { op: 'page.next' } }, { gesture: 'swipeUp', action: { op: 'page.prev' } }],
         },
@@ -126,11 +126,12 @@ describe('agent loop', () => {
     const instructions = agent.instructions ?? '';
 
     expect(instructions).toMatch(/Flashcard decks, study cards and quiz cards are a list whose items are the cards/);
-    expect(instructions).toMatch(/one sidebar row per card, its open\.body carrying the answer/);
+    expect(instructions).toMatch(/each card carries its own answer: items\[\]\.rows with one row whose open\.body is the answer/);
     expect(instructions).toMatch(/never a plugin ref or a tool call/);
-    expect(instructions).toMatch(/Never bind doublePress on a widget with a sidebar/);
-    expect(instructions).toMatch(/Keep the reader for long\s+prose/);
-    expect(instructions).toMatch(/never give a plain list,\s*checklist, counter or countdown a sidebar/);
+    expect(instructions).toMatch(/Never bind doublePress on a widget with a panel/);
+    expect(instructions).toMatch(/Keep the reader for long prose/);
+    // A panel that lists prose by the widget's rows is the fallback, not the deck's shape.
+    expect(instructions).toMatch(/A widget's own panel is sidebar\.rows/);
     expect(instructions).toMatch(/every item carries a ref from a tool and the widget has a source/);
     expect(instructions).toMatch(/so never bind item\.open on it/);
   });
@@ -187,7 +188,7 @@ describe('suggested triggers', () => {
         text: JSON.stringify({
           kind: 'widget', saved: null, triggers: null, description: null,
           widget: {
-            type: 'text', title: 'Kitchen', body: 'Closes at nine.', countdownSeconds: null, figureMode: null, items: null,
+            type: 'text', title: 'Kitchen', body: 'Closes at nine.', pages: null, countdownSeconds: null, figureMode: null, items: null,
             counters: null, menu: null, bindings: [], source: null, sidebar: null,
           },
         }),
@@ -219,7 +220,8 @@ describe('refining a draft', () => {
         kind: 'widget', saved: null,
         triggers: ['ten minute timer'], description: 'The timer now runs for ten minutes.',
         widget: {
-          type: 'countdown', title: 'pasta', body: null, countdownSeconds: 600, figureMode: null, items: null, counters: null,
+          type: 'countdown', title: 'pasta', body: null, pages: null, countdownSeconds: 600, figureMode: null, items: null,
+          counters: null,
           menu: null, source: null, sidebar: null, bindings: [{ gesture: 'press', action: { op: 'timer.pause' } }],
           ...widget,
         },
@@ -277,9 +279,9 @@ describe('refining a draft', () => {
         text: JSON.stringify({
           kind: 'widget', saved: null, triggers: null, description: 'Shows the three newest messages.',
           widget: {
-            type: 'list', title: 'Newest mail', body: null, countdownSeconds: null, figureMode: null, counters: null, menu: null,
+            type: 'list', title: 'Newest mail', body: null, pages: null, countdownSeconds: null, figureMode: null, counters: null, menu: null,
             source: null, sidebar: null, bindings: [],
-            items: [{ label: 'priya · invoice', done: null, ref: 'm1', value: null }, { label: 'sam · lunch', done: null, ref: 'm2', value: null }],
+            items: [{ label: 'priya · invoice', done: null, ref: 'm1', value: null, domain: null, format: null, open: null, action: null, rows: null }, { label: 'sam · lunch', done: null, ref: 'm2', value: null, domain: null, format: null, open: null, action: null, rows: null }],
           },
         }),
       }] },

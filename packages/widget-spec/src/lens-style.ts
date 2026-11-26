@@ -119,6 +119,11 @@ export function hintVerb(action: Action, w?: Widget): string {
       const v = s % 60 === 0 ? `${Math.abs(s / 60)}m` : `${Math.abs(s)}s`;
       return (s < 0 ? '-' : '+') + v;
     }
+    /** A preset names the duration it sets, not a delta: `set 5m`. */
+    case 'timer.set': {
+      const s = action.seconds;
+      return `set ${s % 60 === 0 ? `${s / 60}m` : `${s}s`}`;
+    }
     case 'item.toggle': return w?.items?.[w.selected ?? 0]?.done ? 'uncheck' : 'check';
     case 'item.open':
     case 'view.open': return 'open';
