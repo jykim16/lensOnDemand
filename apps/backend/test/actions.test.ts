@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { WidgetSchema, type Widget } from '@lod/widget-spec';
+import { WidgetSchema, sidebarRows, type Widget } from '@lod/widget-spec';
 import {
   CONFIRM_TTL_MS, failureTitle, matchConfirm, needsSelectedRef, resolveAction, resolveSidebarRow,
   type PendingConfirm,
@@ -119,6 +119,28 @@ describe('resolveSidebarRow: the three things a panel row can be', () => {
     expect(resolveSidebarRow(widget(), 0)).toEqual({
       kind: 'bad',
       message: 'sidebarRow 0 is not on this widget: it has no sidebar',
+    });
+  });
+
+  it('names the panel a deck actually has: its cards’ opens, with no rows to address', () => {
+    const deck = widget({
+      items: [
+        { id: 'i0', label: 'the news', open: { body: 'the bridge is closed', title: 'the news' } },
+        { id: 'i1', label: 'the weather', open: { body: 'rain by four', title: 'the weather' } },
+      ],
+    });
+    // No widget-level rows and no card rows: the panel the wearer is looking at is the cards'.
+    expect(sidebarRows(deck)).toEqual([]);
+    expect(resolveSidebarRow(deck, 9)).toEqual({
+      kind: 'bad',
+      message: "sidebarRow 9 is not on this widget: its cards' panel has no rows to address",
+    });
+
+    // A card that carries a panel of its own rows is not this case: the rows are addressable.
+    const carded = widget({ items: [{ id: 'i0', label: 'one', rows: [{ label: 'open', open: { body: 'hi' } }] }] });
+    expect(resolveSidebarRow(carded, 1)).toEqual({
+      kind: 'bad',
+      message: 'sidebarRow 1 is not on this widget: its sidebar has 1 row, addressed 0 to 0',
     });
   });
 });

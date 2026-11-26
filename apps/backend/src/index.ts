@@ -8,6 +8,7 @@ import { verifyInitData } from './telegram.js';
 import { resultPage } from './result-page.js';
 import { LEGACY_OWNER, ownerForTelegram, ownerFromState } from './owner.js';
 import { REGISTRY } from './registry.js';
+import { auditLimit, fingerprint, type AuditCaller } from './audit.js';
 
 import type { DeviceObject } from './device.js';
 import type { DeviceRegistry } from './registry.js';
@@ -26,17 +27,22 @@ type DeviceApi = Pick<
   | 'saveCurrent' | 'resetCurrent'
   | 'refine' | 'draftAction'
   | 'listConnections' | 'saveApiKey' | 'disconnect' | 'googleStart' | 'googleCallback' | 'fetch'
+  | 'auditLog'
 >;
 
 /** The control object's surface: token→owner lookups, pairing codes, and who is registered. */
 type RegistryApi = Pick<
   DeviceRegistry,
   'resolveDevice' | 'listDevices' | 'revokeDevice' | 'createPairing' | 'redeemPairing'
-  | 'user' | 'mintInvite' | 'redeemInvite'
+  | 'user' | 'mintInvite' | 'redeemInvite' | 'auditLog'
 >;
 
 /** Resolved per request from a verified credential, never from a path, body or query. */
-type Vars = { telegramUserId: number; ownerId: string; admin: boolean; source: 'operator' | 'invite' };
+type Vars = {
+  telegramUserId: number; ownerId: string; admin: boolean; source: 'operator' | 'invite';
+  /** Who this request was verified as, for the audit rows its mutations write. */
+  caller: AuditCaller;
+};
 const app = new Hono<{ Bindings: AppEnv; Variables: Vars }>();
 
 /** A person's own object, by owner id: the id is the object's name, so only its owner's
@@ -59,14 +65,17 @@ app.get('/api/health', (c) =>
 const PAIR_PATH = '/api/lens/pair';
 
 /**
- * The owner a lens token belongs to. The legacy DEVICE_TOKEN maps to the legacy owner,
- * so the glasses already paired keep working; every other token is a row in the control
- * object, and a revoked row resolves to nothing on the very next request.
+ * The owner a lens token belongs to, with the device row it resolved to. The legacy
+ * DEVICE_TOKEN maps to the legacy owner, so the glasses already paired keep working; every
+ * other token is a row in the control object, and a revoked row resolves to nothing on the
+ * very next request. The device id is what an audit row names for a lens call: it is the
+ * identity the token proved, and the token itself is never stored anywhere.
  */
-async function ownerForToken(env: AppEnv, token: string): Promise<string | null> {
+async function ownerForToken(env: AppEnv, token: string): Promise<{ owner: string; device: string } | null> {
   if (!token) return null;
-  if (env.DEVICE_TOKEN && timingSafeEqual(token, env.DEVICE_TOKEN)) return LEGACY_OWNER;
-  return (await registry(env).resolveDevice(token))?.owner ?? null;
+  if (env.DEVICE_TOKEN && timingSafeEqual(token, env.DEVICE_TOKEN)) return { owner: LEGACY_OWNER, device: 'legacy' };
+  const row = await registry(env).resolveDevice(token);
+  return row ? { owner: row.owner, device: row.id } : null;
 }
 
 /** A browser WebSocket can't set headers, so the lens may also pass its token as `?t=`. */
@@ -77,9 +86,13 @@ const lensToken = (c: Context<{ Bindings: AppEnv; Variables: Vars }>): string =>
 
 app.use('/api/lens/*', async (c, next) => {
   if (c.req.path === PAIR_PATH) return next();
-  const ownerId = await ownerForToken(c.env, lensToken(c));
-  if (!ownerId) return c.json({ error: 'bad device token' }, 401);
-  c.set('ownerId', ownerId);
+  const found = await ownerForToken(c.env, lensToken(c));
+  if (!found) return c.json({ error: 'bad device token' }, 401);
+  c.set('ownerId', found.owner);
+  c.set('caller', {
+    who: `device:${found.device}`,
+    fingerprint: await fingerprint('device', found.device, found.owner),
+  });
   await next();
 });
 
@@ -167,7 +180,9 @@ app.get('/api/lens/ws', (c) => device(c.env, c.get('ownerId')).fetch(c.req.raw))
  * widget.close op, so the lens's own state machine owns returning to home.
  */
 app.post('/api/lens/widget/save', async (c) => {
-  const r = await device(c.env, c.get('ownerId')).saveCurrent();
+  const r = await device(c.env, c.get('ownerId')).saveCurrent({
+    route: 'POST /api/lens/widget/save', caller: c.get('caller'),
+  });
   // 409: the widget is fine, this one cannot be saved. The lens shows r.error as-is.
   if ('reason' in r) return c.json(r, 409);
   return c.json({ ...r, serverNow: Date.now() });
@@ -196,6 +211,12 @@ app.use('/studio/api/*', async (c, next) => {
     return c.json({ error: `initData ${r.reason}`, reason: INITDATA_REASONS[r.reason] ?? 'initdata_invalid' }, 401);
   }
   c.set('telegramUserId', r.user.id);
+  // Who pressed, for the audit: the account initData proved, and a hash of the facts that
+  // proof rested on (auth_date and user id). The initData string itself never goes further.
+  c.set('caller', {
+    who: `tg:${r.user.id}`,
+    fingerprint: await fingerprint('initdata', String(r.authDate), String(r.user.id)),
+  });
   await next();
 });
 
@@ -294,16 +315,38 @@ const SaveBody = z.object({
 app.post('/studio/api/saved', async (c) => {
   const body = SaveBody.parse(await c.req.json());
   try {
-    return c.json(await device(c.env, c.get('ownerId')).saveWidget(body));
+    return c.json(await device(c.env, c.get('ownerId')).saveWidget(body, {
+      route: 'POST /studio/api/saved', caller: c.get('caller'),
+    }));
   } catch (e) {
     return c.json({ error: e instanceof Error ? e.message : String(e) }, 400);
   }
 });
 app.delete('/studio/api/saved/:id', async (c) => {
-  await device(c.env, c.get('ownerId')).deleteSaved(c.req.param('id'));
+  await device(c.env, c.get('ownerId')).deleteSaved(c.req.param('id'), {
+    route: 'DELETE /studio/api/saved/:id', caller: c.get('caller'),
+  });
   return c.json({ ok: true });
 });
 app.post('/studio/api/saved/:id/send', async (c) => c.json({ widget: await device(c.env, c.get('ownerId')).sendSaved(c.req.param('id')) }));
+
+/**
+ * What happened to this owner's library and lenses: the newest audited saves, deletes and
+ * device revocations, newest first. Read-only, behind the same two gates as every other
+ * studio route, so "when did my library lose that entry" is answerable without a deploy.
+ * The library's rows live in the owner's object and the revocations in the control object,
+ * so both are read and merged, each already narrowed to this owner.
+ */
+app.get('/studio/api/audit', async (c) => {
+  const limit = auditLimit(c.req.query('limit'));
+  const owner = c.get('ownerId');
+  const [library, control] = await Promise.all([
+    device(c.env, owner).auditLog(limit),
+    registry(c.env).auditLog(owner, limit),
+  ]);
+  const rows = [...library, ...control].sort((a, b) => b.at - a.at).slice(0, limit);
+  return c.json({ rows }, 200, { 'Cache-Control': 'no-store' });
+});
 
 app.post('/studio/api/draft', async (c) => {
   const { description } = z.object({ description: z.string().min(1).max(2000) }).parse(await c.req.json());
@@ -362,7 +405,9 @@ app.get('/studio/api/devices', async (c) => c.json(await registry(c.env).listDev
 
 /** Kill a lens now: the token it holds stops resolving before the next request. */
 app.delete('/studio/api/devices/:id', async (c) =>
-  (await registry(c.env).revokeDevice(c.get('ownerId'), c.req.param('id')))
+  (await registry(c.env).revokeDevice(c.get('ownerId'), c.req.param('id'), {
+    route: 'DELETE /studio/api/devices/:id', caller: c.get('caller'),
+  }))
     ? c.json({ ok: true })
     : c.json({ error: 'no such device' }, 404));
 

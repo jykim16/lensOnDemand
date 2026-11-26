@@ -16,6 +16,10 @@ import {
   type ActionInput, type LifecycleOp, type PendingConfirm,
 } from './actions.js';
 import { open, randomToken, seal } from './crypto.js';
+import {
+  createAuditTable, NO_CALLER, readAudit, recordAudit,
+  type AuditAction, type AuditRow, type AuditSource,
+} from './audit.js';
 import { LEGACY_OWNER, encodeOwnerState } from './owner.js';
 import { exchangeCode, refreshAccess, revoke, startLink } from './google.js';
 import { audioPipe, openDeepgram, type SttSession } from './deepgram.js';
@@ -126,6 +130,8 @@ export const HOME_ROWS_MAX = LIMITS.items;
 
 export class DeviceObject extends DurableObject<AppEnv> {
   private sql: SqlStorage;
+  /** This object's own name: the owner id the Worker resolved from a verified credential. */
+  private readonly owner: string;
   private sockets = new Set<WebSocket>();
   private stt: SttSession | null = null;
   private audio = audioPipe();
@@ -135,6 +141,7 @@ export class DeviceObject extends DurableObject<AppEnv> {
   constructor(ctx: DurableObjectState, env: AppEnv) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    this.owner = (ctx as unknown as { id?: { name?: string } }).id?.name ?? LEGACY_OWNER;
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS widgets (id TEXT PRIMARY KEY, json TEXT NOT NULL, created INTEGER NOT NULL);
@@ -163,6 +170,15 @@ export class DeviceObject extends DurableObject<AppEnv> {
     if (!hasStateOwner) {
       this.sql.exec(`ALTER TABLE oauth_states ADD COLUMN owner TEXT NOT NULL DEFAULT '${LEGACY_OWNER}'`);
     }
+    createAuditTable(this.sql);
+  }
+
+  /** A library mutation, recorded beside the library it describes before it is applied. */
+  private audit(action: AuditAction, target: string, name: string, source: AuditSource) {
+    recordAudit(this.sql, {
+      action, target, name, owner: this.owner, route: source.route,
+      who: source.caller.who, fingerprint: source.caller.fingerprint,
+    });
   }
 
   // ---------- small storage helpers ----------
@@ -461,8 +477,19 @@ export class DeviceObject extends DurableObject<AppEnv> {
     return { widgets: rows.slice(0, HOME_ROWS_MAX).map((r) => ({ id: r.id, name: r.name })), total: rows.length };
   }
 
+  /**
+   * The newest audited mutations, newest first: what the studio's audit route answers. A
+   * pure read, so asking what happened to a library changes nothing about it.
+   */
+  auditLog(limit?: number): AuditRow[] {
+    return readAudit(this.sql, limit);
+  }
+
   /** Save (or update) a widget in the library. It must render with its param defaults filled in. */
-  saveWidget(input: Omit<SavedWidget, 'id' | 'version'> & { id?: string }): SavedWidget {
+  saveWidget(
+    input: Omit<SavedWidget, 'id' | 'version'> & { id?: string },
+    source: AuditSource = { route: 'saveWidget', caller: NO_CALLER },
+  ): SavedWidget {
     const name = input.name.trim();
     // Without an id this is a create, and a create under a title the library already
     // holds is an update of that entry: the same title is the same widget, which is
@@ -474,6 +501,8 @@ export class DeviceObject extends DurableObject<AppEnv> {
     const saved = SavedWidgetSchema.parse({ ...input, name, id: existing?.id ?? this.newId(), version: (existing?.version ?? 0) + 1 });
     fillParams(saved, 'check'); // throws if the spec can't become a valid widget
     const now = Date.now();
+    // Before the write, so a library that loses this entry later still shows it was kept.
+    this.audit('save', saved.id, saved.name, source);
     this.sql.exec(
       `INSERT INTO saved_widgets (id, owner, name, triggers, description, params, spec, version, created, updated)
        VALUES (?, 'owner', ?, ?, ?, ?, ?, ?, ?, ?)
@@ -485,7 +514,15 @@ export class DeviceObject extends DurableObject<AppEnv> {
     return saved;
   }
 
-  deleteSaved(id: string) {
+  /**
+   * Remove a library entry. The audit row is written first and names the entry: after the
+   * delete the name is gone, and "which widget was that" is the question worth answering.
+   * An id the library no longer holds still records the attempt, with an empty name, because
+   * a request to delete something that is not there is itself a fact about the library.
+   */
+  deleteSaved(id: string, source: AuditSource = { route: 'deleteSaved', caller: NO_CALLER }) {
+    const name = this.sql.exec<{ name: string }>('SELECT name FROM saved_widgets WHERE id = ?', id).toArray()[0]?.name ?? '';
+    this.audit('delete', id, name, source);
     this.sql.exec('DELETE FROM saved_widgets WHERE id = ?', id);
     const { [id]: _gone, ...rest } = this.positions();
     this.kvSet('positions', rest);
@@ -554,7 +591,9 @@ export class DeviceObject extends DurableObject<AppEnv> {
    * already saved under the same title, so a second save updates one entry instead of
    * adding a twin (glasses-interaction.md acceptance 16).
    */
-  saveCurrent(): { widget: Widget; saved: SavedWidget; again: boolean } | LifecycleRefusal {
+  saveCurrent(
+    source: AuditSource = { route: 'saveCurrent', caller: NO_CALLER },
+  ): { widget: Widget; saved: SavedWidget; again: boolean } | LifecycleRefusal {
     const w = this.current();
     if (!w) return { error: SAVE_REFUSAL.no_widget, reason: 'no_widget' };
     // A widget built from a plugin call is the widget this product exists to keep: its
@@ -584,7 +623,7 @@ export class DeviceObject extends DurableObject<AppEnv> {
       description: existing?.description ?? '',
       params: [], // the definition holds this widget's own values, not $param placeholders
       spec,
-    });
+    }, source);
     return { widget: this.setCurrent({ ...w, savedFrom: saved.id })!, saved, again: saved.version > 1 };
   }
 

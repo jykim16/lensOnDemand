@@ -53,10 +53,20 @@ export function badMenuMessage(menuItemId: number, menuLength: number): string {
 /**
  * The same refusal for a sidebar row, which the panel addresses from 0: the message names
  * how big the panel is, so a lens sending a stale row can be told what it should have sent.
+ *
+ * A deck is the case that made the old sentence a lie: its panel is its cards' own prose
+ * (`open`s), so there are no rows to address while the wearer is looking straight at a panel.
+ * A widget that names a panel some way — its own rows, or its cards' opens — is told the panel
+ * has no rows to address; only a widget with no panel at all is told it has no sidebar.
  */
-export function badSidebarMessage(sidebarRow: number, rowCount: number): string {
-  if (!rowCount) return `sidebarRow ${sidebarRow} is not on this widget: it has no sidebar`;
-  return `sidebarRow ${sidebarRow} is not on this widget: its sidebar has ${rowCount} row${rowCount === 1 ? '' : 's'}, addressed 0 to ${rowCount - 1}`;
+export function badSidebarMessage(w: Widget, sidebarRow: number): string {
+  const rowCount = sidebarRows(w).length;
+  if (rowCount) {
+    return `sidebarRow ${sidebarRow} is not on this widget: its sidebar has ${rowCount} row${rowCount === 1 ? '' : 's'}, addressed 0 to ${rowCount - 1}`;
+  }
+  const cards = (w.items ?? []).some((it) => it.open || it.rows?.length);
+  if (cards) return `sidebarRow ${sidebarRow} is not on this widget: its cards' panel has no rows to address`;
+  return `sidebarRow ${sidebarRow} is not on this widget: it has no sidebar`;
 }
 
 /**
@@ -70,7 +80,7 @@ export function badSidebarMessage(sidebarRow: number, rowCount: number): string 
  */
 export function resolveSidebarRow(w: Widget, row: number): Resolved {
   const rows = sidebarRows(w).length;
-  if (!Number.isInteger(row) || row < 0 || row >= rows) return { kind: 'bad', message: badSidebarMessage(row, rows) };
+  if (!Number.isInteger(row) || row < 0 || row >= rows) return { kind: 'bad', message: badSidebarMessage(w, row) };
   const intent = sidebarIntent(w, row);
   if (!intent) return { kind: 'none' };
   if ('peek' in intent) return { kind: 'peek', open: intent.peek, region: intent.region, row: intent.row };

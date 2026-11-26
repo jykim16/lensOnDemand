@@ -8,9 +8,9 @@ describe('Telegram initData', () => {
   const now = Date.parse('2026-11-25T12:00:00Z');
   const fields = { auth_date: String(now / 1000 - 60), query_id: 'AAE', user: JSON.stringify({ id: 42, first_name: 'J' }) };
 
-  it('accepts a correctly signed payload', async () => {
+  it('accepts a correctly signed payload, and hands back the auth_date it was signed for', async () => {
     const r = await verifyInitData(await signInitData(fields, BOT), BOT, { now });
-    expect(r).toEqual({ ok: true, user: { id: 42, first_name: 'J' } });
+    expect(r).toEqual({ ok: true, user: { id: 42, first_name: 'J' }, authDate: now / 1000 - 60 });
   });
   it('rejects a tampered payload', async () => {
     const signed = await signInitData(fields, BOT);
