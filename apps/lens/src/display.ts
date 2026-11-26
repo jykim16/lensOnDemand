@@ -145,13 +145,20 @@ export class EvenDisplay implements Display {
       return;
     }
     const ev = e.listEvent ?? e.textEvent ?? e.sysEvent;
-    if (!ev) return logUnknown(e);
+    // The bridge hands the raw payload over in `jsonData`, and on some hosts that is where
+    // the row is: the event's own list model arrives without `currentSelectItemIndex` while
+    // `{"jsonData":{"containerID":2,"currentSelectItemIndex":3}}` has it. A row the payload
+    // names is the border's row, so it is read from either place.
+    if (!ev) {
+      const row = rawRow(e.jsonData);
+      return row != null ? this.emit({ kind: 'select', selected: row }) : logUnknown(e);
+    }
     // CLICK_EVENT is 0, and protobuf JSON drops zero values, so a missing eventType
     // is a press, unless a sysEvent carries some other payload. The simulator sends a
     // text-body press as `{ sysEvent: { eventSource: 1 } }`.
     const otherPayload = ev === e.sysEvent && (e.sysEvent.imuData != null || e.sysEvent.systemExitReasonCode != null);
     const type = ev.eventType ?? (otherPayload ? undefined : OsEventTypeList.CLICK_EVENT);
-    const selected = e.listEvent?.currentSelectItemIndex;
+    const selected = e.listEvent?.currentSelectItemIndex ?? rawRow(e.jsonData);
     switch (type) {
       case OsEventTypeList.CLICK_EVENT:
         return this.emit({ kind: 'gesture', gesture: 'press', ...(selected != null ? { selected } : {}) });
@@ -181,6 +188,12 @@ export class EvenDisplay implements Display {
         return logUnknown(e);
     }
   }
+}
+
+/** The row a raw payload names, however the host nested it. */
+function rawRow(raw: Record<string, any> | undefined): number | undefined {
+  const at = raw?.currentSelectItemIndex ?? raw?.listEvent?.currentSelectItemIndex ?? raw?.jsonData?.currentSelectItemIndex;
+  return typeof at === 'number' ? at : undefined;
 }
 
 function logUnknown(e: EvenHubEvent) {

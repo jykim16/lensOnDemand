@@ -28,6 +28,20 @@ describe('EvenDisplay.route', () => {
       { kind: 'gesture', gesture: 'press' },
     ]);
   });
+  it('reads the row out of the raw payload when the list model has none', () => {
+    const t = OsEventTypeList;
+    expect(route({ listEvent: { eventType: t.SCROLL_TOP_EVENT }, jsonData: { currentSelectItemIndex: 3 } }))
+      .toEqual([{ kind: 'select', selected: 3 }]);
+    // The host's shape: the row is only in `jsonData`, and there is no list model at all.
+    expect(route({ jsonData: { containerID: 2, containerName: 'body', currentSelectItemIndex: 3 } }))
+      .toEqual([{ kind: 'select', selected: 3 }]);
+    // A click is a click: the press wins over the row the payload also carries.
+    expect(route({ listEvent: { eventType: t.CLICK_EVENT, currentSelectItemIndex: 2 }, jsonData: { currentSelectItemIndex: 3 } }))
+      .toEqual([{ kind: 'gesture', gesture: 'press', selected: 2 }]);
+    // A payload with no row still says nothing.
+    expect(route({ jsonData: { containerID: 2 } })).toEqual([]);
+  });
+
   it('tracks the border on any list event that names a row', () => {
     // The firmware moved its border and said which row; the kind of move is the firmware's
     // vocabulary to choose, and a row it names is a row the bands have to count.
