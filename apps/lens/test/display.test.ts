@@ -28,6 +28,20 @@ describe('EvenDisplay.route', () => {
       { kind: 'gesture', gesture: 'press' },
     ]);
   });
+  it('tracks the border on any list event that names a row', () => {
+    // The firmware moved its border and said which row; the kind of move is the firmware's
+    // vocabulary to choose, and a row it names is a row the bands have to count.
+    const t = OsEventTypeList;
+    expect(route({ listEvent: { eventType: t.SCROLL_TOP_EVENT, currentSelectItemIndex: 3 } }))
+      .toEqual([{ kind: 'select', selected: 3 }]);
+    expect(route({ listEvent: { eventType: t.SCROLL_BOTTOM_EVENT, currentSelectItemIndex: 1 } }))
+      .toEqual([{ kind: 'select', selected: 1 }]);
+    expect(route({ listEvent: { eventType: 99 as unknown as OsEventTypeList, currentSelectItemIndex: 4 } }))
+      .toEqual([{ kind: 'select', selected: 4 }]);
+    // A row-naming event with no index still says nothing about the border.
+    expect(route({ listEvent: { eventType: 99 as unknown as OsEventTypeList } })).toEqual([]);
+  });
+
   it('maps typed sysEvents to gestures', () => {
     const t = OsEventTypeList;
     expect(route(

@@ -173,6 +173,11 @@ export class EvenDisplay implements Display {
       case OsEventTypeList.FOREGROUND_ENTER_EVENT:
         return this.emit({ kind: 'foreground' });
       default:
+        // A list event is the firmware saying which row its border is on. Whatever kind it
+        // calls the move, the border moved, and the bands are the only thing that has to
+        // know: dropping the event leaves the title counting the row from the last rebuild
+        // while the wearer is four cards down. A press is handled above, so this is a move.
+        if (e.listEvent && selected != null) return this.emit({ kind: 'select', selected });
         return logUnknown(e);
     }
   }
