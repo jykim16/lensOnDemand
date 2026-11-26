@@ -1,4 +1,7 @@
-import { bindingsFor, isLifecycle, menuRows, type Action, type Gesture, type Widget } from '@lod/widget-spec';
+import {
+  bindingsFor, isLifecycle, menuRows, sidebarIntent, sidebarRows,
+  type Action, type Gesture, type SidebarSelectField, type Value, type ViewRef, type Widget,
+} from '@lod/widget-spec';
 
 /**
  * Which action a press, a menu pick or a spoken command means, as plain data so it
@@ -15,6 +18,13 @@ export type ActionInput = {
   confirmed?: boolean;
   /** A widget op the lens resolved itself, such as a countdown number said aloud. */
   op?: Action;
+  /**
+   * The row of the widget's sidebar the wearer pressed, addressed from 0 the way the panel
+   * draws it. The backend resolves it with `resolveSidebarRow` before the gesture, menu and
+   * op paths, so a row that selects a field, opens prose or runs an action is decided once,
+   * by the same `sidebarIntent` the lens reads.
+   */
+  sidebarRow?: number;
 };
 
 /** The three lifecycle ops, which act on the widget rather than on its content. */
@@ -23,11 +33,46 @@ export type LifecycleOp = 'widget.save' | 'widget.reset' | 'widget.close';
 export type Resolved =
   | { kind: 'lifecycle'; op: LifecycleOp }
   | { kind: 'action'; action: Action }
+  /** A sidebar row that points a field of the widget at a value: apply and store it. */
+  | { kind: 'select'; field: SidebarSelectField; value: Value | null }
+  /** A sidebar row that opens prose in the panel: drawn for this press, never stored. */
+  | { kind: 'peek'; open: ViewRef; region: 'sidebar' | 'body'; row: number }
   | { kind: 'none' }
   | { kind: 'bad'; message: string };
 
+/** What a gesture, a menu id or an op resolves to: the two sidebar answers cannot come from them. */
+export type ActionResolved = Exclude<Resolved, { kind: 'select' } | { kind: 'peek' }>;
+
 export function badMenuMessage(menuItemId: number, menuLength: number): string {
   return `menuItemId ${menuItemId} is not on this widget: its menu has ${menuLength} row${menuLength === 1 ? '' : 's'}, addressed 1 to ${menuLength}`;
+}
+
+/**
+ * The same refusal for a sidebar row, which the panel addresses from 0: the message names
+ * how big the panel is, so a lens sending a stale row can be told what it should have sent.
+ */
+export function badSidebarMessage(sidebarRow: number, rowCount: number): string {
+  if (!rowCount) return `sidebarRow ${sidebarRow} is not on this widget: it has no sidebar`;
+  return `sidebarRow ${sidebarRow} is not on this widget: its sidebar has ${rowCount} row${rowCount === 1 ? '' : 's'}, addressed 0 to ${rowCount - 1}`;
+}
+
+/**
+ * What a press on one of the widget's sidebar rows means. `sidebarIntent` clamps a row into
+ * the panel, so the bounds are checked here first: an out-of-range row is the caller's
+ * mistake and says so, rather than silently acting on the row at the edge.
+ *
+ * The three answers are the three things a row can be (§4.7): `select` moves the field its
+ * hook names, `peek` opens the prose the row carries, and an action row is handed back as a
+ * plain action so it runs through the same path a bound gesture does.
+ */
+export function resolveSidebarRow(w: Widget, row: number): Resolved {
+  const rows = sidebarRows(w).length;
+  if (!Number.isInteger(row) || row < 0 || row >= rows) return { kind: 'bad', message: badSidebarMessage(row, rows) };
+  const intent = sidebarIntent(w, row);
+  if (!intent) return { kind: 'none' };
+  if ('peek' in intent) return { kind: 'peek', open: intent.peek, region: intent.region, row: intent.row };
+  if ('select' in intent) return { kind: 'select', field: intent.select, value: intent.value };
+  return { kind: 'action', action: intent.action };
 }
 
 /** The placeholder a widget's action uses to mean "the selected item's plugin id". */
@@ -72,7 +117,7 @@ export function failureTitle(toolName: string): string {
   return `Couldn't ${toolName.replace(/_/g, ' ')}`.slice(0, 40);
 }
 
-export function resolveAction(w: Widget, input: ActionInput): Resolved {
+export function resolveAction(w: Widget, input: ActionInput): ActionResolved {
   if (input.op) return { kind: 'action', action: input.op };
   if (input.menuItemId != null) {
     // An id the widget does not have is the lens's mistake, not a no-op: say so.

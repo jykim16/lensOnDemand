@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { WidgetSchema, type Widget } from '@lod/widget-spec';
 import {
-  CONFIRM_TTL_MS, failureTitle, matchConfirm, needsSelectedRef, resolveAction,
+  CONFIRM_TTL_MS, failureTitle, matchConfirm, needsSelectedRef, resolveAction, resolveSidebarRow,
   type PendingConfirm,
 } from '../src/actions.js';
 
@@ -74,6 +74,52 @@ describe('resolveAction: gestures', () => {
 
   it('does nothing when the input carries neither a menu item nor a gesture', () => {
     expect(resolveAction(widget(), { selected: 1 })).toEqual({ kind: 'none' });
+  });
+});
+
+describe('resolveSidebarRow: the three things a panel row can be', () => {
+  // A panel whose hook points one field: every row of it is then a value for that field.
+  const filtering = widget({
+    sidebar: {
+      rows: [
+        { label: 'all', action: { op: 'data.refresh' } },
+        { label: 'work', action: { op: 'item.open' }, value: 'work' },
+      ],
+      hook: { select: 'filter' },
+    },
+  });
+
+  it('reads a select row as the field and value the hook names', () => {
+    expect(resolveSidebarRow(filtering, 1)).toEqual({ kind: 'select', field: 'filter', value: 'work' });
+    // A row that names no value clears the field: the labelled all row of a filter.
+    expect(resolveSidebarRow(filtering, 0)).toEqual({ kind: 'select', field: 'filter', value: null });
+  });
+
+  it('reads a row’s `open` as the peek, ahead of the hook it shares the panel with', () => {
+    const w = widget({
+      sidebar: { rows: [{ label: 'read', open: { body: 'hello' } }], hook: { select: 'filter' } },
+    });
+    expect(resolveSidebarRow(w, 0)).toEqual({ kind: 'peek', open: { body: 'hello' }, region: 'sidebar', row: 0 });
+  });
+
+  it('hands a row of an applyTo: main panel back as a plain action, so it runs the gesture path', () => {
+    const w = widget({ sidebar: { rows: [{ label: 'archive', action: archive }] } });
+    expect(resolveSidebarRow(w, 0)).toEqual({ kind: 'action', action: archive });
+  });
+
+  it('refuses a row the panel does not have, naming its size, instead of acting on the edge', () => {
+    expect(resolveSidebarRow(filtering, 2)).toEqual({
+      kind: 'bad',
+      message: 'sidebarRow 2 is not on this widget: its sidebar has 2 rows, addressed 0 to 1',
+    });
+    expect(resolveSidebarRow(filtering, -1)).toEqual({
+      kind: 'bad',
+      message: 'sidebarRow -1 is not on this widget: its sidebar has 2 rows, addressed 0 to 1',
+    });
+    expect(resolveSidebarRow(widget(), 0)).toEqual({
+      kind: 'bad',
+      message: 'sidebarRow 0 is not on this widget: it has no sidebar',
+    });
   });
 });
 
