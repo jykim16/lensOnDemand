@@ -46,10 +46,15 @@ describe('the state indicator: one value, chosen by precedence', () => {
     expect(stateIndicator(scoreboard(), now)).toBe('sam 7');
   });
 
-  it('reads the bordered row when the widget has no value across its items', () => {
+  it('states no place on a firmware list, whose border the app cannot observe', () => {
+    // The firmware draws a list's border itself and reports nothing until a press, so a place
+    // in the corner would be wrong the moment the wearer scrolls (glasses-interaction §1).
     const list = many(8);
-    expect(stateIndicator({ ...list, selected: 0 }, now)).toBe('1/8');
-    expect(stateIndicator({ ...list, selected: 4 }, now)).toBe('5/8');
+    expect(stateIndicator({ ...list, selected: 0 }, now)).toBe('');
+    expect(stateIndicator({ ...list, selected: 4 }, now)).toBe('');
+    // The name takes the room the empty corner leaves: the band is the title, unpadded to a
+    // right-hand column that has nothing in it.
+    expect(titleText(list.title, '', INNER_W)).toBe('inbox');
     // A scored list is a scoreboard, so the leader is what a glance is worth.
     const scored = many(4, true);
     expect(stateIndicator({ ...scored, selected: 1 }, now)).toBe('row 4 3');
@@ -161,8 +166,8 @@ describe('the hint band fits around the page indicator', () => {
     const hint = page.textObject.find((t) => t.containerName === 'hint')!.content;
     expect(hint).toContain(glyphFor('triUp'));
     expect(getTextWidth(hint)).toBeLessThanOrEqual(INNER_W);
-    // And the title band carries the bordered row's place, capped.
-    expect(page.textObject[0]!.content.trimEnd().endsWith('7/9')).toBe(true);
+    // And the title band is the name alone: a firmware list states no place.
+    expect(page.textObject[0]!.content).toBe('inbox');
   });
 });
 

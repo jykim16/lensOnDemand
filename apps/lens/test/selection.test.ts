@@ -58,7 +58,7 @@ describe('undo reverses the same row', () => {
   });
 });
 
-describe('a rebuilt deck comes back where the border does (§4.7b)', () => {
+describe('a rebuilt deck states no place it cannot observe (§1)', () => {
   /** Six cards, each pressing open into the panel: the deck LENS-4 drove. */
   const deck = (selected = 0): Widget => widget({
     id: 'dk',
@@ -69,22 +69,21 @@ describe('a rebuilt deck comes back where the border does (§4.7b)', () => {
       .map((label, i) => ({ id: `c${i}`, label, open: { title: `card ${i + 1}`, body: 'answer.', target: 'sidebar' } })),
   });
 
-  it('carries the row the border is actually on, not the row the wearer left', () => {
+  it('keeps the row the press named and says nothing about the border', () => {
     const { page, row } = pageFor(deck(), deck(), 2);
-    // The firmware's border is back on row 1, so the page's selection is the first card.
+    // The page keeps the row the app can account for — the one the press delivered — because a
+    // panel resolves its rows from it.
+    expect(page.selected).toBe(2);
+    // The firmware put its border back on row 1, and nothing on glass claims otherwise.
     expect(row).toBe(BORDER_ROW);
-    expect(page.selected).toBe(0);
-    // The invariant the ruling asks for: after a rebuild the band counts the border's row.
-    expect(itemRow(page, page.selected ?? 0)).toBe(BORDER_ROW);
-    expect(stateIndicator(page)).toBe('1/6');
+    expect(stateIndicator(page)).toBe('');
     // And nothing reordered around it: the rows are the rows the author gave.
     expect(renderPage(page).itemOrder).toEqual([0, 1, 2, 3, 4, 5]);
   });
 
-  it('keeps the wearer’s row on a text host, where we paint the border ourselves', () => {
+  it('keeps the wearer’s row on a text host, which counts because it paints the border', () => {
     const scored = pageFor(scorer(), applyOp(scorer(2), { op: 'item.add', delta: 1 }).widget!, 2).page;
     expect(scored.selected).toBe(2);
-    // The text host's own border row is the third one, so the page and the band agree there too.
     expect(itemRow(scored, scored.selected ?? 0)).toBe(2);
   });
 });
