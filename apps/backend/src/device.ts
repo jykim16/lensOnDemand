@@ -12,7 +12,7 @@ import {
   expired, loading, ready, refreshing, stale, withRefreshRow,
 } from './data.js';
 import {
-  CONFIRM_TTL_MS, failureTitle, matchConfirm, needsSelectedRef, resolveAction, resolveSidebarRow,
+  CONFIRM_TTL_MS, failureTitle, matchConfirm, needsSelectedRef, resolveAction, resolveItemOpen, resolveSidebarRow,
   type ActionInput, type LifecycleOp, type PendingConfirm,
 } from './actions.js';
 import { open, randomToken, seal } from './crypto.js';
@@ -339,6 +339,22 @@ export class DeviceObject extends DurableObject<AppEnv> {
     }
     if (resolved.kind === 'lifecycle') return { widget: this.lifecycle(resolved.op) };
     const action = resolved.action;
+
+    // A card that carries its own prose answers a press the way a panel row does (§4.7): the
+    // prose goes in the region the card asked for, and the reply carries it, so the panel draws
+    // from the server's answer rather than from a state the press left behind. Nothing is stored
+    // for the panel — a stored peek is the screen on glass, and the next press would turn its
+    // page instead of reading the card the wearer moved to. A card that asked for the page keeps
+    // the child view ops records, because that prose is what the page returns to.
+    const itemOpen = resolveItemOpen(w, action);
+    if (itemOpen) {
+      const next = applyOp(w, action).widget!;
+      // The prose is the press's own moment, like a row's: the peek is not kept as state, so the
+      // next press on a card is still the card's and not a page turn of the peek left behind.
+      // What the press did move — the border, or the child the page returns to — is state.
+      if (itemOpen.region === 'sidebar') delete next.peek;
+      return { widget: this.setCurrent(next), peek: { widget: peekWidget(w, itemOpen.open), region: itemOpen.region } };
+    }
 
     switch (action.op) {
       case 'data.refresh':
