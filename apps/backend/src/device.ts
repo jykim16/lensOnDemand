@@ -6,7 +6,7 @@ import {
 } from '@lod/widget-spec';
 import { PluginHttpError, type LensHint, type PluginManifest, type ToolContext } from '@lod/plugin-kit';
 import type { AppEnv } from './env.js';
-import { refineWidget, requestWidget } from './agent.js';
+import { draftWithRetries, refineWidget, requestWidget, showable } from './agent.js';
 import { PLUGINS, bindSelected, findTool } from './plugins.js';
 import {
   expired, loading, ready, refreshing, stale, withRefreshRow,
@@ -267,8 +267,15 @@ export class DeviceObject extends DurableObject<AppEnv> {
       if (hit) widget = withDefaults(fillParams(hit.saved, this.newId(), hit.params));
       else {
         this.broadcast({ type: 'state', text: 'thinking...' });
-        const r = await requestWidget(text, await this.agentDeps('lens', library), this.newId);
-        if (r.error) console.warn('agent fallback:', r.error);
+        // The board is rough on the demo build's sentence: about one pass in five fails
+        // outright and the next one works. The wearer sees the retry as a slightly
+        // longer "thinking...", never as an error about a request that was fine.
+        const r = await draftWithRetries(
+          'lens',
+          text,
+          async () => requestWidget(text, await this.agentDeps('lens', library), this.newId),
+          { superseded: () => seq !== this.requestSeq },
+        );
         widget = r.widget;
       }
     } catch (e) {
@@ -599,7 +606,7 @@ export class DeviceObject extends DurableObject<AppEnv> {
     // A widget built from a plugin call is the widget this product exists to keep: its
     // `source` goes into the snapshot with its args, so the library re-sends it exactly
     // as it was left. Only a widget with nothing in it to render again is refused.
-    if (!w.body && !w.pages?.length && !w.items?.length && !w.counters?.length && !w.countdown) {
+    if (!showable(w)) {
       return { error: SAVE_REFUSAL.nothing_to_save, reason: 'nothing_to_save' };
     }
     const name = w.title.trim() || 'untitled';
@@ -638,10 +645,18 @@ export class DeviceObject extends DurableObject<AppEnv> {
     return { widget: this.setCurrent(applyOp(w, { op: 'widget.reset' }).widget) };
   }
 
-  /** Studio Create screen: the same agent drafts a widget in studio mode. */
+  /**
+   * Studio Create screen: the same agent drafts a widget in studio mode, and the same
+   * bounded retry the lens gets — a transient bad pass here costs a red error and a
+   * re-typed brief, which is worse than two more attempts the person never sees.
+   */
   async draft(description: string) {
-    const { widget, triggers, description: summary, error } = await requestWidget(description, await this.agentDeps('studio', []), this.newId);
-    return { widget, triggers, description: summary, error };
+    const r = await draftWithRetries(
+      'studio',
+      description,
+      async () => requestWidget(description, await this.agentDeps('studio', []), this.newId),
+    );
+    return { widget: r.widget, triggers: r.triggers, description: r.description, error: r.error };
   }
 
   /**

@@ -203,6 +203,61 @@ function runAgent(deps: AgentDeps, request: string) {
   return runner.run(buildAgent(deps), request, { maxTurns: 6 });
 }
 
+/** How many agent passes one draft gets: the first ask and two retries. */
+export const DRAFT_ATTEMPTS = 3;
+
+/**
+ * Whether a widget has anything to put on glass. An empty one is the same dead end to
+ * the wearer as a failed pass — the save path already refuses to keep one — so the
+ * draft paths treat it as a failure and try again rather than publish a blank frame.
+ */
+export function showable(w: Widget): boolean {
+  return !!(w.body || w.pages?.length || w.items?.length || w.counters?.length || w.countdown);
+}
+
+export type DraftPass = { widget: Widget; error?: string };
+
+/**
+ * One agent draft, attempted a bounded number of times. A pass that failed or came
+ * back with nothing to show is retried, up to DRAFT_ATTEMPTS; a pass that worked is
+ * never retried, so a good request costs exactly the one call it costs today. The
+ * caller gets the last attempt's answer whatever happened — nothing is published
+ * between attempts, so a retry can never paint a half-finished card over the glass —
+ * and every attempt's outcome is logged, so the failure rate is readable from the
+ * Worker log instead of being inferred from the glass.
+ */
+export async function draftWithRetries<T extends DraftPass>(
+  kind: 'lens' | 'studio',
+  text: string,
+  attempt: () => Promise<T>,
+  opts: { superseded?: () => boolean } = {},
+): Promise<T> {
+  const ask = `"${text.slice(0, 80)}"`;
+  for (let n = 1; ; n++) {
+    const last = n === DRAFT_ATTEMPTS;
+    const r = await attempt();
+    const failure = r.error ?? (showable(r.widget) ? null : 'the widget has nothing in it');
+    if (!failure) {
+      if (n > 1) {
+        const stale = opts.superseded?.();
+        console.info(`${kind} draft succeeded on attempt ${n}/${DRAFT_ATTEMPTS} ${ask}${stale ? ' but a newer request owns the screen' : ''}`);
+      }
+      return r;
+    }
+    if (last) {
+      console.warn(`${kind} draft failed on attempt ${n}/${DRAFT_ATTEMPTS} (${failure}), using the fallback ${ask}`);
+      return r;
+    }
+    console.warn(`${kind} draft failed on attempt ${n}/${DRAFT_ATTEMPTS} (${failure}), retrying ${ask}`);
+    // A request the wearer has already talked over is not worth another agent call:
+    // it will not be published, and the newer request owns the screen.
+    if (opts.superseded?.()) {
+      console.warn(`${kind} draft abandoned after attempt ${n}/${DRAFT_ATTEMPTS} ${ask}: a newer request arrived`);
+      return r;
+    }
+  }
+}
+
 /** Run the agent and always come back with a valid widget (the fallback on any failure). */
 export async function requestWidget(
   request: string,
