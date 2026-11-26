@@ -487,6 +487,47 @@ describe('a crafted experience survives the agent schema', () => {
     expect(Date.parse(five.countdown!.endsAt!) - now).toBe(300_000);
   });
 
+  it('drops the column of answers a drafter writes beside its cards, and keeps the deck', () => {
+    // The production misdraft: the cards answer themselves, and the same answers are written
+    // again as a panel of bare labels ("7 × 8 = 56"). Such a row runs nothing and the schema
+    // refuses it, which would cost the whole widget; the deck is the widget the wearer asked
+    // for, so the inert rows go and the cards keep their answers.
+    const w = authored({
+      items: [
+        row({ label: '7 × 8', open: prose({ body: '56', target: 'sidebar' }) }),
+        row({ label: 'Capital of Japan', open: prose({ body: 'Tokyo', target: 'sidebar' }) }),
+      ],
+      sidebar: {
+        hook: null,
+        rows: [panelRow({ label: '7 × 8 = 56' }), panelRow({ label: 'Japan \u2192 Tokyo' })],
+      },
+    });
+    expect(w.sidebar).toBeUndefined();
+    expect(w.items?.map((i) => i.label)).toEqual(['7 × 8', 'Capital of Japan']);
+    expect(applyOp(w, { op: 'view.open' }).widget!.peek?.itemId).toBe('i0');
+  });
+
+  it('drops a panel row that only counts at the panel, and keeps the deck', () => {
+    // The other misdraft the real model makes: "Card 1 of 6" as a row whose value is the word
+    // "selected". Without a select hook it points nothing and runs nothing, and the schema
+    // refuses it, so it would cost the deck it was written beside.
+    const w = authored({
+      items: [row({ label: '7 × 8', open: prose({ body: '56', target: 'sidebar' }) })],
+      sidebar: { hook: null, rows: [panelRow({ label: 'Card 1 of 6', value: 'selected' })] },
+    });
+    expect(w.sidebar).toBeUndefined();
+    expect(w.items?.length).toBe(1);
+  });
+
+  it('keeps a bare row under a select hook, which is what a filter row is', () => {
+    // The one place a row may carry neither: it points the body's field at its own value (§4.7).
+    const w = authored({
+      type: 'reader', title: 'notes', pages: ['one', 'two'],
+      sidebar: { hook: { applyTo: null, select: 'page' }, rows: [panelRow({ label: 'one', value: 0 }), panelRow({ label: 'two' })] },
+    });
+    expect(sidebarRows(w).map((r) => r.label)).toEqual(['one', 'two']);
+  });
+
   it('a contents row moves the reader, from the model\u2019s output', () => {
     const article = authored(EXPERIENCES.find((x) => x.name === 'reader with a contents sidebar')!.agent);
     expect(sidebarRows(article).map((r) => r.label)).toEqual(['bore', 'water', 'money']);

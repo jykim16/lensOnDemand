@@ -3,6 +3,7 @@
  * The intent eval (§4.8) against the real drafter: what a sentence becomes.
  *
  *   OPENAI_API_KEY=… pnpm agent:intent
+ *   EVAL_RUNS=5 OPENAI_API_KEY=… pnpm agent:intent   # more runs per phrasing, to see stability
  *
  * It runs `apps/backend/test/agent-intent.test.ts`, which calls `requestWidget` — the same
  * function the Worker's create endpoint calls — with a handful of phrasings a wearer would
@@ -12,7 +13,8 @@
  * reader, and that is a prompt bug a unit test cannot catch.
  *
  * Every phrasing's outcome is printed as a table, pass or fail, so the report is readable even
- * when one row is wrong.
+ * when one row is wrong. The model is nondeterministic, so each phrasing runs EVAL_RUNS times
+ * (default 3) and a phrasing that only sometimes lands fails with its count printed.
  */
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';

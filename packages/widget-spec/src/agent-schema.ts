@@ -158,7 +158,7 @@ export const AgentWidgetSchema = z.object({
   title: z.string().describe(`One line, ${LIMITS.titleChars} chars max`),
   body: n(z.string()).describe(`text and reader only, ${LIMITS.bodyChars} chars max; null when pages carries the prose`),
   pages: n(z.array(z.string())).describe(
-    `reader only: the prose one page at a time, each ${LIMITS.bodyChars} chars max, so a flashcard's question and answer are two pages and an article's sections are one each; null otherwise`,
+    `reader only: the prose one page at a time, each ${LIMITS.bodyChars} chars max, so an article's sections are one each; null otherwise. A deck of cards is a list, never a reader`,
   ),
   countdownSeconds: n(z.number().int()).describe(
     'a countdown’s duration in seconds; null for a stopwatch and a clock',
@@ -273,8 +273,16 @@ function toViewRef(v: AgentViewRef | null): ViewRef | undefined {
  * The drafter's rows, as the runtime's. A row is the prose it opens or the action it runs, and a
  * row that would draw an empty panel is dropped rather than authored: a peek whose prose is
  * missing opens nothing on glass, so it is a row the wearer presses for silence.
+ *
+ * A row that runs nothing is the same silence one step further, and the schema refuses it, which
+ * would cost the whole widget rather than the row. The drafter that writes a deck sometimes also
+ * writes its answers down as a column of bare labels ("7 × 8 = 56") beside the cards, or counts
+ * at the panel ("Card 1 of 6" as `value: "selected"`); neither is a row that does anything. `bare`
+ * is the one place such a row is legal, because a panel under a `select` hook points the body from
+ * rows that name their own value and run nothing (§4.7) — which is why the value alone is dropped
+ * rather than the row kept: a select row's `value` is its datum, never its behaviour.
  */
-function toSidebarRows(a: AgentSidebarRow[] | null, counterIds: string[]): Sidebar['rows'] {
+function toSidebarRows(a: AgentSidebarRow[] | null, counterIds: string[], bare = false): Sidebar['rows'] {
   const rows: Sidebar['rows'] = [];
   for (const r of (a ?? []).slice(0, LIMITS.sidebarRows)) {
     const label = r.label.trim().slice(0, LIMITS.titleChars);
@@ -285,6 +293,7 @@ function toSidebarRows(a: AgentSidebarRow[] | null, counterIds: string[]): Sideb
       rows.push({ label, open, ...(r.region ? { region: r.region } : {}) });
       continue;
     }
+    if (!bare && !r.action) continue;
     rows.push({
       label,
       ...(r.action ? { action: toAction(r.action, counterIds) } : {}),
@@ -310,7 +319,7 @@ export function toWidget(a: AgentWidget, opts: { id: string; now?: Date }): Widg
   // The double click is the panel's when a widget has one (schema.ts refuses a widget that
   // spends it, and defaults.ts leaves it out), so a binding the model wrote for it is
   // dropped here rather than failing the whole widget: the sidebar has to stay reachable.
-  const rows = toSidebarRows(a.sidebar?.rows ?? null, counterIds);
+  const rows = toSidebarRows(a.sidebar?.rows ?? null, counterIds, !!a.sidebar?.hook?.select);
   if (rows.length) {
     draft.sidebar = { rows };
     if (a.sidebar?.hook?.select) draft.sidebar.hook = { select: a.sidebar.hook.select };
