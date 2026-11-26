@@ -152,6 +152,9 @@ async function draw(w: Widget | null) {
   // goes into the page so the renderer can draw it on the row the border comes back
   // to. A new widget starts on a fresh page (selection.ts).
   const drawn = pageFor(previous, shown, lens.selected);
+  // DEV channel: the selection handoff, so a rebuild's anchor can be read off the console
+  // (`/api/console` in the simulator) rather than inferred from the wearer's row.
+  if (import.meta.env.DEV) console.debug(`draw ${previous?.id ?? 'none'} -> ${shown.id}: anchor ${lens.selected} -> ${drawn.page.selected}`);
   lens.page = drawn.page;
   lens.selected = drawn.page.selected ?? 0;
   lens.row = drawn.row;
@@ -1036,6 +1039,12 @@ async function onInput(i: LensInput) {
     if (press) {
       lens.sidebarOpen = true;
       lens.sidebarSel = 0;
+      // The pressed card is the deck's selection from here on: the page the panel leaves behind
+      // is rebuilt against this anchor, so the wearer's row is the one it re-anchors on. The
+      // firmware's border itself is the firmware's (see the LENS-4 finding on the pop), not
+      // something this lens can set.
+      lens.selected = onGlass();
+      lens.row = i.selected ?? lens.row;
       // A card whose panel is its prose answers from the server, which sends the prose back
       // without storing a peek: a stored one would hand the widget the peek's bindings and turn
       // the next card press into a page turn instead of reading that card's answer.
