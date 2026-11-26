@@ -70,7 +70,7 @@ describe('a press on a card that carries its own panel rows', () => {
   }));
 
   it('reads the answer at once when the card has exactly one thing to show', () => {
-    expect(cardPress(deck([{ label: 'answer', open: { body: '56' } }]), 0)).toEqual({ answer: { body: '56' } });
+    expect(cardPress(deck([{ label: 'answer', open: { body: '56' } }]), 0)).toEqual({ answer: { body: '56' }, from: 'rows' });
   });
 
   it('opens the card’s panel without reading anything when it holds several rows', () => {
@@ -78,12 +78,23 @@ describe('a press on a card that carries its own panel rows', () => {
       { label: 'archive', action: { op: 'plugin.call', plugin: 'gmail', tool: 'archive', args: {}, confirm: false } },
       { label: 'snooze', open: { body: 'until tomorrow' } },
     ];
-    expect(cardPress(deck(rows), 0)).toEqual({ answer: null });
+    expect(cardPress(deck(rows), 0)).toEqual({ answer: null, from: 'rows' });
     expect(cardPress(deck(null), 0)).toBeNull();
   });
 
   it('follows the border, so every card reads its own answer', () => {
     const w = deck([{ label: 'answer', open: { body: '56' } }]);
-    expect(cardPress(w, 1)).toEqual({ answer: { body: '54' } });
+    expect(cardPress(w, 1)).toEqual({ answer: { body: '54' }, from: 'rows' });
+  });
+
+  it('opens a card whose panel is its prose, which used to fall through', () => {
+    // A deck's card can carry no rows at all: its `open` says the panel *is* the prose (§4.7).
+    const w = withDefaults(WidgetSchema.parse({
+      id: 'd', type: 'list', title: 'notes', bindings: {},
+      items: [{ id: 'a', label: 'priya · invoice', open: { body: 'the invoice, in full', target: 'sidebar' } }],
+    }));
+    expect(cardPress(w, 0)).toEqual({ answer: { body: 'the invoice, in full', target: 'sidebar' }, from: 'item' });
+    // An ordinary list row carries no panel of its own, prose or rows.
+    expect(cardPress(deck(null), 0)).toBeNull();
   });
 });
