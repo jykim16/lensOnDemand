@@ -43,6 +43,9 @@ export type Resolved =
 /** What a gesture, a menu id or an op resolves to: the two sidebar answers cannot come from them. */
 export type ActionResolved = Exclude<Resolved, { kind: 'select' } | { kind: 'peek' }>;
 
+/** The prose a pressed item carries, and the region the card said to draw it in. */
+export type ItemPeek = { open: ViewRef; region: 'sidebar' | 'body' };
+
 export function badMenuMessage(menuItemId: number, menuLength: number): string {
   return `menuItemId ${menuItemId} is not on this widget: its menu has ${menuLength} row${menuLength === 1 ? '' : 's'}, addressed 1 to ${menuLength}`;
 }
@@ -73,6 +76,31 @@ export function resolveSidebarRow(w: Widget, row: number): Resolved {
   if ('peek' in intent) return { kind: 'peek', open: intent.peek, region: intent.region, row: intent.row };
   if ('select' in intent) return { kind: 'select', field: intent.select, value: intent.value };
   return { kind: 'action', action: intent.action };
+}
+
+/**
+ * The prose the pressed item carries (widget-types.md §4.7, the deck): a card's `open` is the
+ * same viewRef a panel row carries, so a press on the card is answered the way a press on a
+ * row is — the prose goes where the card said, and to the page for a card that asked for
+ * `target: 'body'`. A press that names the region itself is honoured for a card whose ref
+ * declares none, which is how the lens asks for a bare card's answer in the panel.
+ *
+ * The item is the one the op names, or the bordered row, which is the row the press was on.
+ * A card that declares no `open`, and a widget whose items carry none, is not this answer:
+ * the press keeps the path it had, so a list with nothing behind its rows still says nothing
+ * behind them. An op that names a panel `row`, or points at the panel with no item, is the
+ * panel's own answer and was resolved above.
+ */
+export function resolveItemOpen(w: Widget, action: Action): ItemPeek | null {
+  if (action.op !== 'view.open' && action.op !== 'item.open') return null;
+  const named = action.op === 'view.open' && action.itemId != null;
+  if (action.op === 'view.open' && (action.row != null || (!named && action.target != null))) return null;
+  const items = w.items ?? [];
+  const at = named ? items.findIndex((it) => it.id === action.itemId) : (w.selected ?? 0);
+  const open = items[at]?.open;
+  if (!open) return null;
+  const region = open.target ?? (action.op === 'view.open' ? action.target : undefined);
+  return region ? { open, region } : null;
 }
 
 /** The placeholder a widget's action uses to mean "the selected item's plugin id". */

@@ -300,7 +300,11 @@ export function applyOp(w0: Widget, action: Action, now = Date.now()): OpResult 
       // for. `target` overrides what the row declares, a row that declares nothing opens in the
       // panel, and an op that names no row means the panel's first row — where its border sits
       // when the panel opens, so a press without a row is the press on the bordered one.
-      if (action.row != null || action.target === 'sidebar') {
+      //
+      // An op that names an *item* is about the card and not the panel's rows: it opens that
+      // card's own prose, which is how a deck's press reads an answer, and it replaces whatever
+      // peek was showing rather than stacking a second one.
+      if (action.row != null || (action.itemId == null && action.target === 'sidebar')) {
         openPeek(w, action.row ?? 0, action.target);
         return { widget: w };
       }

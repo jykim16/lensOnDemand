@@ -144,6 +144,32 @@ describe('a card’s own prose may land in the panel', () => {
       peek: { itemId: 'a' },
     })).toThrow(/targeted at the sidebar/);
   });
+
+  it('reads the card the op names, not the panel’s first row', () => {
+    const w = cardPeek();
+    const open = applyOp(w, { op: 'view.open', itemId: 'c1', target: 'sidebar' }).widget!;
+    expect(open.peek).toEqual({ itemId: 'c1', page: 0, region: 'sidebar' });
+    expect(peekView(open)).toEqual({ body: '31', target: 'sidebar' });
+    expect(open.child).toBeUndefined();
+  });
+
+  it('replaces the peek rather than stacking a second one', () => {
+    const once = applyOp(cardPeek(), { op: 'view.open', itemId: 'c0', target: 'sidebar' }).widget!;
+    const twice = applyOp(once, { op: 'view.open', itemId: 'c2', target: 'sidebar' }).widget!;
+    expect(twice.peek).toEqual({ itemId: 'c2', page: 0, region: 'sidebar' });
+    expect(panelText(twice)).toContain('81');
+    expect(panelText(twice)).not.toContain('56');
+  });
+
+  it('opens nothing when the named item carries no prose', () => {
+    const w = widget({
+      id: 'n', type: 'list', title: 'bare', selected: 0,
+      items: [{ id: 'a', label: 'one' }, { id: 'b', label: 'two' }],
+    });
+    const open = applyOp(w, { op: 'view.open', itemId: 'b', target: 'sidebar' }).widget!;
+    expect(open.peek).toBeUndefined();
+    expect(open.child).toBeUndefined();
+  });
 });
 
 describe('the double click stays the panel’s', () => {
