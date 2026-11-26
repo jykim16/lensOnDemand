@@ -74,7 +74,8 @@ describe('a row with open pushes prose', () => {
     expect(hint(turned)).toBe('2× back ▲');
     const popped = applyOp(turned, { op: 'view.close' }).widget!;
     expect(popped.child).toBeUndefined();
-    expect(stateIndicator(popped, now)).toBe('2/3'); // the list's own indicator is back
+    // The list's own indicator is back, and it is nothing: the list draws its border itself.
+    expect(stateIndicator(popped, now)).toBe('');
   });
 });
 

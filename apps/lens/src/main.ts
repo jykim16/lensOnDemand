@@ -97,11 +97,6 @@ function setOnline(up: boolean) {
   if (!lens.widget) void drawHome();
 }
 
-/** Tell the backend which row the border is on after a rebuild, without running a binding. */
-function reportBorderRow(id: string, row: number): void {
-  void api.action(id, { op: { op: 'selection.move', delta: 0 }, selected: row }).catch(() => {});
-}
-
 /**
  * The item under the selection: the wearer acts on that row, not on our anchor. A row in
  * the text host carries our own border rather than the firmware's, so the widget's own
@@ -160,11 +155,6 @@ async function draw(w: Widget | null) {
   // DEV channel: the selection handoff, so a rebuild's anchor can be read off the console
   // (`/api/console` in the simulator) rather than inferred from the wearer's row.
   if (import.meta.env.DEV) console.debug(`draw ${previous?.id ?? 'none'} -> ${shown.id}: anchor ${lens.selected} -> ${drawn.page.selected}`);
-  // The published state is the server's memory of the last input, and a pop never reaches it
-  // (§4.7b). The page is where the border is, so the lens says so: otherwise the studio's
-  // mirror keeps claiming the card the wearer read while the glass shows the first one, and
-  // the next press reports a row nothing on glass agrees with.
-  if (shown.selected != null && shown.selected !== drawn.page.selected) void reportBorderRow(shown.id, drawn.page.selected ?? 0);
   lens.page = drawn.page;
   lens.selected = drawn.page.selected ?? 0;
   lens.row = drawn.row;

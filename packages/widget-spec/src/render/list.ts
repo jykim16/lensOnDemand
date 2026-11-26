@@ -359,7 +359,8 @@ export function leaderOf(entries: { label: string; value?: number }[], maxPx = I
 export const listComponent: Component = {
   /**
    * The value the type computes across its items (glasses-interaction.md §1):
-   * `3/8` checked, the leader on a scoreboard, the bordered row's place otherwise.
+   * `3/8` checked, the leader on a scoreboard, and nothing for a list whose rows only open —
+   * its border is the firmware's and the app is not told where it is.
    */
   state({ widget: w }) {
     switch (w.type) {
@@ -379,8 +380,11 @@ export const listComponent: Component = {
             value: typeof itemValue(it) === 'number' ? (itemValue(it) as number) : undefined,
           })));
         }
-        const total = itemOrder(w).length;
-        return total ? `${Math.min(total, itemRow(w, w.selected ?? 0) + 1)}/${total}` : '';
+        // A place is only stated where the app can observe the border (§1). A firmware list
+        // draws its border on the glasses and reports nothing until a press, so between
+        // presses the row in front of the wearer is unknowable: the corner says nothing
+        // rather than a number that would be wrong the moment the wearer scrolls.
+        return '';
       }
     }
   },
