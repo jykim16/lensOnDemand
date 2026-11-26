@@ -109,6 +109,23 @@ const clock = (): Widget =>
     },
   });
 
+/**
+ * A deck: no widget-level panel rows at all, because each card carries its own prose and the
+ * panel lights the bordered one. It has a panel — so a press past its rows must not be told
+ * it has no sidebar.
+ */
+const deck = (): Widget =>
+  WidgetSchema.parse({
+    id: 'w-deck',
+    type: 'list',
+    title: 'Brief',
+    bindings: {},
+    items: [
+      { id: 'i0', label: 'the news', open: { body: 'the bridge is closed', title: 'the news' } },
+      { id: 'i1', label: 'the weather', open: { body: 'rain by four', title: 'the weather' } },
+    ],
+  });
+
 /** A list whose one row opens prose into the panel, and whose hook would otherwise filter. */
 const summarised = (): Widget =>
   WidgetSchema.parse({
@@ -381,6 +398,20 @@ describe('POST /api/lens/widgets/:id/action with a sidebarRow', () => {
     expect(res.status).toBe(400);
     expect((await res.json()) as { error: string }).toEqual({
       error: 'sidebarRow 2 is not on this widget: its sidebar has 2 rows, addressed 0 to 1',
+    });
+  });
+
+  it('answers a deck’s out-of-range press with the panel it actually has', async () => {
+    const { device } = await makeDevice();
+    const w = deck();
+    device.setCurrent(w);
+    expect(sidebarRows(w)).toEqual([]);
+
+    const res = await call(device, w.id, { sidebarRow: 2 });
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "sidebarRow 2 is not on this widget: its cards' panel has no rows to address",
     });
   });
 

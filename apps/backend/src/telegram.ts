@@ -32,7 +32,7 @@ export async function verifyInitData(
   initData: string,
   botToken: string,
   opts: { maxAgeSec?: number; now?: number } = {},
-): Promise<{ ok: true; user: TelegramUser } | { ok: false; reason: string }> {
+): Promise<{ ok: true; user: TelegramUser; authDate: number } | { ok: false; reason: string }> {
   const params = new URLSearchParams(initData);
   const hash = params.get('hash');
   if (!hash) return { ok: false, reason: 'no hash' };
@@ -50,7 +50,7 @@ export async function verifyInitData(
   try {
     const user = JSON.parse(params.get('user') ?? 'null') as TelegramUser | null;
     if (!user?.id) return { ok: false, reason: 'no user' };
-    return { ok: true, user };
+    return { ok: true, user, authDate };
   } catch {
     return { ok: false, reason: 'bad user' };
   }

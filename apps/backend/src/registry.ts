@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import type { AppEnv } from './env.js';
 import { randomToken, sha256b64url } from './crypto.js';
 import { isOwnerId } from './owner.js';
+import { createAuditTable, NO_CALLER, readAudit, recordAudit, type AuditRow, type AuditSource } from './audit.js';
 
 /**
  * The control object: which device token belongs to which owner, the pairing codes a
@@ -121,6 +122,10 @@ export class DeviceRegistry extends DurableObject<AppEnv> {
       CREATE TABLE IF NOT EXISTS invite_attempts (
         telegram_id TEXT PRIMARY KEY, failures INTEGER NOT NULL, window_start INTEGER NOT NULL);
     `);
+    // Revocation is the other authenticated destructive path in the product, and the day a
+    // lens stops working is the day someone asks who killed it. Its audit lives here, beside
+    // the devices table, and is read back through the same gated route as the library's.
+    createAuditTable(this.sql);
     this.seedOwner();
   }
 
@@ -245,13 +250,21 @@ export class DeviceRegistry extends DurableObject<AppEnv> {
    * The owner a lens token belongs to, or null for a token that was never minted or has
    * been revoked. Called on every lens request, so it is one indexed read and one hash.
    */
-  async resolveDevice(token: string): Promise<{ owner: string } | null> {
+  async resolveDevice(token: string): Promise<{ owner: string; id: string } | null> {
     if (!token) return null;
-    const row = this.sql.exec<{ owner: string }>(
-      'SELECT owner FROM devices WHERE token_hash = ? AND revoked IS NULL',
+    const row = this.sql.exec<{ owner: string; id: string }>(
+      'SELECT owner, id FROM devices WHERE token_hash = ? AND revoked IS NULL',
       await sha256b64url(token),
     ).toArray()[0];
-    return row ? { owner: row.owner } : null;
+    return row ? { owner: row.owner, id: String(row.id) } : null;
+  }
+
+  /**
+   * This owner's audit rows, newest first: the control object holds every device revocation,
+   * so the read is narrowed to one owner's rows and a studio can never see another person's.
+   */
+  auditLog(owner: string, limit?: number): AuditRow[] {
+    return readAudit(this.sql, limit, owner);
   }
 
   /**
@@ -268,11 +281,15 @@ export class DeviceRegistry extends DurableObject<AppEnv> {
   }
 
   /** Kill one lens. The next request carrying its token is a 401, with no cache to wait out. */
-  revokeDevice(owner: string, id: string): boolean {
+  revokeDevice(owner: string, id: string, source: AuditSource = { route: 'revokeDevice', caller: NO_CALLER }): boolean {
     const row = this.sql.exec<{ id: string }>(
       'SELECT id FROM devices WHERE id = ? AND owner = ? AND revoked IS NULL', id, owner,
     ).toArray()[0];
     if (!row) return false;
+    recordAudit(this.sql, {
+      action: 'revoke', target: id, name: '', owner, route: source.route,
+      who: source.caller.who, fingerprint: source.caller.fingerprint,
+    });
     this.sql.exec('UPDATE devices SET revoked = ? WHERE id = ?', Date.now(), id);
     return true;
   }
