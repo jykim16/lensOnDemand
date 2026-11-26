@@ -3,8 +3,8 @@ import {
   fitWords, hintBand, hintVerb, homeAskBody,
   homeBorderRow, homeHintBand, homeOrderIds, homePage, IDS, INNER_W, isLifecycle, LIFECYCLE_REPORT_MS, minuteFrame,
   PAIRING, PAIRING_FAILURE, PAIRING_PHONE, PAIRING_PHONE_RESULT, pulseBrightness, renderPage, rowsHost, rowToItem,
-  peekOf, SAVE_REFUSAL, SIDEBAR_RESULT, sidebarIntent, sidebarOf, sidebarRows, TIMES_UP_PULSE,
-  stateIndicator, titleText, withSidebarSelect,
+  peekOf, SAVE_REFUSAL, SIDEBAR_RESULT, sidebarOf, sidebarRows, TIMES_UP_PULSE,
+  stateIndicator, titleText,
   type Action, type Frame, type MenuRow, type PageOptions, type Widget,
 } from '@lod/widget-spec';
 import { EvenDisplay, IMAGE_BUDGET_MS, PreviewDisplay, type Display, type LensInput } from './display.js';
@@ -117,9 +117,9 @@ function pageOptions(): PageOptions {
     ...(imageDigits ? {} : { digits: 'text' as const }),
     // Home is not a widget, so it gets no menu: a menu press there does nothing.
     menu: !!lens.widget,
-    // The panel is open when the wearer opened it, and a peek in it is the widget's own state
-    // (§4.7): the renderer draws the prose from `widget.peek`, so the lens keeps no copy.
-    sidebar: lens.sidebarOpen || !!lens.widget?.peek,
+    sidebar: lens.sidebarOpen,
+    sidebarPeek: lens.peek?.region === 'sidebar' ? lens.peek.widget : null,
+    bodyPeek: lens.peek?.region === 'body' ? lens.peek.widget : null,
   };
 }
 
@@ -142,7 +142,7 @@ async function draw(w: Widget | null) {
   }
   // Prose a row put on the page rather than in the panel (§4.7, `target: 'body'`): the page *is*
   // the prose, and the widget's state is what the double click returns to.
-  if (peekOf(w)?.region === 'body') return void drawPeekBody(w);
+  if (peekOf(w)?.region === 'body' || lens.peek?.region === 'body') return void drawPeekBody(w);
   const shown = w;
   // The selection handoff: our item survives every rebuild of the same widget, and
   // goes into the page so the renderer can draw it on the row the border comes back
@@ -712,53 +712,28 @@ async function closeSidebar() {
 async function runSidebarRow(at: number) {
   const w = lens.widget;
   if (!w) return;
-  // One contract for what a press on a row means (§4.7): prose opens, a field is pointed,
-  // or an action goes out. Both local outcomes are ops on the widget, so the panel and the
-  // page are drawn from the same state the server would store.
-  const intent = sidebarIntent(w, at);
-  if (!intent) return;
-  if ('peek' in intent) {
-    const next = applyOp(w, { op: 'view.open', row: intent.row, target: intent.region }, Date.now() + lens.clockOffset);
-    return void draw(next.widget ?? w);
-  }
-  if ('select' in intent) return void draw(withSidebarSelect(w, intent.select, intent.value));
-  if (intent.action.op === 'sidebar.more') {
+  const picked = sidebarRows(w)[at];
+  if (!picked) return;
+  if (picked.action?.op === 'sidebar.more') {
     await closeSidebar();
     return hints.flash(HINTS.result(SIDEBAR_RESULT.more), LIFECYCLE_REPORT_MS.done);
   }
-  // A row speaks the same action language as the menu and the mic, so it goes out the
-  // same way: the plugin runs it, and a confirm is asked through the same prompt.
-  return send({ op: intent.action });
-}
-
-/**
- * One level in, one level out (§4.7): the double click pops the prose back to where it came
- * from — the panel's rows first, then the panel — and the peek is state, so popping it is an op
- * on the widget like opening it was. Nothing is kept alongside the widget, so a payload from
- * the server can never disagree with what the wearer is reading.
- */
-async function popPeek(): Promise<void> {
-  const w = lens.widget;
-  if (!w?.peek) return;
-  const next = applyOp(w, { op: 'view.close', target: 'sidebar' }, Date.now() + lens.clockOffset);
-  await draw(next.widget ?? w);
-}
-
-/** Turn a page of the peek: the directional pair is all a peek advertises, and the page is state. */
-async function turnPeek(direction: 'up' | 'down'): Promise<void> {
-  const w = lens.widget;
-  if (!w?.peek) return;
-  const next = applyOp(w, { op: direction === 'down' ? 'page.next' : 'page.prev' }, Date.now() + lens.clockOffset);
-  await draw(next.widget ?? w);
+  // The row goes to the server as the row it is, and the server says what it means: a
+  // field to point (stored like any other change), prose to open (drawn for this press and
+  // never stored), or an action that runs through the same path a gesture does. The lens
+  // draws the answer instead of keeping a second idea of what the press did.
+  return send({ sidebarRow: at });
 }
 
 /**
  * The page a `region: 'body'` row replaced: prose in the three bands, and nothing else. The
- * prose comes from the widget's peek, so the same state drives the panel and the page.
+ * prose is the server's answer when a press just earned one, and the widget's own stored
+ * peek when a payload carried it, so both routes to a body peek draw the same way.
  */
-async function drawPeekBody(w: Widget): Promise<void> {
-  const prose = peekOf(w)?.widget;
-  if (!prose) return draw(w);
+async function drawPeekBody(w: Widget | null = lens.widget) {
+  const prose = lens.peek?.region === 'body' ? lens.peek.widget : w ? peekOf(w)?.widget : null;
+  if (!prose) return;
+
   const now = Date.now();
   const rendered = renderPage(prose, now, lens.clockOffset, pageOptions());
   lens.shown = rendered;
@@ -766,6 +741,27 @@ async function drawPeekBody(w: Widget): Promise<void> {
   lens.shownBody = bodyText(prose, now, lens.clockOffset, pageOptions());
   await display.show(rendered);
   hints.refresh();
+}
+
+/**
+ * One level in, one level out (§4.7): the double click pops the prose back to where it
+ * came from — the page first, then the panel's rows — and only then closes the panel.
+ * There is no third level, so nothing else can be popped.
+ */
+async function popPeek(): Promise<void> {
+  if (!lens.peek) return;
+  lens.peek = null;
+  return draw(lens.widget);
+}
+
+/** Turn a page of hosted prose: the directional pair is all a peek advertises. */
+async function turnPeek(direction: 'up' | 'down'): Promise<void> {
+  const peek = lens.peek;
+  const prose = peek?.widget;
+  if (!peek || !prose?.pages?.length) return; // short prose is one panel: nothing to turn
+  const at = Math.min(prose.pages.length - 1, Math.max(0, (prose.page ?? 0) + (direction === 'down' ? 1 : -1)));
+  lens.peek = { ...peek, widget: { ...prose, page: at } };
+  if (peek.region === 'sidebar') await draw(lens.widget); else await drawPeekBody();
 }
 
 // ---------- the menu: plugin rows first, then Save, Reset, Close ----------
@@ -932,6 +928,7 @@ async function answerConfirm(confirmed: boolean) {
   if (p.reset) return resetNow();
   const body: SendBody = p.menuItemId != null
     ? { menuItemId: p.menuItemId }
+    : p.sidebarRow != null ? { sidebarRow: p.sidebarRow }
     : p.op ? { op: p.op } : { gesture: p.gesture ?? 'press' };
   return send({ ...body, confirmed: true });
 }
@@ -992,9 +989,9 @@ async function onInput(i: LensInput) {
   const gesture = i.gesture;
   if (i.selected != null) lens.row = i.selected;
 
-  // A page a row asked for owns the gestures it advertises: the double click goes back and the
-  // directional pair turns its prose, so neither reaches the widget behind it (§4.7).
-  if (lens.widget.peek) {
+  // A page a row opened owns the gestures it advertises: the double click pops it and the
+  // directional pair turns its prose, so neither reaches the widget behind it.
+  if (lens.peek?.region === 'body') {
     if (gesture === 'doublePress') return popPeek();
     if (gesture === 'swipeDown' || gesture === 'press') return turnPeek('down');
     if (gesture === 'swipeUp') return turnPeek('up');
@@ -1059,6 +1056,8 @@ async function onInput(i: LensInput) {
 type SendBody = {
   gesture?: 'press' | 'doublePress' | 'swipeUp' | 'swipeDown';
   menuItemId?: number;
+  /** A row of the sidebar the wearer pressed, addressed from 0: the server says what it means. */
+  sidebarRow?: number;
   confirmed?: boolean;
   /** A widget op the lens resolved itself, such as a countdown number said aloud. */
   op?: Action;
@@ -1076,6 +1075,8 @@ function sentAction(body: SendBody): Action | undefined {
 
 /** The name a confirm prompt uses: the menu label, else the bound tool or op. */
 function confirmLabel(body: SendBody): string | undefined {
+  const row = body.sidebarRow != null ? sidebarRows(lens.widget!)[body.sidebarRow]?.label : undefined;
+  if (row) return row;
   const menu = body.menuItemId != null ? menuPick(lens.widget, body.menuItemId)?.label : undefined;
   if (menu) return menu;
   const action = sentAction(body);
@@ -1097,10 +1098,19 @@ async function send(body: SendBody, at = lens.selected) {
       // press is bound to.
       lens.pendingConfirm = body.menuItemId != null
         ? { widgetId: w.id, menuItemId: body.menuItemId, label: confirmLabel(body) }
+        : body.sidebarRow != null ? { widgetId: w.id, sidebarRow: body.sidebarRow, label: confirmLabel(body) }
         : body.op ? { widgetId: w.id, op: body.op, label: confirmLabel(body) }
         : { widgetId: w.id, gesture: body.gesture ?? 'press', label: confirmLabel(body) };
       hints.refresh();
       return;
+    }
+    if (r.peek) {
+      // The server resolved the row to prose: draw it in the region it named, over a widget
+      // nothing touched. A body peek replaces the page, so the panel goes with it.
+      lens.peek = r.peek;
+      if (r.peek.region === 'body') closeSidebarState();
+      hints.release();
+      return r.peek.region === 'body' ? drawPeekBody() : draw(w);
     }
     await accept(r);
   } catch (e) {
