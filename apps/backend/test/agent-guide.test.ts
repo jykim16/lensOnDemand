@@ -142,8 +142,14 @@ describe('every capability the prompt teaches is one the schema accepts', () => 
     for (const field of SIDEBAR_SELECT_FIELDS) expect(instructions).toContain(`"${field}"`);
   });
 
-  it('still tells the model never to spend the double click on a panel widget', () => {
-    expect(instructions).toContain('Never bind doublePress on a widget with a panel');
+  it('says the panel owns the double click both ways, and that the moved default is not the model\'s to add', () => {
+    // The rule the runtime enforces (withDefaults): the panel spends the double click, the type's
+    // old double-click action moves to the panel's first row only when nothing else reaches it,
+    // and a moved default is the host's row — an authored one would be a second way to do it.
+    expect(instructions).toContain('A widget with a panel owns the double click both ways: bind no doublePress on it');
+    expect(instructions).toContain(
+      'the type\'s old double-click action moves into the panel\'s first row only when no other\nremaining gesture reaches it',
+    );
   });
 
   it('still retires the counter as an authored type', () => {

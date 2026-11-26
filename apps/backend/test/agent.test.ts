@@ -128,7 +128,7 @@ describe('agent loop', () => {
     expect(instructions).toMatch(/Flashcard decks, study cards and quiz cards are a list whose items are the cards/);
     expect(instructions).toMatch(/each card carries its own answer: items\[\]\.rows with one row whose open\.body is the answer/);
     expect(instructions).toMatch(/never a plugin ref or a tool call/);
-    expect(instructions).toMatch(/Never bind doublePress on a widget with a panel/);
+    expect(instructions).toMatch(/A widget with a panel owns the double click both ways: bind no doublePress on it/);
     expect(instructions).toMatch(/Keep the reader for long prose/);
     // A panel that lists prose by the widget's rows is the fallback, not the deck's shape.
     expect(instructions).toMatch(/A widget's own panel is sidebar\.rows/);
