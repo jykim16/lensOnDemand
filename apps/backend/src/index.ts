@@ -139,14 +139,21 @@ const ActionBody = z.object({
   selected: z.number().int().nonnegative().optional(),
   confirmed: z.boolean().optional(),
   op: ActionSchema.optional(),
+  // A row of the widget's sidebar the wearer pressed, addressed from 0. Left unbounded on
+  // purpose: an out-of-range row is answered below with the panel's size, which says more
+  // than a schema complaint about a minimum.
+  sidebarRow: z.number().int().optional(),
 });
 app.post('/api/lens/widgets/:id/action', async (c) => {
   const body = ActionBody.parse(await c.req.json());
   const r = await device(c.env, c.get('ownerId')).action(c.req.param('id'), body);
-  // A menuItemId the widget does not have is the caller's mistake, not a server fault,
-  // and a silent 200 left the lens with no way to tell.
+  // A menuItemId or a sidebarRow the widget does not have is the caller's mistake, not a
+  // server fault, and a silent 200 left the lens with no way to tell.
   if (r.badMenu) return c.json({ error: r.badMenu }, 400);
-  return c.json({ widget: r.widget, needsConfirm: r.needsConfirm ?? false, serverNow: Date.now() });
+  if (r.badSidebar) return c.json({ error: r.badSidebar }, 400);
+  return c.json({
+    widget: r.widget, needsConfirm: r.needsConfirm ?? false, ...(r.peek ? { peek: r.peek } : {}), serverNow: Date.now(),
+  });
 });
 
 // One socket per lens: PCM frames up, widget updates down. Token is in the URL

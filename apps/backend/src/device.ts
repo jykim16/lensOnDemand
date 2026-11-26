@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  applyOp, fillParams, fallbackWidget, LIMITS, matchSaved, normalize, paginate, SAVE_REFUSAL, SavedWidgetSchema,
-  WidgetSchema, withDefaults, withSelection, withStart, DATA_RESULT,
+  applyOp, fillParams, fallbackWidget, LIMITS, matchSaved, normalize, paginate, peekWidget, SAVE_REFUSAL, SavedWidgetSchema,
+  WidgetSchema, withDefaults, withSelection, withSidebarSelect, withStart, DATA_RESULT,
   type Item, type SavedWidget, type SaveRefusal, type Widget,
 } from '@lod/widget-spec';
 import { PluginHttpError, type LensHint, type PluginManifest, type ToolContext } from '@lod/plugin-kit';
@@ -12,7 +12,7 @@ import {
   expired, loading, ready, refreshing, stale, withRefreshRow,
 } from './data.js';
 import {
-  CONFIRM_TTL_MS, failureTitle, matchConfirm, needsSelectedRef, resolveAction,
+  CONFIRM_TTL_MS, failureTitle, matchConfirm, needsSelectedRef, resolveAction, resolveSidebarRow,
   type ActionInput, type LifecycleOp, type PendingConfirm,
 } from './actions.js';
 import { open, randomToken, seal } from './crypto.js';
@@ -47,6 +47,23 @@ export type RefineReply = {
 };
 
 export type DraftActionInput = ActionInput & { dryRun?: boolean };
+
+/**
+ * What a press from the lens answers. A menu id or a sidebar row the widget does not have
+ * is the caller's mistake and get their own field, which the route turns into a 400; a
+ * peek carries the prose a sidebar row opened, without anything having been stored.
+ */
+export type ActionReply = {
+  widget: Widget | null;
+  /** The action asks for a confirming press; nothing was run. */
+  needsConfirm?: boolean;
+  /** The menuItemId names no row on this widget: the route turns this into a 400. */
+  badMenu?: string;
+  /** The sidebarRow names no row of this widget's panel: the route turns this into a 400. */
+  badSidebar?: string;
+  /** The prose a sidebar peek row opened, and the region the lens draws it in. */
+  peek?: { widget: Widget; region: 'sidebar' | 'body' };
+};
 
 export type DraftActionReply = {
   /** The draft after the action. null only when the caller's widget was not a widget. */
@@ -273,13 +290,14 @@ export class DeviceObject extends DurableObject<AppEnv> {
   }
 
   /**
-   * A press, swipe or menu pick from the lens. `badMenu` means the menuItemId names no
-   * item on this widget; the route turns that into a 400.
+   * A press, swipe or menu pick from the lens, or a press on one of the widget's sidebar
+   * rows (`input.sidebarRow`). `badMenu` and `badSidebar` mean the id or row names nothing
+   * on this widget; the route turns each into a 400.
    */
   async action(
     widgetId: string,
     input: ActionInput,
-  ): Promise<{ widget: Widget | null; needsConfirm?: boolean; badMenu?: string }> {
+  ): Promise<ActionReply> {
     let w = this.current();
     if (!w || w.id !== widgetId) {
       // A confirming press answers the prompt that was sent, not the widget the lens
@@ -300,9 +318,25 @@ export class DeviceObject extends DurableObject<AppEnv> {
     if (aged) w = this.setCurrent(aged)!;
     if (input.selected != null) w = withSelection(w, input.selected);
 
-    const resolved = resolveAction(w, input);
-    if (resolved.kind === 'bad') return { widget: w, badMenu: resolved.message };
+    // A sidebar row is resolved by the panel's own contract, not by the gesture map: the
+    // row the wearer pressed decides whether this is a field to point, prose to open or an
+    // action to run, and an action row then takes the same path a bound gesture does.
+    const resolved = input.sidebarRow != null ? resolveSidebarRow(w, input.sidebarRow) : resolveAction(w, input);
+    if (resolved.kind === 'bad') {
+      return input.sidebarRow != null ? { widget: w, badSidebar: resolved.message } : { widget: w, badMenu: resolved.message };
+    }
     if (resolved.kind === 'none') return { widget: w };
+    if (resolved.kind === 'select') {
+      // Session state, stored like any other change and pushed like one: the lens holds it
+      // through the next payload because the widget it reads carries it. Reset puts it back.
+      return { widget: this.setCurrent(withSidebarSelect(w, resolved.field, resolved.value)) };
+    }
+    if (resolved.kind === 'peek') {
+      // The prose is drawn for this press and nothing is stored: the peek is the panel's
+      // own moment, not a field of the widget. The stored `peek` field stays the lens's,
+      // set and cleared by `view.open` and `view.close` when it presses inside the panel.
+      return { widget: w, peek: { widget: peekWidget(w, resolved.open), region: resolved.region } };
+    }
     if (resolved.kind === 'lifecycle') return { widget: this.lifecycle(resolved.op) };
     const action = resolved.action;
 
@@ -516,10 +550,14 @@ export class DeviceObject extends DurableObject<AppEnv> {
     const name = w.title.trim() || 'untitled';
     const existing = this.entryFor(name, w.savedFrom);
     // Session state stays out of the definition: a saved widget opens at its own start.
-    // `dataState` is a fact about the last fetch, not about the widget, so a library entry
-    // never carries a `stale` that was true when it was saved.
+    // That is the same rule the border and the reading position follow — `page`, the rows'
+    // `filter`, their `sort`, the `format` and the `timezone` are the wearer's view of this
+    // sitting, not what the widget is — so a library entry never carries a selection made
+    // after it was created. `dataState` is a fact about the last fetch, not about the
+    // widget, so a library entry never carries a `stale` that was true when it was saved.
     const {
-      id: _id, start: _start, undo: _undo, selected: _selected, savedFrom: _savedFrom, dataState: _data, ...spec
+      id: _id, start: _start, undo: _undo, selected: _selected, savedFrom: _savedFrom, dataState: _data,
+      page: _page, filter: _filter, sort: _sort, format: _format, timezone: _timezone, ...spec
     } = w;
     const saved = this.saveWidget({
       ...(existing ? { id: existing.id } : {}),
@@ -999,8 +1037,12 @@ export class DeviceObject extends DurableObject<AppEnv> {
         })!;
       }
       // The border follows the row it was on, by the source's own id: a fetch that
-      // reorders the rows must not move the wearer somewhere they were not.
-      const at = Math.max(0, items.findIndex((it) => !!it.ref && it.ref === w.items?.[w.selected ?? 0]?.ref));
+      // reorders the rows must not move the wearer somewhere they were not. A row whose
+      // id this fetch no longer has falls back to its own place in the list, clamped into
+      // the rows that are left — never to the top, which is somewhere they never were.
+      const prev = Math.max(0, w.selected ?? 0);
+      const byRef = items.findIndex((it) => !!it.ref && it.ref === w.items?.[prev]?.ref);
+      const at = byRef >= 0 ? byRef : Math.min(prev, items.length - 1);
       return this.setCurrent(withRefreshRow(ready({ ...w, items, selected: at })))!;
     } catch (e) {
       // A refresh that fails silently is why a dead connection looked like a working
