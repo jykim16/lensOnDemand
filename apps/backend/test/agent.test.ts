@@ -123,10 +123,17 @@ describe('agent loop', () => {
 
   it('sends question-and-answer requests to a deck with answer rows, and item.open only to a sourced list', () => {
     const agent = buildAgent({ apiKey: 'x', model: 'x', mode: 'lens', library: [], current: null, connected: [] });
-    const instructions = agent.instructions ?? '';
+    // Wrapping is the instruction array's, not the prompt's: compare with the lines flattened.
+    const instructions = String(agent.instructions ?? '').replace(/\s+/g, ' ');
 
-    expect(instructions).toMatch(/Flashcard decks, study cards and quiz cards are a list whose items are the cards/);
-    expect(instructions).toMatch(/each card carries its own answer: items\[\]\.rows with one row whose open\.body is the answer/);
+    expect(instructions).toMatch(/What a sentence becomes\. The ask decides the shape, never a noun inside it/);
+    expect(instructions).toMatch(/make flashcards", "quiz me", "study cards", "drill me", "test me on Spanish verbs" \| a list of cards/);
+    expect(instructions).toMatch(/"explain flashcards", "teach me about X", "what is the water cycle"/);
+    expect(instructions).toMatch(/A deck is a list of cards, four to eight of them/);
+    expect(instructions).toMatch(/choose an everyday one — arithmetic, capitals — and write the cards: never a card asking the wearer what to study/);
+    expect(instructions).toMatch(/its answer is the card's own open, open\.body \(open\.pages when it runs long\) with open\.target "sidebar"/);
+    expect(instructions).toMatch(/Give a card items\[\]\.rows only when the card carries several actions instead of an answer/);
+    expect(instructions).toMatch(/never a column of answers, and never a row labelled "Answer"/i);
     expect(instructions).toMatch(/never a plugin ref or a tool call/);
     expect(instructions).toMatch(/A widget with a panel owns the double click both ways: bind no doublePress on it/);
     expect(instructions).toMatch(/Keep the reader for long prose/);

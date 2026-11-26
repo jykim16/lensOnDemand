@@ -61,18 +61,37 @@ const CAPABILITIES: Capability[] = [
   },
   {
     name: 'a row opens prose',
-    says: ['a row or a card with open drills into prose'],
+    says: ['a row with open shows its prose in the panel itself'],
     accepts: () => ACCEPTED({ items: [row({ label: 'Bar Centrale', open: prose({ body: 'quiet before ten' }) })] }),
   },
   {
-    name: 'a card carries its own panel rows',
-    says: ['items[].rows with one row whose open.body is the answer'],
-    accepts: () => ACCEPTED({ items: [row({ label: '7 × 8', rows: [panelRow({ label: 'answer', open: prose({ body: '56' }) })] })] }),
+    name: 'a card answers itself in the panel, with its own open',
+    says: ['its label is the question', 'card\'s own open, open.body (open.pages when it runs long) with open.target "sidebar"'],
+    accepts: () => ACCEPTED({ items: [
+      row({ label: '7 × 8', open: prose({ body: '56', target: 'sidebar' }) }),
+      row({ label: '√81', open: prose({ body: '9', target: 'sidebar' }) }),
+    ] }),
   },
   {
-    name: 'a card puts its prose in the panel',
-    says: ['open.target "sidebar"'],
-    accepts: () => ACCEPTED({ items: [row({ label: '7 × 8', open: prose({ body: '56', target: 'sidebar' }) })] }),
+    name: 'a card carries rows only when it carries several actions',
+    says: ['Give a card items[].rows only when the card carries several actions instead of an answer'],
+    accepts: () => ACCEPTED({ items: [row({ label: 'priya · invoice', rows: [
+      panelRow({ label: 'reply', action: { op: 'plugin.call', plugin: 'gmail', tool: 'reply', argsJson: '{}', confirm: false } }),
+      panelRow({ label: 'archive', action: { op: 'plugin.call', plugin: 'gmail', tool: 'archive', argsJson: '{}', confirm: false } }),
+    ] })] }),
+  },
+  {
+    name: 'the label names the card, never the answer or the panel',
+    says: ['never a column of', 'never a row labelled "Answer"', 'a label that names the panel names nothing the wearer is looking'],
+    accepts: () => ACCEPTED({ items: [
+      row({ label: '7 × 8', open: prose({ body: '56', target: 'sidebar' }) }),
+      row({ label: '√81', rows: [panelRow({ label: '√81', open: prose({ body: '9' }) })] }),
+    ] }),
+  },
+  {
+    name: 'the ask decides the shape, and a noun in it does not',
+    says: ['What a sentence becomes. The ask decides the shape, never a noun inside it:', '"explain flashcards", "teach me about X", "what is the water cycle", an article, a note | reader'],
+    accepts: () => ACCEPTED({ type: 'reader', title: 'flashcards', pages: ['A card holds a question, and its answer is behind it.'] }),
   },
   {
     name: 'a widget has a panel of rows',
