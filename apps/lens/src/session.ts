@@ -13,9 +13,10 @@ import type { Home } from './library.js';
  * whole thing, so a field added here cannot be forgotten by the swap.
  */
 export type Confirm = { widgetId: string } & (
-  | { gesture: 'press' | 'doublePress' | 'swipeUp' | 'swipeDown'; menuItemId?: undefined; op?: undefined }
-  | { menuItemId: number; gesture?: undefined; op?: undefined }
-  | { op: Action; gesture?: undefined; menuItemId?: undefined }
+  | { gesture: 'press' | 'doublePress' | 'swipeUp' | 'swipeDown'; menuItemId?: undefined; op?: undefined; sidebarRow?: undefined }
+  | { menuItemId: number; gesture?: undefined; op?: undefined; sidebarRow?: undefined }
+  | { op: Action; gesture?: undefined; menuItemId?: undefined; sidebarRow?: undefined }
+  | { sidebarRow: number; gesture?: undefined; menuItemId?: undefined; op?: undefined }
 ) & {
   label?: string;
   /** The prompt waits on Reset, which the lens applies itself once it is answered. */
@@ -49,7 +50,11 @@ export type Session = {
   /** The widget's sidebar drawn over the body, and the row its border is on. */
   sidebarOpen: boolean;
   sidebarSel: number;
-  /** The prose a `region: 'body'` row opened, which replaced the page and pops back to it. */
+  /**
+   * The prose a sidebar row opened, as the server answered it, and the region to draw it in.
+   * It is a drawing of that answer, never a state change: nothing about the widget moved.
+   */
+  peek: { widget: Widget; region: 'sidebar' | 'body' } | null;
   /** A prompt waiting on the next gesture, and the widget that asked for it. */
   pendingConfirm: Confirm | null;
   /** Home's library, and the page identity it was drawn as (the border is absent on purpose). */
@@ -85,6 +90,7 @@ export function freshSession(): Session {
     shownId: '',
     sidebarOpen: false,
     sidebarSel: 0,
+    peek: null,
     pendingConfirm: null,
     home: { rows: [], border: null, ask: IDLE_EXAMPLES[0] },
     homeKey: '',

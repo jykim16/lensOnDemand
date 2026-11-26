@@ -74,7 +74,16 @@ export function apiBase(): string {
   return (fromUrl ?? import.meta.env.VITE_API_BASE ?? location.origin).replace(/\/$/, '');
 }
 
-export type WidgetResponse = { widget: Widget | null; serverNow: number; needsConfirm?: boolean };
+export type WidgetResponse = {
+  widget: Widget | null;
+  serverNow: number;
+  needsConfirm?: boolean;
+  /**
+   * The prose a sidebar row opened, and the region the server says to draw it in. Nothing
+   * about the widget changed: a peek is drawn for this press and never stored.
+   */
+  peek?: { widget: Widget; region: 'sidebar' | 'body' };
+};
 
 /**
  * A route answered with a status the lens acts on rather than only reports: a 404
@@ -182,7 +191,7 @@ export const api = {
   /** Launch a saved widget with no model call; a deleted id answers 404 with a reason. */
   send: (id: string) => call<WidgetResponse>(`/saved/${encodeURIComponent(id)}/send`, { method: 'POST' }),
   request: (text: string) => call<WidgetResponse>('/request', { method: 'POST', body: JSON.stringify({ text }) }),
-  action: (id: string, body: { gesture?: Gesture; menuItemId?: number; selected?: number; confirmed?: boolean; op?: Action }) =>
+  action: (id: string, body: { gesture?: Gesture; menuItemId?: number; sidebarRow?: number; selected?: number; confirmed?: boolean; op?: Action }) =>
     call<WidgetResponse>(`/widgets/${encodeURIComponent(id)}/action`, { method: 'POST', body: JSON.stringify(body) }),
   /** The reconcile path of a Menu Save: the backend keeps it and answers what it is now. */
   save: async (): Promise<SaveAnswer> => {
