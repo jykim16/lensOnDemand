@@ -30,15 +30,24 @@ export function menuId(w: Widget, row: MenuRow): number {
 }
 
 /**
- * What a press on the bordered card means when the card carries its own panel rows (§4.7): the
- * panel opens on that card, and when the card's one row is its answer the answer reads at once —
- * a hand presses a flashcard, it does not open a panel first. Null is a card with no panel of its
- * own, which is every row of an ordinary list.
+ * What a press on the bordered card means (§4.7): the panel opens on that card, and when the
+ * card's one row is its answer the answer reads at once — a hand presses a flashcard, it does
+ * not open a panel first.
+ *
+ * A card carries its panel in one of two ways, and a deck uses both: `rows`, where the panel is
+ * the card's own actions, or a bare `open` targeted at the sidebar, where the panel *is* the
+ * prose. The second used to fall through here, so a deck's press became nothing at all. Null is a
+ * card with no panel of its own, which is every row of an ordinary list.
  */
-export function cardPress(w: Widget, at: number): { answer: ViewRef | null } | null {
-  const rows = w.items?.[at]?.rows ?? [];
-  if (!rows.length) return null;
-  return { answer: rows.length === 1 ? rows[0]?.open ?? null : null };
+export type CardPress = { answer: ViewRef | null; from: 'rows' | 'item' };
+
+export function cardPress(w: Widget, at: number): CardPress | null {
+  const card = w.items?.[at];
+  if (!card) return null;
+  const rows = card.rows ?? [];
+  if (rows.length) return { answer: rows.length === 1 ? rows[0]?.open ?? null : null, from: 'rows' };
+  if (card.open?.target === 'sidebar') return { answer: card.open, from: 'item' };
+  return null;
 }
 
 /**

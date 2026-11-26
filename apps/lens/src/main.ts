@@ -117,7 +117,11 @@ function pageOptions(): PageOptions {
     ...(imageDigits ? {} : { digits: 'text' as const }),
     // Home is not a widget, so it gets no menu: a menu press there does nothing.
     menu: !!lens.widget,
-    sidebar: lens.sidebarOpen,
+    // The panel is open when the wearer opened it, and it is also open whenever prose is in it:
+    // a peek arriving is the panel arriving, whichever route delivered it — a press the server
+    // resolved, or a card's own rows read on glass. Storing the prose without this is how the
+    // panel region comes out empty at every threshold.
+    sidebar: lens.sidebarOpen || !!lens.peek || !!lens.widget?.peek,
     sidebarPeek: lens.peek?.region === 'sidebar' ? lens.peek.widget : null,
     bodyPeek: lens.peek?.region === 'body' ? lens.peek.widget : null,
   };
@@ -751,14 +755,20 @@ async function drawPeekBody(w: Widget | null = lens.widget) {
  * There is no third level, so nothing else can be popped.
  */
 async function popPeek(): Promise<void> {
+  const w = lens.widget;
   if (lens.peek) {
     lens.peek = null;
-    return draw(lens.widget);
+  } else {
+    if (!w?.peek) return;
+    const next = applyOp(w, { op: 'view.close', target: 'sidebar' }, Date.now() + lens.clockOffset);
+    await draw(next.widget ?? w);
   }
-  const w = lens.widget;
-  if (!w?.peek) return;
-  const next = applyOp(w, { op: 'view.close', target: 'sidebar' }, Date.now() + lens.clockOffset);
-  await draw(next.widget ?? w);
+  // Popping the prose lands on the panel's rows — unless the panel was the prose itself, which
+  // is a deck's card: it has no rows behind it, so the panel closes instead of staying open
+  // over nothing.
+  if (!w) return;
+  if (!sidebarOf(w) && !w.peek && cardPress(w, onGlass())?.from !== 'rows') lens.sidebarOpen = false;
+  await draw(w);
 }
 
 /** Turn a page of hosted prose: the directional pair is all a peek advertises. */
@@ -1026,10 +1036,20 @@ async function onInput(i: LensInput) {
     if (press) {
       lens.sidebarOpen = true;
       lens.sidebarSel = 0;
+      // A card whose panel is its prose answers from the server, which sends the prose back
+      // without storing a peek: a stored one would hand the widget the peek's bindings and turn
+      // the next card press into a page turn instead of reading that card's answer.
+      if (press.from === 'item') {
+        const card = lens.widget.items?.[onGlass()];
+        if (!card) return;
+        return send({ op: { op: 'view.open', itemId: card.id, target: 'sidebar' } });
+      }
+      // A card whose panel is its own rows opens them locally: there is no prose to fetch, and
+      // the panel's border is the card's own first row.
       const read = press.answer
-        ? applyOp({ ...w, selected: onGlass() }, { op: 'view.open', row: 0 }, Date.now() + lens.clockOffset).widget
+        ? applyOp({ ...lens.widget, selected: onGlass() }, { op: 'view.open', row: 0 }, Date.now() + lens.clockOffset).widget
         : null;
-      return void draw(read ?? w);
+      return void draw(read ?? lens.widget);
     }
   }
 
