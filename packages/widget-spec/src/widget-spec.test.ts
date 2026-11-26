@@ -2,8 +2,8 @@ import { getTextWidth } from '@evenrealities/pretext';
 import { describe, expect, it } from 'vitest';
 import {
   AgentOutputSchema, applyOp, BRIGHTNESS, GLYPHS, hintVerb, isScoredList, TIMES_UP_PULSE, fillParams, INNER_W, matchSaved,
-  renderPage, rowToItem, toWidget, withDefaults, WidgetSchema, withSelection,
-  type SavedWidget, type Widget,
+  peekOf, renderPage, rowToItem, toWidget, withDefaults, WidgetSchema, withSelection,
+  type AgentWidget, type SavedWidget, type Widget,
 } from './index.js';
 
 describe('toWidget', () => {
@@ -12,7 +12,7 @@ describe('toWidget', () => {
     const w = toWidget(
       {
         type: 'countdown', title: 'Pasta', body: null, countdownSeconds: 720, figureMode: null, items: null, counters: null,
-        bindings: [{ gesture: 'swipeUp', action: { op: 'timer.add', seconds: 60 } }], menu: null, source: null,
+        bindings: [{ gesture: 'swipeUp', action: { op: 'timer.add', seconds: 60 } }], menu: null, source: null, sidebar: null,
       },
       { id: 'w1', now },
     );
@@ -23,7 +23,7 @@ describe('toWidget', () => {
   it('maps counter indexes to ids and parses plugin args', () => {
     const w = toWidget(
       {
-        type: 'counter', title: 'Score', body: null, countdownSeconds: null, figureMode: null, items: null,
+        type: 'counter', title: 'Score', body: null, countdownSeconds: null, figureMode: null, items: null, sidebar: null,
         counters: [{ label: 'me', value: 0 }, { label: 'Sam', value: 0 }],
         bindings: [{ gesture: 'swipeDown', action: { op: 'counter.add', counterIndex: 1, delta: 1 } }],
         menu: [{ label: 'Archive', action: { op: 'plugin.call', plugin: 'gmail', tool: 'archive', argsJson: '{"id":"$selected.ref"}', confirm: true } }],
@@ -38,7 +38,7 @@ describe('toWidget', () => {
   it('rejects a checklist with no items', () => {
     expect(() =>
       toWidget(
-        { type: 'checklist', title: 'x', body: null, countdownSeconds: null, figureMode: null, items: [], counters: null, bindings: [], menu: null, source: null },
+        { type: 'checklist', title: 'x', body: null, countdownSeconds: null, figureMode: null, items: [], counters: null, bindings: [], menu: null, source: null, sidebar: null },
         { id: 'w3' },
       ),
     ).toThrow();
@@ -48,6 +48,87 @@ describe('toWidget', () => {
     const { z } = await import('zod');
     const json = z.toJSONSchema(AgentOutputSchema) as { required: string[]; properties: Record<string, unknown> };
     expect(json.required.sort()).toEqual(Object.keys(json.properties).sort());
+  });
+});
+
+describe('the panel the drafter may author', () => {
+  /** The strict shape the model fills: every key present, null for absent. */
+  const deck = (sidebar: AgentWidget['sidebar']) => ({
+    type: 'list' as const,
+    title: 'Math cards',
+    body: null,
+    countdownSeconds: null,
+    figureMode: null,
+    items: [{ label: '7 × 8', done: null, ref: null, value: null }, { label: '9 × 6', done: null, ref: null, value: null }],
+    counters: null,
+    bindings: [],
+    sidebar,
+    menu: null,
+    source: null,
+  });
+
+  it('turns a deck\'s answer rows into a panel that draws and peeks', () => {
+    const w = withDefaults(toWidget(deck({
+      rows: [
+        { label: 'card 1', open: { title: '7 × 8', body: '56', pages: null }, action: null },
+        { label: 'card 2', open: { title: '9 × 6', body: null, pages: null }, action: null },
+        { label: 'card 2', open: { title: '9 × 6', body: '54', pages: ['54', 'six nines are 54'] }, action: null },
+      ],
+    }), { id: 'w-deck' }));
+
+    // The row that said nothing opens nothing, so it is not a row the wearer presses for silence.
+    expect(w.sidebar?.rows).toEqual([
+      { label: 'card 1', open: { title: '7 × 8', body: '56' } },
+      { label: 'card 2', open: { title: '9 × 6', body: '54', pages: ['54', 'six nines are 54'] } },
+    ]);
+    // The rows reach the glass: the panel is drawn from the widget's own state.
+    const panel = renderPage(w, 0, 0, { sidebar: true });
+    expect(panel.listObject?.at(-1)?.itemContainer.itemName).toEqual(['card 1', 'card 2']);
+    // And a press on a row opens its answer into the panel, which draws the prose place of the rows.
+    const peeked = applyOp(w, { op: 'view.open', target: 'sidebar', row: 1 }).widget!;
+    expect(peeked.peek).toEqual({ row: 1, page: 0, region: 'sidebar' });
+    expect(peekOf(peeked)?.widget.body).toBe('54');
+    const opened = renderPage(peeked, 0, 0, { sidebar: true });
+    expect(opened.textObject.find((t) => t.containerName === 'sidebar')?.content).toContain('54');
+  });
+
+  it('leaves a widget with no sidebar exactly as it was', () => {
+    const w = toWidget(deck(null), { id: 'w-plain' });
+    expect(w.sidebar).toBeUndefined();
+    expect(w).toEqual({
+      id: 'w-plain', type: 'list', title: 'Math cards', bindings: { press: { op: 'item.open' } }, selected: 0,
+      items: [{ id: 'i0', label: '7 × 8' }, { id: 'i1', label: '9 × 6' }],
+      start: { items: [{ id: 'i0', label: '7 × 8' }, { id: 'i1', label: '9 × 6' }], selected: 0 },
+    });
+  });
+
+  it('keeps the double click the panel needs, and drops a binding the model wrote for it', () => {
+    const w = withDefaults(toWidget({
+      ...deck({ rows: [{ label: 'card 1', open: { title: null, body: '56', pages: null }, action: null }] }),
+      bindings: [{ gesture: 'doublePress', action: { op: 'page.next' } }],
+    }, { id: 'w-dp' }));
+    expect(w.bindings.doublePress).toBeUndefined();
+    expect(w.sidebar?.rows).toEqual([{ label: 'card 1', open: { body: '56' } }]);
+    // With the default double click gone, nothing inventoried a row the deck never authored.
+    expect(WidgetSchema.parse(w).sidebar?.rows).toEqual(w.sidebar?.rows);
+  });
+
+  it('keeps four rows at most, the panel\'s own cap', () => {
+    const rows = Array.from({ length: 6 }, (_, i) => ({ label: `card ${i + 1}`, open: { title: null, body: `a${i}`, pages: null }, action: null }));
+    const w = toWidget(deck({ rows }), { id: 'w-cap' });
+    expect(w.sidebar?.rows.map((r) => r.label)).toEqual(['card 1', 'card 2', 'card 3', 'card 4']);
+  });
+
+  it('still parses a stored widget written before the panel existed', () => {
+    const stored = {
+      id: 'old', type: 'list', title: 'Inbox', bindings: {},
+      items: [{ id: 'i0', label: 'Priya: invoice', ref: 'm1' }],
+      start: {},
+    };
+    const parsed = WidgetSchema.parse(stored);
+    expect(parsed.sidebar).toBeUndefined();
+    expect(withDefaults(parsed).sidebar).toBeUndefined();
+    expect(withDefaults(parsed).bindings.press).toEqual({ op: 'item.open' });
   });
 });
 
@@ -185,7 +266,8 @@ describe('scored lists', () => {
   it('lets the agent author one from the strict schema', () => {
     const w = toWidget(
       {
-        type: 'list', title: 'Scores', body: null, countdownSeconds: null, figureMode: null, counters: null, menu: null, source: null,
+        type: 'list', title: 'Scores', body: null, countdownSeconds: null, figureMode: null, counters: null, menu: null,
+        source: null, sidebar: null,
         items: [{ label: 'Ana', done: null, ref: null, value: 0 }, { label: 'Ben', done: null, ref: null, value: 0 }],
         bindings: [
           { gesture: 'press', action: { op: 'item.add', delta: 1 } },

@@ -39,6 +39,7 @@ describe('agent loop', () => {
             kind: 'widget', saved: null, triggers: ['show my groceries', 'what do I need'], description: 'A shopping list.',
             widget: {
               type: 'checklist', title: 'Groceries', body: null, countdownSeconds: null, figureMode: null, counters: null, menu: null,
+              sidebar: null,
               items: [{ label: 'eggs', done: false, ref: 't1', value: null }, { label: 'milk', done: true, ref: 't2', value: null }],
               bindings: [], source: { plugin: 'tasks', tool: 'list_tasks', argsJson: '{"list":"L1"}' },
             },
@@ -77,14 +78,14 @@ describe('agent loop', () => {
         kind: 'widget', saved: null, triggers: ['quiz me', 'maths flashcards'], description: null,
         widget: {
           type: 'reader', title: 'Math flashcards', body, countdownSeconds: null, figureMode: null, items: null, counters: null,
-          menu: null, source: null,
+          menu: null, source: null, sidebar: null,
           bindings: [{ gesture: 'swipeDown', action: { op: 'page.next' } }, { gesture: 'swipeUp', action: { op: 'page.prev' } }],
         },
       }),
     }],
   }];
 
-  it('makes each blank-line block of a reader a page, so a flashcard answer waits a swipe away', async () => {
+  it('makes each blank-line block of a reader a page, so one paragraph waits a swipe away', async () => {
     const model = new ScriptedModel([reader('Q: what is 7 × 8?\n\nA: 56\n\nQ: what is 12 + 19?\n\nA: 31')]);
     const { widget } = await requestWidget(
       'make math flashcards',
@@ -120,12 +121,16 @@ describe('agent loop', () => {
     expect(widget.body).toBe('The kitchen closes at nine.');
   });
 
-  it('sends question-and-answer requests to a reader, and item.open only to a sourced list', () => {
+  it('sends question-and-answer requests to a deck with answer rows, and item.open only to a sourced list', () => {
     const agent = buildAgent({ apiKey: 'x', model: 'x', mode: 'lens', library: [], current: null, connected: [] });
     const instructions = agent.instructions ?? '';
 
-    expect(instructions).toMatch(/Flashcards, study cards and quizzes are question-and-answer pairs/);
-    expect(instructions).toMatch(/page\.next/);
+    expect(instructions).toMatch(/Flashcard decks, study cards and quiz cards are a list whose items are the cards/);
+    expect(instructions).toMatch(/one sidebar row per card, its open\.body carrying the answer/);
+    expect(instructions).toMatch(/never a plugin ref or a tool call/);
+    expect(instructions).toMatch(/Never bind doublePress on a widget with a sidebar/);
+    expect(instructions).toMatch(/Keep the reader for long\s+prose/);
+    expect(instructions).toMatch(/never give a plain list,\s*checklist, counter or countdown a sidebar/);
     expect(instructions).toMatch(/every item carries a ref from a tool and the widget has a source/);
     expect(instructions).toMatch(/so never bind item\.open on it/);
   });
@@ -183,7 +188,7 @@ describe('suggested triggers', () => {
           kind: 'widget', saved: null, triggers: null, description: null,
           widget: {
             type: 'text', title: 'Kitchen', body: 'Closes at nine.', countdownSeconds: null, figureMode: null, items: null,
-            counters: null, menu: null, bindings: [], source: null,
+            counters: null, menu: null, bindings: [], source: null, sidebar: null,
           },
         }),
       }] },
@@ -215,7 +220,7 @@ describe('refining a draft', () => {
         triggers: ['ten minute timer'], description: 'The timer now runs for ten minutes.',
         widget: {
           type: 'countdown', title: 'pasta', body: null, countdownSeconds: 600, figureMode: null, items: null, counters: null,
-          menu: null, source: null, bindings: [{ gesture: 'press', action: { op: 'timer.pause' } }],
+          menu: null, source: null, sidebar: null, bindings: [{ gesture: 'press', action: { op: 'timer.pause' } }],
           ...widget,
         },
         ...extra,
@@ -273,7 +278,7 @@ describe('refining a draft', () => {
           kind: 'widget', saved: null, triggers: null, description: 'Shows the three newest messages.',
           widget: {
             type: 'list', title: 'Newest mail', body: null, countdownSeconds: null, figureMode: null, counters: null, menu: null,
-            source: null, bindings: [],
+            source: null, sidebar: null, bindings: [],
             items: [{ label: 'priya · invoice', done: null, ref: 'm1', value: null }, { label: 'sam · lunch', done: null, ref: 'm2', value: null }],
           },
         }),
