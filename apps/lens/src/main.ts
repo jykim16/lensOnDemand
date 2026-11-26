@@ -681,6 +681,8 @@ function wirePairForm() {
 function closeSidebarState() {
   lens.sidebarOpen = false;
   lens.sidebarSel = 0;
+  // The prose a press opened goes with the panel it was drawn in: it was never state.
+  lens.peek = null;
 }
 
 /** Open or close the panel, repainting so the band describes what is on glass. */
@@ -749,19 +751,30 @@ async function drawPeekBody(w: Widget | null = lens.widget) {
  * There is no third level, so nothing else can be popped.
  */
 async function popPeek(): Promise<void> {
-  if (!lens.peek) return;
-  lens.peek = null;
-  return draw(lens.widget);
+  if (lens.peek) {
+    lens.peek = null;
+    return draw(lens.widget);
+  }
+  const w = lens.widget;
+  if (!w?.peek) return;
+  const next = applyOp(w, { op: 'view.close', target: 'sidebar' }, Date.now() + lens.clockOffset);
+  await draw(next.widget ?? w);
 }
 
 /** Turn a page of hosted prose: the directional pair is all a peek advertises. */
 async function turnPeek(direction: 'up' | 'down'): Promise<void> {
   const peek = lens.peek;
-  const prose = peek?.widget;
-  if (!peek || !prose?.pages?.length) return; // short prose is one panel: nothing to turn
-  const at = Math.min(prose.pages.length - 1, Math.max(0, (prose.page ?? 0) + (direction === 'down' ? 1 : -1)));
-  lens.peek = { ...peek, widget: { ...prose, page: at } };
-  if (peek.region === 'sidebar') await draw(lens.widget); else await drawPeekBody();
+  if (peek) {
+    const prose = peek.widget;
+    if (!prose.pages?.length) return; // short prose is one panel: nothing to turn
+    const at = Math.min(prose.pages.length - 1, Math.max(0, (prose.page ?? 0) + (direction === 'down' ? 1 : -1)));
+    lens.peek = { ...peek, widget: { ...prose, page: at } };
+    return peek.region === 'sidebar' ? draw(lens.widget) : drawPeekBody();
+  }
+  const w = lens.widget;
+  if (!w?.peek) return;
+  const next = applyOp(w, { op: direction === 'down' ? 'page.next' : 'page.prev' }, Date.now() + lens.clockOffset);
+  await draw(next.widget ?? w);
 }
 
 // ---------- the menu: plugin rows first, then Save, Reset, Close ----------
@@ -958,7 +971,9 @@ async function onInput(i: LensInput) {
     // Inside a peek the panel has no border to move: the swipe turns the prose, the press
     // is a working alias for the same turn (the directional pairs already name it), and
     // the double click goes back one level rather than closing.
-    if (lens.widget.peek) {
+    // A peek is prose in the panel whether a press just opened it (the server's answer) or a
+    // payload carried the widget's own stored peek, so both are the panel's prose gestures.
+    if (lens.peek || lens.widget.peek) {
       if (i.kind === 'select') return; // prose has no border to move
       if (i.gesture === 'doublePress') return popPeek();
       if (i.gesture === 'swipeDown' || i.gesture === 'press') return turnPeek('down');
