@@ -338,7 +338,6 @@ const studio = h('div', 'studio');
 layers.studio.appendChild(studio);
 const studioText = h('div', 'studio-text');
 studioText.innerHTML = `
-  <p class="eyebrow">the studio</p>
   <h2>say it in Telegram, and keep it</h2>
   <p class="note">the same schema the glasses draw, saved in the app your phone already has open.</p>`;
 studio.appendChild(studioText);
@@ -477,11 +476,7 @@ const schemaLine = h('div', 'footnote');
 schemaLine.style.left = `${ARCH.marginX}px`;
 schemaLine.style.top = '792px';
 schemaLine.textContent = 'one schema the studio, the server and the glasses all share';
-const durabilityLine = h('div', 'footnote');
-durabilityLine.style.left = `${ARCH.marginX}px`;
-durabilityLine.style.top = '830px';
-durabilityLine.textContent = 'a Durable Object per person keeps the current widget and the saved library';
-layers.architecture.append(schemaLine, durabilityLine);
+layers.architecture.appendChild(schemaLine);
 
 function renderArchitecture(t: number): void {
   const [from, to] = [T.BEATS.architecture.from, T.BEATS.architecture.to];
@@ -508,9 +503,7 @@ function renderArchitecture(t: number): void {
   });
 
   const schemaAt = T.NODES_AT + 2 * T.NODE_EVERY;
-  const durabilityAt = T.NODES_AT + 5 * T.NODE_EVERY;
   schemaLine.style.opacity = String(fade(t, schemaAt, frames(6)));
-  durabilityLine.style.opacity = String(fade(t, durabilityAt, frames(6)));
 }
 
 // ---------- 1:34 breadth ----------
@@ -611,8 +604,9 @@ function verify(): string[] {
       if (box.top < -2 || box.bottom > H + 2 || (!clipped && (box.left < -2 || box.right > W + 2))) {
         problems.push(`${t.toFixed(1)}s: ${el.className || el.tagName} outside the frame (${Math.round(box.left)},${Math.round(box.top)},${Math.round(box.right)},${Math.round(box.bottom)})`);
       }
-      if (el.scrollWidth > el.clientWidth + 1 && style.whiteSpace !== 'nowrap' && el.classList.contains('said')) {
-        problems.push(`${t.toFixed(1)}s: text spills: "${el.textContent?.slice(0, 40)}"`);
+      // Any wrapping text box that overflows its own width is a line the reader loses.
+      if (el.scrollWidth > el.clientWidth + 1 && style.whiteSpace !== 'nowrap') {
+        problems.push(`${t.toFixed(1)}s: ${el.className} overflows: "${el.textContent?.slice(0, 40)}"`);
       }
     }
   }
