@@ -30,6 +30,17 @@ describe('landing page widget wall', () => {
     expect(ids.at(-1)).toBe('home');
   });
 
+  it('lays a value cell out as a cell, never as padded spaces', () => {
+    const lines = [...block![1]!.matchAll(/<div class="line[^"]*">([\s\S]*?)<\/div>/g)]
+      .map((match) => match[1]!.replace(/<[^>]+>/g, ''));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) {
+      const body = line.replace(/^ +/, '');
+      expect(body, `"${line.trim()}" holds a cell open with spaces`).not.toMatch(/ {2,}/);
+    }
+    expect(block![1]).toContain('line cells');
+  });
+
   it('drops a counter fixture rather than advertising a type the drafter cannot author', () => {
     const counter = { does: 'a counter', widget: { type: 'counter' } } as unknown as WallTile;
     expect(drawableTiles([counter]).tiles).toEqual([]);

@@ -98,8 +98,12 @@ section { margin-top: 56px; }
 .tile { margin: 0; }
 .tile .band.body { padding-top: 0; }
 .tile .rows, .tile .lines { position: absolute; }
+.tile .rows { overflow: hidden; }
 .tile .row { height: calc(40 * var(--u)); }
 .tile .line { height: calc(27 * var(--u)); padding: 0 calc(4 * var(--u)); white-space: pre; color: var(--lens-3); }
+.tile .line.prose { height: auto; white-space: normal; }
+.tile .line.cells { display: flex; justify-content: space-between; gap: calc(12 * var(--u)); white-space: normal; }
+.tile .line.cells span { white-space: pre; }
 .tile .line.sel { color: var(--lens-4); box-shadow: inset 0 0 0 calc(2 * var(--u)) var(--lens-4); border-radius: calc(6 * var(--u)); }
 .tile .fig { position: absolute; display: block; }
 .tile .band.hint .gutter::before { content: none; }

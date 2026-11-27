@@ -24,7 +24,8 @@
     "test": "vitest run",
     "deploy": "pnpm build && pnpm --filter @lod/backend run deploy",
     "agent:intent": "node scripts/agent-intent.mjs",
-    "site:wall": "tsx scripts/site-wall/index.ts"
+    "site:wall": "tsx scripts/site-wall/index.ts",
+    "site:wall:check": "node scripts/site-wall/shots.mjs"
   },
   "devDependencies": {
     "@lod/widget-spec": "workspace:*",
