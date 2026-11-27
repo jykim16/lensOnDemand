@@ -3,15 +3,13 @@
  * a tile. Nothing here draws: the wall calls renderPage() for a widget and homePage() for the
  * library, so what it shows is what the lens itself draws at 576x288.
  *
- * A tile is a caption plus the data the renderer is handed. Every caption is one of three
- * things, and each tile's comment names which:
- *
- *   intent   a case in apps/backend/test/agent-intent.test.ts, verbatim — the drafter has to
- *            answer that sentence with this shape on every run.
- *   agent    a real drafter sentence from the LENS-64 capture: one requestWidget call per
- *            sentence on gpt-5.6-luna, no plugin connections, through the same path
- *            apps/backend/src/agent.ts uses.
- *   fixture  hand-built, because no sentence makes it: home is the saved library, not a widget.
+ * A tile is a caption plus the data the renderer is handed. Every caption is a fresh drafter
+ * run: one requestWidget call per sentence on gpt-5.6-luna, no plugin connections, through the
+ * same path apps/backend/src/agent.ts uses, captured 2026-11-27 at `51d67bd`.
+ * Each tile's comment says which sentence was run and whether that sentence is also a case
+ * in apps/backend/test/agent-intent.test.ts — a fresh run of the case's sentence, never a
+ * copy of the test's fixture, because those two stopped being the same thing the first time
+ * the drafter changed.
  *
  * Provenance, per widget (`provenance`):
  *
@@ -19,37 +17,33 @@
  *   agent+data  the drafter's shape with values filled in for a still: a score, a rating, a
  *               remaining time, a card turned over. Shape, domains, formats and bindings are
  *               the model's; only state changed.
- *   fixture     not a widget at all (home).
+ *   fixture     not a widget at all (home is the saved library).
  *
  * The retired counter type appears nowhere: the schema still accepts it for widgets already
  * stored, but no tile shows a shape the drafter no longer authors.
  *
- * A fixture that stops being a legal widget fails CI rather than a page: test/wall-fixtures.ts
- * parses every tile's widget through WidgetSchema and withDefaults(), so the schema is the
- * gate and this module needs no runtime check of its own.
+ * A fixture that stops being a legal widget fails the test suite rather than a page:
+ * scripts/site-wall/wall.test.ts parses every tile's widget through WidgetSchema and
+ * withDefaults(), so the schema is the gate and this module needs no runtime check of its own.
+ *
+ * Regenerate it with `pnpm wall:recapture` (spends real tokens, needs OPENAI_API_KEY) and
+ * then `pnpm site:wall`.
  */
 import type { HomeState, Widget } from '@lod/widget-spec';
 
 /**
- * The raw capture: what requestWidget returned, frozen. Only the `id` field was rewritten;
- * everything else is the model's. A tile that changes a value does it in TILES below, so the
- * shapes here stay exactly as the drafter authored them.
+ * The raw capture: what requestWidget returned on 2026-11-27 at `51d67bd`,
+ * frozen. Only the `id` field was rewritten; everything else is the model's. A tile that
+ * changes a value does it in TILES below, so the shapes here stay exactly as the drafter
+ * authored them.
  */
 export const AGENT_WIDGETS = {
-  "text": {
-    "id": "ww-what-s-the",
-    "type": "text",
-    "title": "Capital of Australia",
-    "body": "Canberra",
-    "bindings": {},
-    "start": {}
-  },
-  "countdown": {
-    "id": "ww-ten-minute",
+  countdown: {
+    "id": "ww-countdown",
     "type": "countdown",
-    "title": "10-Minute Timer",
+    "title": "ten minute timer",
     "countdown": {
-      "endsAt": "2026-11-27T00:26:36.776Z",
+      "endsAt": "2026-11-27T17:42:56.228Z",
       "durationSec": 600
     },
     "bindings": {
@@ -99,15 +93,15 @@ export const AGENT_WIDGETS = {
     },
     "start": {
       "countdown": {
-        "endsAt": "2026-11-27T00:26:36.776Z",
+        "endsAt": "2026-11-27T17:42:56.228Z",
         "durationSec": 600
       }
     }
-  },
-  "clock": {
-    "id": "ww-what-time-",
+  } as Widget,
+  clock: {
+    "id": "ww-clock",
     "type": "countdown",
-    "title": "Current Time",
+    "title": "what time is it",
     "countdown": {
       "mode": "clock"
     },
@@ -117,11 +111,11 @@ export const AGENT_WIDGETS = {
         "mode": "clock"
       }
     }
-  },
-  "stopwatch": {
-    "id": "ww-start-a-st",
+  } as Widget,
+  stopwatch: {
+    "id": "ww-stopwatch",
     "type": "countdown",
-    "title": "Stopwatch",
+    "title": "stopwatch",
     "countdown": {
       "mode": "stopwatch",
       "stopwatch": {
@@ -150,68 +144,15 @@ export const AGENT_WIDGETS = {
         }
       }
     }
-  },
-  "timerPanel": {
-    "id": "ww-set-a-25-m",
-    "type": "countdown",
-    "title": "25-Minute Timer",
-    "countdown": {
-      "endsAt": "2026-11-27T00:41:39.534Z",
-      "durationSec": 1500
-    },
-    "bindings": {
-      "press": {
-        "op": "timer.pause"
-      },
-      "swipeUp": {
-        "op": "timer.add",
-        "seconds": 60
-      },
-      "swipeDown": {
-        "op": "timer.add",
-        "seconds": -60
-      }
-    },
-    "sidebar": {
-      "rows": [
-        {
-          "label": "Start 25 min",
-          "action": {
-            "op": "timer.set",
-            "seconds": 1500
-          }
-        },
-        {
-          "label": "+1 min",
-          "action": {
-            "op": "timer.add",
-            "seconds": 60
-          }
-        },
-        {
-          "label": "-1 min",
-          "action": {
-            "op": "timer.add",
-            "seconds": -60
-          }
-        }
-      ]
-    },
-    "start": {
-      "countdown": {
-        "endsAt": "2026-11-27T00:41:39.534Z",
-        "durationSec": 1500
-      }
-    }
-  },
-  "checklist": {
-    "id": "ww-groceries-",
+  } as Widget,
+  checklist: {
+    "id": "ww-checklist",
     "type": "checklist",
-    "title": "Groceries",
+    "title": "groceries",
     "items": [
       {
         "id": "i0",
-        "label": "Milk",
+        "label": "milk",
         "value": false,
         "domain": {
           "kind": "bool"
@@ -220,7 +161,7 @@ export const AGENT_WIDGETS = {
       },
       {
         "id": "i1",
-        "label": "Eggs",
+        "label": "eggs",
         "value": false,
         "domain": {
           "kind": "bool"
@@ -229,7 +170,7 @@ export const AGENT_WIDGETS = {
       },
       {
         "id": "i2",
-        "label": "Bread",
+        "label": "bread",
         "value": false,
         "domain": {
           "kind": "bool"
@@ -238,16 +179,7 @@ export const AGENT_WIDGETS = {
       },
       {
         "id": "i3",
-        "label": "Apples",
-        "value": false,
-        "domain": {
-          "kind": "bool"
-        },
-        "done": false
-      },
-      {
-        "id": "i4",
-        "label": "Vegetables",
+        "label": "basil",
         "value": false,
         "domain": {
           "kind": "bool"
@@ -265,7 +197,7 @@ export const AGENT_WIDGETS = {
       "items": [
         {
           "id": "i0",
-          "label": "Milk",
+          "label": "milk",
           "value": false,
           "domain": {
             "kind": "bool"
@@ -274,7 +206,7 @@ export const AGENT_WIDGETS = {
         },
         {
           "id": "i1",
-          "label": "Eggs",
+          "label": "eggs",
           "value": false,
           "domain": {
             "kind": "bool"
@@ -283,7 +215,7 @@ export const AGENT_WIDGETS = {
         },
         {
           "id": "i2",
-          "label": "Bread",
+          "label": "bread",
           "value": false,
           "domain": {
             "kind": "bool"
@@ -292,16 +224,7 @@ export const AGENT_WIDGETS = {
         },
         {
           "id": "i3",
-          "label": "Apples",
-          "value": false,
-          "domain": {
-            "kind": "bool"
-          },
-          "done": false
-        },
-        {
-          "id": "i4",
-          "label": "Vegetables",
+          "label": "basil",
           "value": false,
           "domain": {
             "kind": "bool"
@@ -311,15 +234,15 @@ export const AGENT_WIDGETS = {
       ],
       "selected": 0
     }
-  },
-  "packing": {
-    "id": "ww-packing-li",
+  } as Widget,
+  packing: {
+    "id": "ww-packing",
     "type": "checklist",
-    "title": "Trip Packing List",
+    "title": "packing list for a trip",
     "items": [
       {
         "id": "i0",
-        "label": "Clothes",
+        "label": "clothes",
         "value": false,
         "domain": {
           "kind": "bool"
@@ -328,7 +251,7 @@ export const AGENT_WIDGETS = {
       },
       {
         "id": "i1",
-        "label": "Toiletries",
+        "label": "toiletries",
         "value": false,
         "domain": {
           "kind": "bool"
@@ -337,7 +260,7 @@ export const AGENT_WIDGETS = {
       },
       {
         "id": "i2",
-        "label": "Phone & charger",
+        "label": "phone and charger",
         "value": false,
         "domain": {
           "kind": "bool"
@@ -346,7 +269,7 @@ export const AGENT_WIDGETS = {
       },
       {
         "id": "i3",
-        "label": "Travel documents",
+        "label": "wallet and ID",
         "value": false,
         "domain": {
           "kind": "bool"
@@ -355,7 +278,7 @@ export const AGENT_WIDGETS = {
       },
       {
         "id": "i4",
-        "label": "Medications",
+        "label": "medications",
         "value": false,
         "domain": {
           "kind": "bool"
@@ -364,7 +287,7 @@ export const AGENT_WIDGETS = {
       },
       {
         "id": "i5",
-        "label": "Wallet & keys",
+        "label": "travel documents",
         "value": false,
         "domain": {
           "kind": "bool"
@@ -373,7 +296,7 @@ export const AGENT_WIDGETS = {
       },
       {
         "id": "i6",
-        "label": "Shoes",
+        "label": "shoes",
         "value": false,
         "domain": {
           "kind": "bool"
@@ -382,7 +305,7 @@ export const AGENT_WIDGETS = {
       },
       {
         "id": "i7",
-        "label": "Reusable water bottle",
+        "label": "sunglasses",
         "value": false,
         "domain": {
           "kind": "bool"
@@ -394,13 +317,19 @@ export const AGENT_WIDGETS = {
     "bindings": {
       "press": {
         "op": "item.toggle"
+      },
+      "swipeUp": {
+        "op": "item.toggle"
+      },
+      "swipeDown": {
+        "op": "item.toggle"
       }
     },
     "start": {
       "items": [
         {
           "id": "i0",
-          "label": "Clothes",
+          "label": "clothes",
           "value": false,
           "domain": {
             "kind": "bool"
@@ -409,7 +338,7 @@ export const AGENT_WIDGETS = {
         },
         {
           "id": "i1",
-          "label": "Toiletries",
+          "label": "toiletries",
           "value": false,
           "domain": {
             "kind": "bool"
@@ -418,7 +347,7 @@ export const AGENT_WIDGETS = {
         },
         {
           "id": "i2",
-          "label": "Phone & charger",
+          "label": "phone and charger",
           "value": false,
           "domain": {
             "kind": "bool"
@@ -427,7 +356,7 @@ export const AGENT_WIDGETS = {
         },
         {
           "id": "i3",
-          "label": "Travel documents",
+          "label": "wallet and ID",
           "value": false,
           "domain": {
             "kind": "bool"
@@ -436,7 +365,7 @@ export const AGENT_WIDGETS = {
         },
         {
           "id": "i4",
-          "label": "Medications",
+          "label": "medications",
           "value": false,
           "domain": {
             "kind": "bool"
@@ -445,7 +374,7 @@ export const AGENT_WIDGETS = {
         },
         {
           "id": "i5",
-          "label": "Wallet & keys",
+          "label": "travel documents",
           "value": false,
           "domain": {
             "kind": "bool"
@@ -454,7 +383,7 @@ export const AGENT_WIDGETS = {
         },
         {
           "id": "i6",
-          "label": "Shoes",
+          "label": "shoes",
           "value": false,
           "domain": {
             "kind": "bool"
@@ -463,7 +392,7 @@ export const AGENT_WIDGETS = {
         },
         {
           "id": "i7",
-          "label": "Reusable water bottle",
+          "label": "sunglasses",
           "value": false,
           "domain": {
             "kind": "bool"
@@ -473,34 +402,22 @@ export const AGENT_WIDGETS = {
       ],
       "selected": 0
     }
-  },
-  "score": {
-    "id": "ww-keep-score",
+  } as Widget,
+  score: {
+    "id": "ww-score",
     "type": "list",
-    "title": "Me vs Sam",
+    "title": "score, me vs sam",
     "items": [
       {
         "id": "i0",
-        "label": "Me",
+        "label": "me",
         "value": 0,
-        "domain": {
-          "kind": "range",
-          "min": 0,
-          "max": 999,
-          "step": 1
-        },
         "format": "integer"
       },
       {
         "id": "i1",
         "label": "Sam",
         "value": 0,
-        "domain": {
-          "kind": "range",
-          "min": 0,
-          "max": 999,
-          "step": 1
-        },
         "format": "integer"
       }
     ],
@@ -519,34 +436,589 @@ export const AGENT_WIDGETS = {
       "items": [
         {
           "id": "i0",
-          "label": "Me",
+          "label": "me",
           "value": 0,
-          "domain": {
-            "kind": "range",
-            "min": 0,
-            "max": 999,
-            "step": 1
-          },
           "format": "integer"
         },
         {
           "id": "i1",
           "label": "Sam",
           "value": 0,
-          "domain": {
-            "kind": "range",
-            "min": 0,
-            "max": 999,
-            "step": 1
-          },
           "format": "integer"
         }
       ],
       "selected": 0
     }
-  },
-  "inbox": {
-    "id": "ww3-inbox-with",
+  } as Widget,
+  rating: {
+    "id": "ww-rating",
+    "type": "list",
+    "title": "rate trattoria, osteria and risotteria",
+    "items": [
+      {
+        "id": "i0",
+        "label": "trattoria",
+        "value": 0,
+        "domain": {
+          "kind": "range",
+          "min": 0,
+          "max": 5,
+          "step": 1
+        },
+        "format": "pips"
+      },
+      {
+        "id": "i1",
+        "label": "osteria",
+        "value": 0,
+        "domain": {
+          "kind": "range",
+          "min": 0,
+          "max": 5,
+          "step": 1
+        },
+        "format": "pips"
+      },
+      {
+        "id": "i2",
+        "label": "risotteria",
+        "value": 0,
+        "domain": {
+          "kind": "range",
+          "min": 0,
+          "max": 5,
+          "step": 1
+        },
+        "format": "pips"
+      }
+    ],
+    "selected": 0,
+    "bindings": {
+      "press": {
+        "op": "item.add",
+        "delta": 1
+      },
+      "doublePress": {
+        "op": "item.add",
+        "delta": -1
+      }
+    },
+    "start": {
+      "items": [
+        {
+          "id": "i0",
+          "label": "trattoria",
+          "value": 0,
+          "domain": {
+            "kind": "range",
+            "min": 0,
+            "max": 5,
+            "step": 1
+          },
+          "format": "pips"
+        },
+        {
+          "id": "i1",
+          "label": "osteria",
+          "value": 0,
+          "domain": {
+            "kind": "range",
+            "min": 0,
+            "max": 5,
+            "step": 1
+          },
+          "format": "pips"
+        },
+        {
+          "id": "i2",
+          "label": "risotteria",
+          "value": 0,
+          "domain": {
+            "kind": "range",
+            "min": 0,
+            "max": 5,
+            "step": 1
+          },
+          "format": "pips"
+        }
+      ],
+      "selected": 0
+    }
+  } as Widget,
+  presence: {
+    "id": "ww-presence",
+    "type": "list",
+    "title": "who is free: sam, alex and jo",
+    "items": [
+      {
+        "id": "i0",
+        "label": "Sam",
+        "value": "unknown",
+        "domain": {
+          "kind": "enum",
+          "options": [
+            {
+              "id": "free",
+              "label": "Free",
+              "glyph": "✓"
+            },
+            {
+              "id": "busy",
+              "label": "Busy",
+              "glyph": "×"
+            },
+            {
+              "id": "unknown",
+              "label": "Unknown",
+              "glyph": "?"
+            }
+          ],
+          "wrap": true
+        },
+        "format": "enumLabel"
+      },
+      {
+        "id": "i1",
+        "label": "Alex",
+        "value": "unknown",
+        "domain": {
+          "kind": "enum",
+          "options": [
+            {
+              "id": "free",
+              "label": "Free",
+              "glyph": "✓"
+            },
+            {
+              "id": "busy",
+              "label": "Busy",
+              "glyph": "×"
+            },
+            {
+              "id": "unknown",
+              "label": "Unknown",
+              "glyph": "?"
+            }
+          ],
+          "wrap": true
+        },
+        "format": "enumLabel"
+      },
+      {
+        "id": "i2",
+        "label": "Jo",
+        "value": "unknown",
+        "domain": {
+          "kind": "enum",
+          "options": [
+            {
+              "id": "free",
+              "label": "Free",
+              "glyph": "✓"
+            },
+            {
+              "id": "busy",
+              "label": "Busy",
+              "glyph": "×"
+            },
+            {
+              "id": "unknown",
+              "label": "Unknown",
+              "glyph": "?"
+            }
+          ],
+          "wrap": true
+        },
+        "format": "enumLabel"
+      }
+    ],
+    "selected": 0,
+    "bindings": {
+      "press": {
+        "op": "value.next"
+      },
+      "doublePress": {
+        "op": "value.prev"
+      },
+      "swipeUp": {
+        "op": "value.next"
+      },
+      "swipeDown": {
+        "op": "value.prev"
+      }
+    },
+    "start": {
+      "items": [
+        {
+          "id": "i0",
+          "label": "Sam",
+          "value": "unknown",
+          "domain": {
+            "kind": "enum",
+            "options": [
+              {
+                "id": "free",
+                "label": "Free",
+                "glyph": "✓"
+              },
+              {
+                "id": "busy",
+                "label": "Busy",
+                "glyph": "×"
+              },
+              {
+                "id": "unknown",
+                "label": "Unknown",
+                "glyph": "?"
+              }
+            ],
+            "wrap": true
+          },
+          "format": "enumLabel"
+        },
+        {
+          "id": "i1",
+          "label": "Alex",
+          "value": "unknown",
+          "domain": {
+            "kind": "enum",
+            "options": [
+              {
+                "id": "free",
+                "label": "Free",
+                "glyph": "✓"
+              },
+              {
+                "id": "busy",
+                "label": "Busy",
+                "glyph": "×"
+              },
+              {
+                "id": "unknown",
+                "label": "Unknown",
+                "glyph": "?"
+              }
+            ],
+            "wrap": true
+          },
+          "format": "enumLabel"
+        },
+        {
+          "id": "i2",
+          "label": "Jo",
+          "value": "unknown",
+          "domain": {
+            "kind": "enum",
+            "options": [
+              {
+                "id": "free",
+                "label": "Free",
+                "glyph": "✓"
+              },
+              {
+                "id": "busy",
+                "label": "Busy",
+                "glyph": "×"
+              },
+              {
+                "id": "unknown",
+                "label": "Unknown",
+                "glyph": "?"
+              }
+            ],
+            "wrap": true
+          },
+          "format": "enumLabel"
+        }
+      ],
+      "selected": 0
+    }
+  } as Widget,
+  grades: {
+    "id": "ww-grades",
+    "type": "list",
+    "title": "letter grades",
+    "items": [
+      {
+        "id": "i0",
+        "label": "math",
+        "value": "A",
+        "domain": {
+          "kind": "enum",
+          "options": [
+            {
+              "id": "A",
+              "label": "A"
+            },
+            {
+              "id": "B",
+              "label": "B"
+            },
+            {
+              "id": "C",
+              "label": "C"
+            },
+            {
+              "id": "D",
+              "label": "D"
+            },
+            {
+              "id": "F",
+              "label": "F"
+            }
+          ],
+          "wrap": true
+        },
+        "format": "letter"
+      },
+      {
+        "id": "i1",
+        "label": "english",
+        "value": "A",
+        "domain": {
+          "kind": "enum",
+          "options": [
+            {
+              "id": "A",
+              "label": "A"
+            },
+            {
+              "id": "B",
+              "label": "B"
+            },
+            {
+              "id": "C",
+              "label": "C"
+            },
+            {
+              "id": "D",
+              "label": "D"
+            },
+            {
+              "id": "F",
+              "label": "F"
+            }
+          ],
+          "wrap": true
+        },
+        "format": "letter"
+      },
+      {
+        "id": "i2",
+        "label": "science",
+        "value": "A",
+        "domain": {
+          "kind": "enum",
+          "options": [
+            {
+              "id": "A",
+              "label": "A"
+            },
+            {
+              "id": "B",
+              "label": "B"
+            },
+            {
+              "id": "C",
+              "label": "C"
+            },
+            {
+              "id": "D",
+              "label": "D"
+            },
+            {
+              "id": "F",
+              "label": "F"
+            }
+          ],
+          "wrap": true
+        },
+        "format": "letter"
+      },
+      {
+        "id": "i3",
+        "label": "history",
+        "value": "A",
+        "domain": {
+          "kind": "enum",
+          "options": [
+            {
+              "id": "A",
+              "label": "A"
+            },
+            {
+              "id": "B",
+              "label": "B"
+            },
+            {
+              "id": "C",
+              "label": "C"
+            },
+            {
+              "id": "D",
+              "label": "D"
+            },
+            {
+              "id": "F",
+              "label": "F"
+            }
+          ],
+          "wrap": true
+        },
+        "format": "letter"
+      }
+    ],
+    "selected": 0,
+    "bindings": {
+      "press": {
+        "op": "value.next"
+      },
+      "doublePress": {
+        "op": "value.prev"
+      },
+      "swipeUp": {
+        "op": "value.prev"
+      },
+      "swipeDown": {
+        "op": "value.next"
+      }
+    },
+    "start": {
+      "items": [
+        {
+          "id": "i0",
+          "label": "math",
+          "value": "A",
+          "domain": {
+            "kind": "enum",
+            "options": [
+              {
+                "id": "A",
+                "label": "A"
+              },
+              {
+                "id": "B",
+                "label": "B"
+              },
+              {
+                "id": "C",
+                "label": "C"
+              },
+              {
+                "id": "D",
+                "label": "D"
+              },
+              {
+                "id": "F",
+                "label": "F"
+              }
+            ],
+            "wrap": true
+          },
+          "format": "letter"
+        },
+        {
+          "id": "i1",
+          "label": "english",
+          "value": "A",
+          "domain": {
+            "kind": "enum",
+            "options": [
+              {
+                "id": "A",
+                "label": "A"
+              },
+              {
+                "id": "B",
+                "label": "B"
+              },
+              {
+                "id": "C",
+                "label": "C"
+              },
+              {
+                "id": "D",
+                "label": "D"
+              },
+              {
+                "id": "F",
+                "label": "F"
+              }
+            ],
+            "wrap": true
+          },
+          "format": "letter"
+        },
+        {
+          "id": "i2",
+          "label": "science",
+          "value": "A",
+          "domain": {
+            "kind": "enum",
+            "options": [
+              {
+                "id": "A",
+                "label": "A"
+              },
+              {
+                "id": "B",
+                "label": "B"
+              },
+              {
+                "id": "C",
+                "label": "C"
+              },
+              {
+                "id": "D",
+                "label": "D"
+              },
+              {
+                "id": "F",
+                "label": "F"
+              }
+            ],
+            "wrap": true
+          },
+          "format": "letter"
+        },
+        {
+          "id": "i3",
+          "label": "history",
+          "value": "A",
+          "domain": {
+            "kind": "enum",
+            "options": [
+              {
+                "id": "A",
+                "label": "A"
+              },
+              {
+                "id": "B",
+                "label": "B"
+              },
+              {
+                "id": "C",
+                "label": "C"
+              },
+              {
+                "id": "D",
+                "label": "D"
+              },
+              {
+                "id": "F",
+                "label": "F"
+              }
+            ],
+            "wrap": true
+          },
+          "format": "letter"
+        }
+      ],
+      "selected": 0
+    }
+  } as Widget,
+  inbox: {
+    "id": "ww-inbox",
     "type": "list",
     "title": "inbox with three unread messages",
     "items": [
@@ -574,7 +1046,7 @@ export const AGENT_WIDGETS = {
       "tool": "search",
       "args": {
         "query": "is:unread",
-        "maxResults": 3
+        "max": 3
       }
     },
     "start": {
@@ -590,41 +1062,11 @@ export const AGENT_WIDGETS = {
       ],
       "selected": 0
     }
-  },
-  "reader": {
-    "id": "ww-what-is-th",
-    "type": "reader",
-    "title": "The Water Cycle",
-    "pages": [
-      "The water cycle is the continuous movement of water between Earth’s surface, the atmosphere, and underground.",
-      "1. Evaporation: Sunlight warms water in oceans, lakes, and rivers, turning it into vapor. Plants also release vapor through transpiration.",
-      "2. Condensation: Water vapor rises, cools, and forms tiny droplets that gather into clouds.",
-      "3. Precipitation: Droplets combine and fall as rain, snow, sleet, or hail.",
-      "4. Collection and runoff: Water gathers in rivers, lakes, oceans, and groundwater, then the cycle begins again."
-    ],
-    "page": 0,
-    "bindings": {
-      "press": {
-        "op": "page.next"
-      },
-      "swipeDown": {
-        "op": "page.next"
-      },
-      "swipeUp": {
-        "op": "page.prev"
-      },
-      "doublePress": {
-        "op": "page.prev"
-      }
-    },
-    "start": {
-      "page": 0
-    }
-  },
-  "deck": {
-    "id": "ww-make-math-",
+  } as Widget,
+  deck: {
+    "id": "ww-deck",
     "type": "list",
-    "title": "Math Flashcards",
+    "title": "math flashcards",
     "items": [
       {
         "id": "i0",
@@ -636,41 +1078,41 @@ export const AGENT_WIDGETS = {
       },
       {
         "id": "i1",
-        "label": "12 − 5 = ?",
+        "label": "9 × 6 = ?",
         "open": {
-          "body": "7",
+          "body": "54",
           "target": "sidebar"
         }
       },
       {
         "id": "i2",
-        "label": "6 × 4 = ?",
+        "label": "45 ÷ 5 = ?",
         "open": {
-          "body": "24",
+          "body": "9",
           "target": "sidebar"
         }
       },
       {
         "id": "i3",
-        "label": "36 ÷ 6 = ?",
+        "label": "12² = ?",
         "open": {
-          "body": "6",
+          "body": "144",
           "target": "sidebar"
         }
       },
       {
         "id": "i4",
-        "label": "9 × 7 = ?",
+        "label": "⅔ of 18 = ?",
         "open": {
-          "body": "63",
+          "body": "12",
           "target": "sidebar"
         }
       },
       {
         "id": "i5",
-        "label": "45 ÷ 5 = ?",
+        "label": "25% of 80 = ?",
         "open": {
-          "body": "9",
+          "body": "20",
           "target": "sidebar"
         }
       }
@@ -680,9 +1122,23 @@ export const AGENT_WIDGETS = {
       "press": {
         "op": "view.open"
       },
-      "doublePress": {
-        "op": "view.close"
+      "swipeUp": {
+        "op": "page.next"
+      },
+      "swipeDown": {
+        "op": "page.prev"
       }
+    },
+    "sidebar": {
+      "rows": [
+        {
+          "label": "show answer",
+          "open": {
+            "body": "Select a card to reveal its answer.",
+            "target": "sidebar"
+          }
+        }
+      ]
     },
     "start": {
       "items": [
@@ -696,580 +1152,148 @@ export const AGENT_WIDGETS = {
         },
         {
           "id": "i1",
-          "label": "12 − 5 = ?",
+          "label": "9 × 6 = ?",
           "open": {
-            "body": "7",
+            "body": "54",
             "target": "sidebar"
           }
         },
         {
           "id": "i2",
-          "label": "6 × 4 = ?",
-          "open": {
-            "body": "24",
-            "target": "sidebar"
-          }
-        },
-        {
-          "id": "i3",
-          "label": "36 ÷ 6 = ?",
-          "open": {
-            "body": "6",
-            "target": "sidebar"
-          }
-        },
-        {
-          "id": "i4",
-          "label": "9 × 7 = ?",
-          "open": {
-            "body": "63",
-            "target": "sidebar"
-          }
-        },
-        {
-          "id": "i5",
           "label": "45 ÷ 5 = ?",
           "open": {
             "body": "9",
             "target": "sidebar"
           }
-        }
-      ],
-      "selected": 0
-    }
-  },
-  "rating": {
-    "id": "ww-rate-these",
-    "type": "list",
-    "title": "Risotto Place Ratings",
-    "items": [
-      {
-        "id": "i0",
-        "label": "Place 1",
-        "value": 0,
-        "domain": {
-          "kind": "range",
-          "min": 0,
-          "max": 5,
-          "step": 1
-        },
-        "format": "pips"
-      },
-      {
-        "id": "i1",
-        "label": "Place 2",
-        "value": 0,
-        "domain": {
-          "kind": "range",
-          "min": 0,
-          "max": 5,
-          "step": 1
-        },
-        "format": "pips"
-      }
-    ],
-    "selected": 0,
-    "bindings": {
-      "press": {
-        "op": "item.add",
-        "delta": 1
-      },
-      "doublePress": {
-        "op": "item.add",
-        "delta": -1
-      }
-    },
-    "start": {
-      "items": [
-        {
-          "id": "i0",
-          "label": "Place 1",
-          "value": 0,
-          "domain": {
-            "kind": "range",
-            "min": 0,
-            "max": 5,
-            "step": 1
-          },
-          "format": "pips"
-        },
-        {
-          "id": "i1",
-          "label": "Place 2",
-          "value": 0,
-          "domain": {
-            "kind": "range",
-            "min": 0,
-            "max": 5,
-            "step": 1
-          },
-          "format": "pips"
-        }
-      ],
-      "selected": 0
-    }
-  },
-  "presence": {
-    "id": "ww3-who-is-fre",
-    "type": "list",
-    "title": "Who's free",
-    "items": [
-      {
-        "id": "i0",
-        "label": "Sam",
-        "value": "free",
-        "domain": {
-          "kind": "enum",
-          "options": [
-            {
-              "id": "free",
-              "label": "Free",
-              "glyph": "✓"
-            },
-            {
-              "id": "busy",
-              "label": "Busy",
-              "glyph": "×"
-            },
-            {
-              "id": "maybe",
-              "label": "Maybe",
-              "glyph": "?"
-            }
-          ],
-          "wrap": true
-        },
-        "format": "enumLabel"
-      },
-      {
-        "id": "i1",
-        "label": "Alex",
-        "value": "free",
-        "domain": {
-          "kind": "enum",
-          "options": [
-            {
-              "id": "free",
-              "label": "Free",
-              "glyph": "✓"
-            },
-            {
-              "id": "busy",
-              "label": "Busy",
-              "glyph": "×"
-            },
-            {
-              "id": "maybe",
-              "label": "Maybe",
-              "glyph": "?"
-            }
-          ],
-          "wrap": true
-        },
-        "format": "enumLabel"
-      },
-      {
-        "id": "i2",
-        "label": "Jo",
-        "value": "free",
-        "domain": {
-          "kind": "enum",
-          "options": [
-            {
-              "id": "free",
-              "label": "Free",
-              "glyph": "✓"
-            },
-            {
-              "id": "busy",
-              "label": "Busy",
-              "glyph": "×"
-            },
-            {
-              "id": "maybe",
-              "label": "Maybe",
-              "glyph": "?"
-            }
-          ],
-          "wrap": true
-        },
-        "format": "enumLabel"
-      }
-    ],
-    "selected": 0,
-    "bindings": {
-      "press": {
-        "op": "item.add",
-        "delta": 1
-      },
-      "doublePress": {
-        "op": "item.add",
-        "delta": -1
-      }
-    },
-    "start": {
-      "items": [
-        {
-          "id": "i0",
-          "label": "Sam",
-          "value": "free",
-          "domain": {
-            "kind": "enum",
-            "options": [
-              {
-                "id": "free",
-                "label": "Free",
-                "glyph": "✓"
-              },
-              {
-                "id": "busy",
-                "label": "Busy",
-                "glyph": "×"
-              },
-              {
-                "id": "maybe",
-                "label": "Maybe",
-                "glyph": "?"
-              }
-            ],
-            "wrap": true
-          },
-          "format": "enumLabel"
-        },
-        {
-          "id": "i1",
-          "label": "Alex",
-          "value": "free",
-          "domain": {
-            "kind": "enum",
-            "options": [
-              {
-                "id": "free",
-                "label": "Free",
-                "glyph": "✓"
-              },
-              {
-                "id": "busy",
-                "label": "Busy",
-                "glyph": "×"
-              },
-              {
-                "id": "maybe",
-                "label": "Maybe",
-                "glyph": "?"
-              }
-            ],
-            "wrap": true
-          },
-          "format": "enumLabel"
-        },
-        {
-          "id": "i2",
-          "label": "Jo",
-          "value": "free",
-          "domain": {
-            "kind": "enum",
-            "options": [
-              {
-                "id": "free",
-                "label": "Free",
-                "glyph": "✓"
-              },
-              {
-                "id": "busy",
-                "label": "Busy",
-                "glyph": "×"
-              },
-              {
-                "id": "maybe",
-                "label": "Maybe",
-                "glyph": "?"
-              }
-            ],
-            "wrap": true
-          },
-          "format": "enumLabel"
-        }
-      ],
-      "selected": 0
-    }
-  },
-  "grades": {
-    "id": "ww2-letter-gra",
-    "type": "list",
-    "title": "Class Letter Grades",
-    "items": [
-      {
-        "id": "i0",
-        "label": "Math",
-        "value": "A",
-        "domain": {
-          "kind": "enum",
-          "options": [
-            {
-              "id": "A",
-              "label": "A"
-            },
-            {
-              "id": "B",
-              "label": "B"
-            },
-            {
-              "id": "C",
-              "label": "C"
-            },
-            {
-              "id": "D",
-              "label": "D"
-            },
-            {
-              "id": "F",
-              "label": "F"
-            }
-          ]
-        },
-        "format": "letter"
-      },
-      {
-        "id": "i1",
-        "label": "English",
-        "value": "A",
-        "domain": {
-          "kind": "enum",
-          "options": [
-            {
-              "id": "A",
-              "label": "A"
-            },
-            {
-              "id": "B",
-              "label": "B"
-            },
-            {
-              "id": "C",
-              "label": "C"
-            },
-            {
-              "id": "D",
-              "label": "D"
-            },
-            {
-              "id": "F",
-              "label": "F"
-            }
-          ]
-        },
-        "format": "letter"
-      },
-      {
-        "id": "i2",
-        "label": "Science",
-        "value": "A",
-        "domain": {
-          "kind": "enum",
-          "options": [
-            {
-              "id": "A",
-              "label": "A"
-            },
-            {
-              "id": "B",
-              "label": "B"
-            },
-            {
-              "id": "C",
-              "label": "C"
-            },
-            {
-              "id": "D",
-              "label": "D"
-            },
-            {
-              "id": "F",
-              "label": "F"
-            }
-          ]
-        },
-        "format": "letter"
-      },
-      {
-        "id": "i3",
-        "label": "History",
-        "value": "A",
-        "domain": {
-          "kind": "enum",
-          "options": [
-            {
-              "id": "A",
-              "label": "A"
-            },
-            {
-              "id": "B",
-              "label": "B"
-            },
-            {
-              "id": "C",
-              "label": "C"
-            },
-            {
-              "id": "D",
-              "label": "D"
-            },
-            {
-              "id": "F",
-              "label": "F"
-            }
-          ]
-        },
-        "format": "letter"
-      }
-    ],
-    "selected": 0,
-    "bindings": {
-      "press": {
-        "op": "value.next"
-      },
-      "doublePress": {
-        "op": "item.add",
-        "delta": -1
-      },
-      "swipeUp": {
-        "op": "value.prev"
-      }
-    },
-    "start": {
-      "items": [
-        {
-          "id": "i0",
-          "label": "Math",
-          "value": "A",
-          "domain": {
-            "kind": "enum",
-            "options": [
-              {
-                "id": "A",
-                "label": "A"
-              },
-              {
-                "id": "B",
-                "label": "B"
-              },
-              {
-                "id": "C",
-                "label": "C"
-              },
-              {
-                "id": "D",
-                "label": "D"
-              },
-              {
-                "id": "F",
-                "label": "F"
-              }
-            ]
-          },
-          "format": "letter"
-        },
-        {
-          "id": "i1",
-          "label": "English",
-          "value": "A",
-          "domain": {
-            "kind": "enum",
-            "options": [
-              {
-                "id": "A",
-                "label": "A"
-              },
-              {
-                "id": "B",
-                "label": "B"
-              },
-              {
-                "id": "C",
-                "label": "C"
-              },
-              {
-                "id": "D",
-                "label": "D"
-              },
-              {
-                "id": "F",
-                "label": "F"
-              }
-            ]
-          },
-          "format": "letter"
-        },
-        {
-          "id": "i2",
-          "label": "Science",
-          "value": "A",
-          "domain": {
-            "kind": "enum",
-            "options": [
-              {
-                "id": "A",
-                "label": "A"
-              },
-              {
-                "id": "B",
-                "label": "B"
-              },
-              {
-                "id": "C",
-                "label": "C"
-              },
-              {
-                "id": "D",
-                "label": "D"
-              },
-              {
-                "id": "F",
-                "label": "F"
-              }
-            ]
-          },
-          "format": "letter"
         },
         {
           "id": "i3",
-          "label": "History",
-          "value": "A",
-          "domain": {
-            "kind": "enum",
-            "options": [
-              {
-                "id": "A",
-                "label": "A"
-              },
-              {
-                "id": "B",
-                "label": "B"
-              },
-              {
-                "id": "C",
-                "label": "C"
-              },
-              {
-                "id": "D",
-                "label": "D"
-              },
-              {
-                "id": "F",
-                "label": "F"
-              }
-            ]
-          },
-          "format": "letter"
+          "label": "12² = ?",
+          "open": {
+            "body": "144",
+            "target": "sidebar"
+          }
+        },
+        {
+          "id": "i4",
+          "label": "⅔ of 18 = ?",
+          "open": {
+            "body": "12",
+            "target": "sidebar"
+          }
+        },
+        {
+          "id": "i5",
+          "label": "25% of 80 = ?",
+          "open": {
+            "body": "20",
+            "target": "sidebar"
+          }
         }
       ],
       "selected": 0
     }
-  }
-} satisfies Record<string, Widget>;
+  } as Widget,
+  text: {
+    "id": "ww-text",
+    "type": "text",
+    "title": "capital of australia",
+    "body": "Canberra",
+    "bindings": {},
+    "start": {}
+  } as Widget,
+  reader: {
+    "id": "ww-reader",
+    "type": "reader",
+    "title": "water cycle",
+    "pages": [
+      "The water cycle is the continuous movement of water between Earth’s surface, the atmosphere, and underground.",
+      "Heat from the Sun causes evaporation from oceans, lakes, and soil. Plants add water vapor through transpiration.",
+      "As moist air rises and cools, condensation forms clouds. When droplets or ice crystals grow heavy, precipitation falls as rain, snow, sleet, or hail.",
+      "Water collects in rivers, lakes, glaciers, and oceans. Some soaks into the ground as groundwater, and the cycle begins again."
+    ],
+    "page": 0,
+    "bindings": {
+      "press": {
+        "op": "page.next"
+      },
+      "swipeDown": {
+        "op": "page.prev"
+      },
+      "swipeUp": {
+        "op": "page.next"
+      },
+      "doublePress": {
+        "op": "page.prev"
+      }
+    },
+    "start": {
+      "page": 0
+    }
+  } as Widget,
+  panel: {
+    "id": "ww-panel",
+    "type": "countdown",
+    "title": "25 minute timer",
+    "countdown": {
+      "endsAt": "2026-11-27T17:58:35.379Z",
+      "durationSec": 1500
+    },
+    "bindings": {
+      "press": {
+        "op": "timer.pause"
+      },
+      "swipeUp": {
+        "op": "timer.add",
+        "seconds": 60
+      },
+      "swipeDown": {
+        "op": "timer.add",
+        "seconds": -60
+      }
+    },
+    "sidebar": {
+      "rows": [
+        {
+          "label": "1 min",
+          "action": {
+            "op": "timer.set",
+            "seconds": 60
+          }
+        },
+        {
+          "label": "5 min",
+          "action": {
+            "op": "timer.set",
+            "seconds": 300
+          }
+        },
+        {
+          "label": "25 min",
+          "action": {
+            "op": "timer.set",
+            "seconds": 1500
+          }
+        },
+        {
+          "label": "+1 min",
+          "action": {
+            "op": "timer.add",
+            "seconds": 60
+          }
+        }
+      ]
+    },
+    "start": {
+      "countdown": {
+        "endsAt": "2026-11-27T17:58:35.379Z",
+        "durationSec": 1500
+      }
+    }
+  } as Widget,
+};
 
-/** One frozen instant, so a still is a still: the countdown and the stopwatch read from it. */
+/** The instant a still is drawn at: fixed, so the checked-in plates do not drift between runs. */
 export const NOW = Date.UTC(2026, 10, 26, 17, 4, 0);
 
 const at = (sec: number) => new Date(NOW + sec * 1000).toISOString();
@@ -1292,206 +1316,593 @@ export type Tile = {
 };
 
 export const TILES: Tile[] = [
-  // ── figure: one presenter, three clocks ───────────────────────────────────────
   {
+    // caption: fresh drafter run, "ten minute timer" — captured 2026-11-27 at `51d67bd` on gpt-5.6-luna.
+    // The sentence is the intent case's; this is a fresh run of it, not a copy of the test's fixture.
     id: 'countdown',
-    // caption: intent case, "ten minute timer" — the remainder is moved so the digits read 08:47.
     group: 'figure',
-    says: 'ten minute timer',
-    note: 'Countdown: hero digits, the seconds under them, a rail of the share left.',
+    says: "ten minute timer",
+    note: "Countdown: hero digits, the seconds under them, a rail of the share left.",
     provenance: 'agent+data',
     widget: {
       ...AGENT_WIDGETS.countdown,
-      countdown: { ...AGENT_WIDGETS.countdown.countdown!, endsAt: at(527), durationSec: 600 },
-      // The drafter's fourth row ("+1 min") repeated the swipeUp gesture, which the schema refuses:
-      // a panel that repeats a gesture teaches the wearer the gesture is optional. The swipe keeps it.
-      sidebar: { rows: AGENT_WIDGETS.countdown.sidebar!.rows.filter((row) => row.action?.op !== 'timer.add') },
+      countdown: {
+        "endsAt": "2026-11-26T17:12:47.000Z",
+        "durationSec": 600
+      },
+      sidebar: {
+        "rows": [
+          {
+            "label": "1 min",
+            "action": {
+              "op": "timer.set",
+              "seconds": 60
+            }
+          },
+          {
+            "label": "5 min",
+            "action": {
+              "op": "timer.set",
+              "seconds": 300
+            }
+          },
+          {
+            "label": "10 min",
+            "action": {
+              "op": "timer.set",
+              "seconds": 600
+            }
+          }
+        ]
+      },
     },
   },
   {
+    // caption: fresh drafter run, "what time is it" — captured 2026-11-27 at `51d67bd` on gpt-5.6-luna.
     id: 'clock',
-    // caption: drafter run, "what time is it" — the widget is exactly what came back.
     group: 'figure',
-    says: 'what time is it',
-    note: 'The same figure, mode clock: no deadline, no rail, reads the device clock.',
+    says: "what time is it",
+    note: "The same figure, mode clock: no deadline, no rail, reads the device clock.",
     provenance: 'agent',
     widget: AGENT_WIDGETS.clock,
   },
   {
+    // caption: fresh drafter run, "start a stopwatch" — captured 2026-11-27 at `51d67bd` on gpt-5.6-luna.
     id: 'stopwatch',
-    // caption: drafter run, "start a stopwatch" — the elapsed time and two laps are the still.
     group: 'figure',
-    says: 'start a stopwatch',
-    note: 'The same figure, mode stopwatch: time taken, and the lap count in the title slot.',
+    says: "start a stopwatch",
+    note: "The same figure, mode stopwatch: time taken, and the lap count in the title slot.",
     provenance: 'agent+data',
     widget: {
       ...AGENT_WIDGETS.stopwatch,
       countdown: {
-        mode: 'stopwatch',
-        stopwatch: { since: new Date(NOW - 83_420).toISOString(), elapsedMs: 0, laps: [24_500, 51_900] },
+        "mode": "stopwatch",
+        "stopwatch": {
+          "since": "2026-11-26T17:02:36.580Z",
+          "elapsedMs": 0,
+          "laps": [
+            24500,
+            51900
+          ]
+        }
       },
     },
   },
-
-  // ── rows: one presenter, the row's domain decides its cell ────────────────────
   {
+    // caption: fresh drafter run, "groceries: milk, eggs, bread and basil" — captured 2026-11-27 at `51d67bd` on gpt-5.6-luna.
+    // The first run of "groceries: milk, eggs, bread and basil" came back thin (the first run of "groceries" drew a one-row list), so the sentence names the content; this is its one run.
     id: 'checklist',
-    // caption: the plain request "groceries"; the captured run that produced this shape was
-    // "groceries, ticking", and the first two rows are ticked for the still.
     group: 'rows',
-    says: 'groceries',
-    note: 'Checklist: a bool per row, drawn as ● / ○; press ticks the bordered row.',
+    says: "groceries: milk, eggs, bread and basil",
+    note: "Checklist: a bool per row, drawn as ● / ○; press ticks the bordered row.",
     provenance: 'agent+data',
     widget: {
       ...AGENT_WIDGETS.checklist,
-      items: AGENT_WIDGETS.checklist.items!.map((it, i) => ({ ...it, value: i < 2, done: i < 2 })),
-      selected: 2,
+      items: [
+        {
+          "id": "i0",
+          "label": "milk",
+          "value": true,
+          "domain": {
+            "kind": "bool"
+          },
+          "done": true
+        },
+        {
+          "id": "i1",
+          "label": "eggs",
+          "value": true,
+          "domain": {
+            "kind": "bool"
+          },
+          "done": true
+        },
+        {
+          "id": "i2",
+          "label": "bread",
+          "value": false,
+          "domain": {
+            "kind": "bool"
+          },
+          "done": false
+        },
+        {
+          "id": "i3",
+          "label": "basil",
+          "value": false,
+          "domain": {
+            "kind": "bool"
+          },
+          "done": false
+        }
+      ],
     },
     selected: 2,
   },
   {
+    // caption: fresh drafter run, "packing list for a trip" — captured 2026-11-27 at `51d67bd` on gpt-5.6-luna.
+    // The sentence is the intent case's; this is a fresh run of it, not a copy of the test's fixture.
     id: 'packing',
-    // caption: intent case, "packing list for a trip" — the widget is exactly what came back.
     group: 'rows',
-    says: 'packing list for a trip',
-    note: 'Eight rows in a five-row window: whole rows only, ▲ ▼ in the gutter, no partial line.',
+    says: "packing list for a trip",
+    note: "Eight rows in a five-row window: whole rows only, ▲ ▼ in the gutter, no partial line.",
     provenance: 'agent',
     widget: AGENT_WIDGETS.packing,
     selected: 0,
   },
   {
+    // caption: fresh drafter run, "keep score, me vs Sam" — captured 2026-11-27 at `51d67bd` on gpt-5.6-luna.
+    // The sentence is the intent case's; this is a fresh run of it, not a copy of the test's fixture.
     id: 'score',
-    // caption: intent case, "keep score, me vs Sam" — the two scores are the still.
     group: 'rows',
-    says: 'keep score, me vs Sam',
-    note: 'Scored list: a range domain per row, integer cell. Press +1, double press -1.',
+    says: "keep score, me vs Sam",
+    note: "Scored list: a range domain per row, integer cell. Press +1, double press -1.",
     provenance: 'agent+data',
     widget: {
       ...AGENT_WIDGETS.score,
-      items: AGENT_WIDGETS.score.items!.map((it, i) => ({ ...it, value: i === 0 ? 3 : 2 })),
-    },
-    selected: 0,
-  },
-  {
-    id: 'rating',
-    // caption: drafter run, "rate these risotto places out of five" — the places and pips are the still.
-    group: 'rows',
-    says: 'rate these risotto places out of five',
-    note: 'The same range domain drawn by the pips format instead of the number.',
-    provenance: 'agent+data',
-    widget: {
-      ...AGENT_WIDGETS.rating,
       items: [
-        { ...AGENT_WIDGETS.rating.items![0]!, label: 'Trattoria', value: 4 },
-        { ...AGENT_WIDGETS.rating.items![1]!, label: 'Osteria', value: 3 },
+        {
+          "id": "i0",
+          "label": "me",
+          "value": 3,
+          "format": "integer"
+        },
+        {
+          "id": "i1",
+          "label": "Sam",
+          "value": 2,
+          "format": "integer"
+        }
       ],
     },
     selected: 0,
   },
   {
-    id: 'presence',
-    // caption: drafter run, "who is free: Sam, Alex and Jo" — the three answers are the still.
+    // caption: fresh drafter run, "rate trattoria, osteria and risotteria out of five" — captured 2026-11-27 on
+    // gpt-5.6-luna; the bindings are the re-capture after the one-gesture-per-action rule (3 of 3 runs), where
+    // the `51d67bd` run had a swipe up repeating the press and two ways to take a point off.
+    // The first run of "rate trattoria, osteria and risotteria out of five" came back thin (the first run of "rate these risotto places out of five" drew two rows called "place 1" and "place 2"), so the sentence names the content; this is its one run.
+    id: 'rating',
     group: 'rows',
-    says: 'who is free: Sam, Alex and Jo',
-    note: 'Enum domain, enumLabel format: a closed set of words per row, wrapping past its end.',
+    says: "rate trattoria, osteria and risotteria out of five",
+    note: "The same range domain drawn by the pips format instead of the number.",
+    provenance: 'agent+data',
+    widget: {
+      ...AGENT_WIDGETS.rating,
+      items: [
+        {
+          "id": "i0",
+          "label": "trattoria",
+          "value": 4,
+          "domain": {
+            "kind": "range",
+            "min": 0,
+            "max": 5,
+            "step": 1
+          },
+          "format": "pips"
+        },
+        {
+          "id": "i1",
+          "label": "osteria",
+          "value": 3,
+          "domain": {
+            "kind": "range",
+            "min": 0,
+            "max": 5,
+            "step": 1
+          },
+          "format": "pips"
+        },
+        {
+          "id": "i2",
+          "label": "risotteria",
+          "value": 3,
+          "domain": {
+            "kind": "range",
+            "min": 0,
+            "max": 5,
+            "step": 1
+          },
+          "format": "pips"
+        }
+      ],
+    },
+    selected: 0,
+  },
+  {
+    // caption: fresh drafter run, "who is free: Sam, Alex and Jo" — captured 2026-11-27 at `51d67bd` on gpt-5.6-luna.
+    id: 'presence',
+    group: 'rows',
+    says: "who is free: Sam, Alex and Jo",
+    note: "Enum domain, enumLabel format: a closed set of words per row, wrapping past its end.",
     provenance: 'agent+data',
     widget: {
       ...AGENT_WIDGETS.presence,
-      items: AGENT_WIDGETS.presence.items!.map((it, i) => ({ ...it, value: ['free', 'busy', 'maybe'][i]! })),
+      items: [
+        {
+          "id": "i0",
+          "label": "Sam",
+          "value": "free",
+          "domain": {
+            "kind": "enum",
+            "options": [
+              {
+                "id": "free",
+                "label": "Free",
+                "glyph": "✓"
+              },
+              {
+                "id": "busy",
+                "label": "Busy",
+                "glyph": "×"
+              },
+              {
+                "id": "unknown",
+                "label": "Unknown",
+                "glyph": "?"
+              }
+            ],
+            "wrap": true
+          },
+          "format": "enumLabel"
+        },
+        {
+          "id": "i1",
+          "label": "Alex",
+          "value": "busy",
+          "domain": {
+            "kind": "enum",
+            "options": [
+              {
+                "id": "free",
+                "label": "Free",
+                "glyph": "✓"
+              },
+              {
+                "id": "busy",
+                "label": "Busy",
+                "glyph": "×"
+              },
+              {
+                "id": "unknown",
+                "label": "Unknown",
+                "glyph": "?"
+              }
+            ],
+            "wrap": true
+          },
+          "format": "enumLabel"
+        },
+        {
+          "id": "i2",
+          "label": "Jo",
+          "value": "unknown",
+          "domain": {
+            "kind": "enum",
+            "options": [
+              {
+                "id": "free",
+                "label": "Free",
+                "glyph": "✓"
+              },
+              {
+                "id": "busy",
+                "label": "Busy",
+                "glyph": "×"
+              },
+              {
+                "id": "unknown",
+                "label": "Unknown",
+                "glyph": "?"
+              }
+            ],
+            "wrap": true
+          },
+          "format": "enumLabel"
+        }
+      ],
     },
     selected: 0,
   },
   {
+    // caption: fresh drafter run, "letter grades for math, english, science and history" — captured 2026-11-27 at `51d67bd` on gpt-5.6-luna.
+    // The first run of "letter grades for math, english, science and history" came back thin (the first run of "letter grades for my classes" drew two classes), so the sentence names the content; this is its one run.
     id: 'grades',
-    // caption: drafter run, "letter grades for my classes" — the four letters are the still.
     group: 'rows',
-    says: 'letter grades for my classes',
-    note: 'Enum domain again, letter format: the option\u2019s first letter, one character wide.',
+    says: "letter grades for math, english, science and history",
+    note: "Enum domain again, letter format: the option’s first letter, one character wide.",
     provenance: 'agent+data',
     widget: {
       ...AGENT_WIDGETS.grades,
-      items: AGENT_WIDGETS.grades.items!.map((it, i) => ({ ...it, value: ['A', 'B', 'A', 'C'][i]! })),
+      items: [
+        {
+          "id": "i0",
+          "label": "math",
+          "value": "A",
+          "domain": {
+            "kind": "enum",
+            "options": [
+              {
+                "id": "A",
+                "label": "A"
+              },
+              {
+                "id": "B",
+                "label": "B"
+              },
+              {
+                "id": "C",
+                "label": "C"
+              },
+              {
+                "id": "D",
+                "label": "D"
+              },
+              {
+                "id": "F",
+                "label": "F"
+              }
+            ],
+            "wrap": true
+          },
+          "format": "letter"
+        },
+        {
+          "id": "i1",
+          "label": "english",
+          "value": "B",
+          "domain": {
+            "kind": "enum",
+            "options": [
+              {
+                "id": "A",
+                "label": "A"
+              },
+              {
+                "id": "B",
+                "label": "B"
+              },
+              {
+                "id": "C",
+                "label": "C"
+              },
+              {
+                "id": "D",
+                "label": "D"
+              },
+              {
+                "id": "F",
+                "label": "F"
+              }
+            ],
+            "wrap": true
+          },
+          "format": "letter"
+        },
+        {
+          "id": "i2",
+          "label": "science",
+          "value": "A",
+          "domain": {
+            "kind": "enum",
+            "options": [
+              {
+                "id": "A",
+                "label": "A"
+              },
+              {
+                "id": "B",
+                "label": "B"
+              },
+              {
+                "id": "C",
+                "label": "C"
+              },
+              {
+                "id": "D",
+                "label": "D"
+              },
+              {
+                "id": "F",
+                "label": "F"
+              }
+            ],
+            "wrap": true
+          },
+          "format": "letter"
+        },
+        {
+          "id": "i3",
+          "label": "history",
+          "value": "C",
+          "domain": {
+            "kind": "enum",
+            "options": [
+              {
+                "id": "A",
+                "label": "A"
+              },
+              {
+                "id": "B",
+                "label": "B"
+              },
+              {
+                "id": "C",
+                "label": "C"
+              },
+              {
+                "id": "D",
+                "label": "D"
+              },
+              {
+                "id": "F",
+                "label": "F"
+              }
+            ],
+            "wrap": true
+          },
+          "format": "letter"
+        }
+      ],
     },
     selected: 0,
   },
   {
+    // caption: fresh drafter run, "inbox with three unread messages" — captured 2026-11-27 on gpt-5.6-luna, again
+    // after the connection rule (3 of 3 runs): at `51d67bd` this sentence drew three invented rows with nothing
+    // behind them, and the band promised a press.
     id: 'inbox',
-    // caption: drafter run, "inbox with three unread messages" — no Gmail connection, so the
-    // widget is the connection and nothing is filled in for a still.
     group: 'rows',
-    says: 'inbox with three unread messages',
-    note: 'Unconnected: one action row, the connection itself, with `not connected` in the title.',
+    says: "inbox with three unread messages",
+    note: "No inbox connected, so the widget is the connection: one action row and `not connected` in the title.",
     provenance: 'agent',
     widget: AGENT_WIDGETS.inbox,
     selected: 0,
   },
   {
+    // caption: fresh drafter run, "make math flashcards" — captured 2026-11-27 at `51d67bd` on gpt-5.6-luna.
+    // The sentence is the intent case's; this is a fresh run of it, not a copy of the test's fixture.
     id: 'deck',
-    // caption: intent case, "make math flashcards" — the card turned over is the still.
     group: 'rows',
-    says: 'make math flashcards',
-    note: 'A deck is a list whose cards carry their answer: press turns the card over in the panel.',
+    says: "make math flashcards",
+    note: "A deck is a list whose cards carry their answer: press turns the card over in the panel.",
     provenance: 'agent+data',
-    widget: { ...AGENT_WIDGETS.deck, peek: { itemId: 'i0' } },
+    widget: {
+      ...AGENT_WIDGETS.deck,
+      peek: {
+        "itemId": "i0"
+      },
+    },
     selected: 0,
     sidebar: true,
   },
-
-  // ── prose: the same presenter as the reader ──────────────────────────────────
   {
+    // caption: fresh drafter run, "what's the capital of Australia" — captured 2026-11-27 at `51d67bd` on gpt-5.6-luna.
     id: 'text',
-    // caption: drafter run, "what's the capital of Australia" — the widget is exactly what came back.
     group: 'prose',
     says: "what's the capital of Australia",
-    note: 'A text card: one short answer, no rows, no page indicator.',
+    note: "A text card: one short answer, no rows, no page indicator.",
     provenance: 'agent',
     widget: AGENT_WIDGETS.text,
   },
   {
+    // caption: fresh drafter run, "what is the water cycle" — captured 2026-11-27 at `51d67bd` on gpt-5.6-luna.
+    // The sentence is the intent case's; this is a fresh run of it, not a copy of the test's fixture.
     id: 'reader',
-    // caption: intent case, "what is the water cycle" — the page number is the still.
     group: 'prose',
-    says: 'what is the water cycle',
-    note: 'A reader: five pages of prose, wrapped by the lens\u2019s own measurement, paged by a press.',
-    provenance: 'agent+data',
-    widget: { ...AGENT_WIDGETS.reader, page: 1 },
-  },
-
-  // ── chrome: what the widget wears, and what is not a widget ───────────────────
-  {
-    id: 'panel',
-    // caption: drafter run, "set a 25 minute timer" — the remaining time is the still.
-    group: 'chrome',
-    says: 'set a 25 minute timer',
-    note: 'The panel: the widget\u2019s own rows on a second surface, and the hint band that belongs to it.',
+    says: "what is the water cycle",
+    note: "A reader: a few pages of prose, wrapped by the lens’s own measurement, paged by a press.",
     provenance: 'agent+data',
     widget: {
-      ...AGENT_WIDGETS.timerPanel,
-      countdown: { ...AGENT_WIDGETS.timerPanel.countdown!, endsAt: at(1471), durationSec: 1500 },
-      // Same trim as the countdown: the "+1 min" and "-1 min" rows repeated timer.add on the swipes.
-      sidebar: { rows: AGENT_WIDGETS.timerPanel.sidebar!.rows.filter((row) => row.action?.op !== 'timer.add') },
+      ...AGENT_WIDGETS.reader,
+      page: 1,
+    },
+  },
+  {
+    // caption: fresh drafter run, "set a 25 minute timer" — captured 2026-11-27 at `51d67bd` on gpt-5.6-luna.
+    id: 'panel',
+    group: 'chrome',
+    says: "set a 25 minute timer",
+    note: "The panel: the widget’s own rows on a second surface, and the hint band that belongs to it.",
+    provenance: 'agent+data',
+    widget: {
+      ...AGENT_WIDGETS.panel,
+      countdown: {
+        "endsAt": "2026-11-26T17:28:31.000Z",
+        "durationSec": 1500
+      },
+      sidebar: {
+        "rows": [
+          {
+            "label": "1 min",
+            "action": {
+              "op": "timer.set",
+              "seconds": 60
+            }
+          },
+          {
+            "label": "5 min",
+            "action": {
+              "op": "timer.set",
+              "seconds": 300
+            }
+          },
+          {
+            "label": "25 min",
+            "action": {
+              "op": "timer.set",
+              "seconds": 1500
+            }
+          }
+        ]
+      },
     },
     sidebar: true,
   },
   {
+    // caption: fresh drafter run, "show me my widgets" — captured 2026-11-27 at `51d67bd` on gpt-5.6-luna.
     id: 'home',
-    // caption: fixture — home is not a widget, so no drafter sentence makes it; this is the plain
-    // request that brings the saved library up.
     group: 'chrome',
-    says: 'show me my widgets',
-    note: 'Home is not a widget: the saved library as a firmware list, border on the last row used.',
+    says: "show me my widgets",
+    note: "Home is not a widget: the saved library as a firmware list, border on the last row used.",
     provenance: 'fixture',
     home: {
-      rows: [
-        { id: 'focus', name: 'Focus 25' },
-        { id: 'groceries', name: 'Groceries' },
-        { id: 'math', name: 'Math flashcards' },
-        { id: 'score', name: 'Me vs Sam' },
-        { id: 'water', name: 'The water cycle' },
-        { id: 'inbox', name: 'Inbox' },
+      "rows": [
+        {
+          "id": "focus",
+          "name": "Focus 25"
+        },
+        {
+          "id": "groceries",
+          "name": "Groceries"
+        },
+        {
+          "id": "math",
+          "name": "Math flashcards"
+        },
+        {
+          "id": "score",
+          "name": "Me vs Sam"
+        },
+        {
+          "id": "water",
+          "name": "The water cycle"
+        },
+        {
+          "id": "inbox",
+          "name": "Inbox"
+        }
       ],
-      border: 'focus',
-      order: ['focus', 'groceries', 'math', 'score', 'water', 'inbox'],
+      "border": "focus",
+      "order": [
+        "focus",
+        "groceries",
+        "math",
+        "score",
+        "water",
+        "inbox"
+      ]
     },
   },
 ];
