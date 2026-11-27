@@ -1,0 +1,1450 @@
+{
+  "sentenceFrames": [
+    "sentence-00.png",
+    "sentence-01.png",
+    "sentence-02.png",
+    "sentence-03.png",
+    "sentence-04.png",
+    "sentence-05.png",
+    "sentence-06.png",
+    "sentence-07.png",
+    "sentence-08.png",
+    "sentence-09.png",
+    "sentence-10.png",
+    "sentence-11.png",
+    "sentence-12.png",
+    "sentence-13.png",
+    "sentence-14.png",
+    "sentence-15.png",
+    "sentence-16.png",
+    "sentence-17.png",
+    "sentence-18.png",
+    "sentence-19.png",
+    "sentence-20.png",
+    "sentence-21.png",
+    "sentence-22.png",
+    "sentence-23.png",
+    "sentence-24.png",
+    "sentence-25.png",
+    "sentence-26.png",
+    "sentence-27.png",
+    "sentence-28.png",
+    "sentence-29.png",
+    "sentence-30.png",
+    "sentence-31.png",
+    "sentence-32.png",
+    "sentence-33.png",
+    "sentence-34.png",
+    "sentence-35.png",
+    "sentence-36.png",
+    "sentence-37.png",
+    "sentence-38.png",
+    "sentence-39.png",
+    "sentence-40.png",
+    "sentence-41.png",
+    "sentence-42.png"
+  ],
+  "refineFrames": [
+    "refine-00.png",
+    "refine-01.png",
+    "refine-02.png",
+    "refine-03.png",
+    "refine-04.png",
+    "refine-05.png",
+    "refine-06.png",
+    "refine-07.png",
+    "refine-08.png",
+    "refine-09.png",
+    "refine-10.png",
+    "refine-11.png",
+    "refine-12.png",
+    "refine-13.png",
+    "refine-14.png",
+    "refine-15.png",
+    "refine-16.png",
+    "refine-17.png",
+    "refine-18.png",
+    "refine-19.png",
+    "refine-20.png",
+    "refine-21.png",
+    "refine-22.png",
+    "refine-23.png"
+  ],
+  "create": "create-empty.png",
+  "draft": "draft.png",
+  "draftScrolled": "draft-scrolled.png",
+  "refined": "refined.png",
+  "library": "library.png",
+  "tiles": [
+    {
+      "id": "countdown",
+      "says": "ten minute timer",
+      "provenance": "agent+data",
+      "widget": {
+        "id": "ww-countdown",
+        "type": "countdown",
+        "title": "ten minute timer",
+        "countdown": {
+          "endsAt": "2026-11-26T17:12:47.000Z",
+          "durationSec": 600
+        },
+        "bindings": {
+          "press": {
+            "op": "timer.pause"
+          },
+          "swipeUp": {
+            "op": "timer.add",
+            "seconds": 60
+          },
+          "swipeDown": {
+            "op": "timer.add",
+            "seconds": -60
+          }
+        },
+        "sidebar": {
+          "rows": [
+            {
+              "label": "1 min",
+              "action": {
+                "op": "timer.set",
+                "seconds": 60
+              }
+            },
+            {
+              "label": "5 min",
+              "action": {
+                "op": "timer.set",
+                "seconds": 300
+              }
+            },
+            {
+              "label": "10 min",
+              "action": {
+                "op": "timer.set",
+                "seconds": 600
+              }
+            }
+          ]
+        },
+        "start": {
+          "countdown": {
+            "endsAt": "2026-11-27T17:42:56.228Z",
+            "durationSec": 600
+          }
+        }
+      }
+    },
+    {
+      "id": "clock",
+      "says": "what time is it",
+      "provenance": "agent",
+      "widget": {
+        "id": "ww-clock",
+        "type": "countdown",
+        "title": "what time is it",
+        "countdown": {
+          "mode": "clock"
+        },
+        "bindings": {},
+        "start": {
+          "countdown": {
+            "mode": "clock"
+          }
+        }
+      }
+    },
+    {
+      "id": "stopwatch",
+      "says": "start a stopwatch",
+      "provenance": "agent+data",
+      "widget": {
+        "id": "ww-stopwatch",
+        "type": "countdown",
+        "title": "stopwatch",
+        "countdown": {
+          "mode": "stopwatch",
+          "stopwatch": {
+            "since": "2026-11-26T17:02:36.580Z",
+            "elapsedMs": 0,
+            "laps": [
+              24500,
+              51900
+            ]
+          }
+        },
+        "bindings": {
+          "press": {
+            "op": "timer.toggle"
+          },
+          "swipeUp": {
+            "op": "timer.lap"
+          },
+          "swipeDown": {
+            "op": "page.prev"
+          },
+          "doublePress": {
+            "op": "timer.lap"
+          }
+        },
+        "start": {
+          "countdown": {
+            "mode": "stopwatch",
+            "stopwatch": {
+              "elapsedMs": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "checklist",
+      "says": "groceries: milk, eggs, bread and basil",
+      "provenance": "agent+data",
+      "widget": {
+        "id": "ww-checklist",
+        "type": "checklist",
+        "title": "groceries",
+        "items": [
+          {
+            "id": "i0",
+            "label": "milk",
+            "value": true,
+            "domain": {
+              "kind": "bool"
+            },
+            "done": true
+          },
+          {
+            "id": "i1",
+            "label": "eggs",
+            "value": true,
+            "domain": {
+              "kind": "bool"
+            },
+            "done": true
+          },
+          {
+            "id": "i2",
+            "label": "bread",
+            "value": false,
+            "domain": {
+              "kind": "bool"
+            },
+            "done": false
+          },
+          {
+            "id": "i3",
+            "label": "basil",
+            "value": false,
+            "domain": {
+              "kind": "bool"
+            },
+            "done": false
+          }
+        ],
+        "selected": 0,
+        "bindings": {
+          "press": {
+            "op": "item.toggle"
+          }
+        },
+        "start": {
+          "items": [
+            {
+              "id": "i0",
+              "label": "milk",
+              "value": false,
+              "domain": {
+                "kind": "bool"
+              },
+              "done": false
+            },
+            {
+              "id": "i1",
+              "label": "eggs",
+              "value": false,
+              "domain": {
+                "kind": "bool"
+              },
+              "done": false
+            },
+            {
+              "id": "i2",
+              "label": "bread",
+              "value": false,
+              "domain": {
+                "kind": "bool"
+              },
+              "done": false
+            },
+            {
+              "id": "i3",
+              "label": "basil",
+              "value": false,
+              "domain": {
+                "kind": "bool"
+              },
+              "done": false
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "selected": 2
+    },
+    {
+      "id": "packing",
+      "says": "packing list for a trip",
+      "provenance": "agent",
+      "widget": {
+        "id": "ww-packing",
+        "type": "checklist",
+        "title": "packing list for a trip",
+        "items": [
+          {
+            "id": "i0",
+            "label": "clothes",
+            "value": false,
+            "domain": {
+              "kind": "bool"
+            },
+            "done": false
+          },
+          {
+            "id": "i1",
+            "label": "toiletries",
+            "value": false,
+            "domain": {
+              "kind": "bool"
+            },
+            "done": false
+          },
+          {
+            "id": "i2",
+            "label": "phone and charger",
+            "value": false,
+            "domain": {
+              "kind": "bool"
+            },
+            "done": false
+          },
+          {
+            "id": "i3",
+            "label": "wallet and ID",
+            "value": false,
+            "domain": {
+              "kind": "bool"
+            },
+            "done": false
+          },
+          {
+            "id": "i4",
+            "label": "medications",
+            "value": false,
+            "domain": {
+              "kind": "bool"
+            },
+            "done": false
+          },
+          {
+            "id": "i5",
+            "label": "travel documents",
+            "value": false,
+            "domain": {
+              "kind": "bool"
+            },
+            "done": false
+          },
+          {
+            "id": "i6",
+            "label": "shoes",
+            "value": false,
+            "domain": {
+              "kind": "bool"
+            },
+            "done": false
+          },
+          {
+            "id": "i7",
+            "label": "sunglasses",
+            "value": false,
+            "domain": {
+              "kind": "bool"
+            },
+            "done": false
+          }
+        ],
+        "selected": 0,
+        "bindings": {
+          "press": {
+            "op": "item.toggle"
+          },
+          "swipeUp": {
+            "op": "item.toggle"
+          },
+          "swipeDown": {
+            "op": "item.toggle"
+          }
+        },
+        "start": {
+          "items": [
+            {
+              "id": "i0",
+              "label": "clothes",
+              "value": false,
+              "domain": {
+                "kind": "bool"
+              },
+              "done": false
+            },
+            {
+              "id": "i1",
+              "label": "toiletries",
+              "value": false,
+              "domain": {
+                "kind": "bool"
+              },
+              "done": false
+            },
+            {
+              "id": "i2",
+              "label": "phone and charger",
+              "value": false,
+              "domain": {
+                "kind": "bool"
+              },
+              "done": false
+            },
+            {
+              "id": "i3",
+              "label": "wallet and ID",
+              "value": false,
+              "domain": {
+                "kind": "bool"
+              },
+              "done": false
+            },
+            {
+              "id": "i4",
+              "label": "medications",
+              "value": false,
+              "domain": {
+                "kind": "bool"
+              },
+              "done": false
+            },
+            {
+              "id": "i5",
+              "label": "travel documents",
+              "value": false,
+              "domain": {
+                "kind": "bool"
+              },
+              "done": false
+            },
+            {
+              "id": "i6",
+              "label": "shoes",
+              "value": false,
+              "domain": {
+                "kind": "bool"
+              },
+              "done": false
+            },
+            {
+              "id": "i7",
+              "label": "sunglasses",
+              "value": false,
+              "domain": {
+                "kind": "bool"
+              },
+              "done": false
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "selected": 0
+    },
+    {
+      "id": "score",
+      "says": "keep score, me vs Sam",
+      "provenance": "agent+data",
+      "widget": {
+        "id": "ww-score",
+        "type": "list",
+        "title": "score, me vs sam",
+        "items": [
+          {
+            "id": "i0",
+            "label": "me",
+            "value": 3,
+            "format": "integer"
+          },
+          {
+            "id": "i1",
+            "label": "Sam",
+            "value": 2,
+            "format": "integer"
+          }
+        ],
+        "selected": 0,
+        "bindings": {
+          "press": {
+            "op": "item.add",
+            "delta": 1
+          },
+          "doublePress": {
+            "op": "item.add",
+            "delta": -1
+          }
+        },
+        "start": {
+          "items": [
+            {
+              "id": "i0",
+              "label": "me",
+              "value": 0,
+              "format": "integer"
+            },
+            {
+              "id": "i1",
+              "label": "Sam",
+              "value": 0,
+              "format": "integer"
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "selected": 0
+    },
+    {
+      "id": "rating",
+      "says": "rate trattoria, osteria and risotteria out of five",
+      "provenance": "agent+data",
+      "widget": {
+        "id": "ww-rating",
+        "type": "list",
+        "title": "rate trattoria, osteria and risotteria",
+        "items": [
+          {
+            "id": "i0",
+            "label": "trattoria",
+            "value": 4,
+            "domain": {
+              "kind": "range",
+              "min": 0,
+              "max": 5,
+              "step": 1
+            },
+            "format": "pips"
+          },
+          {
+            "id": "i1",
+            "label": "osteria",
+            "value": 3,
+            "domain": {
+              "kind": "range",
+              "min": 0,
+              "max": 5,
+              "step": 1
+            },
+            "format": "pips"
+          },
+          {
+            "id": "i2",
+            "label": "risotteria",
+            "value": 3,
+            "domain": {
+              "kind": "range",
+              "min": 0,
+              "max": 5,
+              "step": 1
+            },
+            "format": "pips"
+          }
+        ],
+        "selected": 0,
+        "bindings": {
+          "press": {
+            "op": "value.next"
+          },
+          "doublePress": {
+            "op": "item.add",
+            "delta": -1
+          },
+          "swipeUp": {
+            "op": "value.next"
+          },
+          "swipeDown": {
+            "op": "value.prev"
+          }
+        },
+        "start": {
+          "items": [
+            {
+              "id": "i0",
+              "label": "trattoria",
+              "value": 0,
+              "domain": {
+                "kind": "range",
+                "min": 0,
+                "max": 5,
+                "step": 1
+              },
+              "format": "pips"
+            },
+            {
+              "id": "i1",
+              "label": "osteria",
+              "value": 0,
+              "domain": {
+                "kind": "range",
+                "min": 0,
+                "max": 5,
+                "step": 1
+              },
+              "format": "pips"
+            },
+            {
+              "id": "i2",
+              "label": "risotteria",
+              "value": 0,
+              "domain": {
+                "kind": "range",
+                "min": 0,
+                "max": 5,
+                "step": 1
+              },
+              "format": "pips"
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "selected": 0
+    },
+    {
+      "id": "presence",
+      "says": "who is free: Sam, Alex and Jo",
+      "provenance": "agent+data",
+      "widget": {
+        "id": "ww-presence",
+        "type": "list",
+        "title": "who is free: sam, alex and jo",
+        "items": [
+          {
+            "id": "i0",
+            "label": "Sam",
+            "value": "free",
+            "domain": {
+              "kind": "enum",
+              "options": [
+                {
+                  "id": "free",
+                  "label": "Free",
+                  "glyph": "✓"
+                },
+                {
+                  "id": "busy",
+                  "label": "Busy",
+                  "glyph": "×"
+                },
+                {
+                  "id": "unknown",
+                  "label": "Unknown",
+                  "glyph": "?"
+                }
+              ],
+              "wrap": true
+            },
+            "format": "enumLabel"
+          },
+          {
+            "id": "i1",
+            "label": "Alex",
+            "value": "busy",
+            "domain": {
+              "kind": "enum",
+              "options": [
+                {
+                  "id": "free",
+                  "label": "Free",
+                  "glyph": "✓"
+                },
+                {
+                  "id": "busy",
+                  "label": "Busy",
+                  "glyph": "×"
+                },
+                {
+                  "id": "unknown",
+                  "label": "Unknown",
+                  "glyph": "?"
+                }
+              ],
+              "wrap": true
+            },
+            "format": "enumLabel"
+          },
+          {
+            "id": "i2",
+            "label": "Jo",
+            "value": "unknown",
+            "domain": {
+              "kind": "enum",
+              "options": [
+                {
+                  "id": "free",
+                  "label": "Free",
+                  "glyph": "✓"
+                },
+                {
+                  "id": "busy",
+                  "label": "Busy",
+                  "glyph": "×"
+                },
+                {
+                  "id": "unknown",
+                  "label": "Unknown",
+                  "glyph": "?"
+                }
+              ],
+              "wrap": true
+            },
+            "format": "enumLabel"
+          }
+        ],
+        "selected": 0,
+        "bindings": {
+          "press": {
+            "op": "value.next"
+          },
+          "doublePress": {
+            "op": "value.prev"
+          },
+          "swipeUp": {
+            "op": "value.next"
+          },
+          "swipeDown": {
+            "op": "value.prev"
+          }
+        },
+        "start": {
+          "items": [
+            {
+              "id": "i0",
+              "label": "Sam",
+              "value": "unknown",
+              "domain": {
+                "kind": "enum",
+                "options": [
+                  {
+                    "id": "free",
+                    "label": "Free",
+                    "glyph": "✓"
+                  },
+                  {
+                    "id": "busy",
+                    "label": "Busy",
+                    "glyph": "×"
+                  },
+                  {
+                    "id": "unknown",
+                    "label": "Unknown",
+                    "glyph": "?"
+                  }
+                ],
+                "wrap": true
+              },
+              "format": "enumLabel"
+            },
+            {
+              "id": "i1",
+              "label": "Alex",
+              "value": "unknown",
+              "domain": {
+                "kind": "enum",
+                "options": [
+                  {
+                    "id": "free",
+                    "label": "Free",
+                    "glyph": "✓"
+                  },
+                  {
+                    "id": "busy",
+                    "label": "Busy",
+                    "glyph": "×"
+                  },
+                  {
+                    "id": "unknown",
+                    "label": "Unknown",
+                    "glyph": "?"
+                  }
+                ],
+                "wrap": true
+              },
+              "format": "enumLabel"
+            },
+            {
+              "id": "i2",
+              "label": "Jo",
+              "value": "unknown",
+              "domain": {
+                "kind": "enum",
+                "options": [
+                  {
+                    "id": "free",
+                    "label": "Free",
+                    "glyph": "✓"
+                  },
+                  {
+                    "id": "busy",
+                    "label": "Busy",
+                    "glyph": "×"
+                  },
+                  {
+                    "id": "unknown",
+                    "label": "Unknown",
+                    "glyph": "?"
+                  }
+                ],
+                "wrap": true
+              },
+              "format": "enumLabel"
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "selected": 0
+    },
+    {
+      "id": "grades",
+      "says": "letter grades for math, english, science and history",
+      "provenance": "agent+data",
+      "widget": {
+        "id": "ww-grades",
+        "type": "list",
+        "title": "letter grades",
+        "items": [
+          {
+            "id": "i0",
+            "label": "math",
+            "value": "A",
+            "domain": {
+              "kind": "enum",
+              "options": [
+                {
+                  "id": "A",
+                  "label": "A"
+                },
+                {
+                  "id": "B",
+                  "label": "B"
+                },
+                {
+                  "id": "C",
+                  "label": "C"
+                },
+                {
+                  "id": "D",
+                  "label": "D"
+                },
+                {
+                  "id": "F",
+                  "label": "F"
+                }
+              ],
+              "wrap": true
+            },
+            "format": "letter"
+          },
+          {
+            "id": "i1",
+            "label": "english",
+            "value": "B",
+            "domain": {
+              "kind": "enum",
+              "options": [
+                {
+                  "id": "A",
+                  "label": "A"
+                },
+                {
+                  "id": "B",
+                  "label": "B"
+                },
+                {
+                  "id": "C",
+                  "label": "C"
+                },
+                {
+                  "id": "D",
+                  "label": "D"
+                },
+                {
+                  "id": "F",
+                  "label": "F"
+                }
+              ],
+              "wrap": true
+            },
+            "format": "letter"
+          },
+          {
+            "id": "i2",
+            "label": "science",
+            "value": "A",
+            "domain": {
+              "kind": "enum",
+              "options": [
+                {
+                  "id": "A",
+                  "label": "A"
+                },
+                {
+                  "id": "B",
+                  "label": "B"
+                },
+                {
+                  "id": "C",
+                  "label": "C"
+                },
+                {
+                  "id": "D",
+                  "label": "D"
+                },
+                {
+                  "id": "F",
+                  "label": "F"
+                }
+              ],
+              "wrap": true
+            },
+            "format": "letter"
+          },
+          {
+            "id": "i3",
+            "label": "history",
+            "value": "C",
+            "domain": {
+              "kind": "enum",
+              "options": [
+                {
+                  "id": "A",
+                  "label": "A"
+                },
+                {
+                  "id": "B",
+                  "label": "B"
+                },
+                {
+                  "id": "C",
+                  "label": "C"
+                },
+                {
+                  "id": "D",
+                  "label": "D"
+                },
+                {
+                  "id": "F",
+                  "label": "F"
+                }
+              ],
+              "wrap": true
+            },
+            "format": "letter"
+          }
+        ],
+        "selected": 0,
+        "bindings": {
+          "press": {
+            "op": "value.next"
+          },
+          "doublePress": {
+            "op": "value.prev"
+          },
+          "swipeUp": {
+            "op": "value.prev"
+          },
+          "swipeDown": {
+            "op": "value.next"
+          }
+        },
+        "start": {
+          "items": [
+            {
+              "id": "i0",
+              "label": "math",
+              "value": "A",
+              "domain": {
+                "kind": "enum",
+                "options": [
+                  {
+                    "id": "A",
+                    "label": "A"
+                  },
+                  {
+                    "id": "B",
+                    "label": "B"
+                  },
+                  {
+                    "id": "C",
+                    "label": "C"
+                  },
+                  {
+                    "id": "D",
+                    "label": "D"
+                  },
+                  {
+                    "id": "F",
+                    "label": "F"
+                  }
+                ],
+                "wrap": true
+              },
+              "format": "letter"
+            },
+            {
+              "id": "i1",
+              "label": "english",
+              "value": "A",
+              "domain": {
+                "kind": "enum",
+                "options": [
+                  {
+                    "id": "A",
+                    "label": "A"
+                  },
+                  {
+                    "id": "B",
+                    "label": "B"
+                  },
+                  {
+                    "id": "C",
+                    "label": "C"
+                  },
+                  {
+                    "id": "D",
+                    "label": "D"
+                  },
+                  {
+                    "id": "F",
+                    "label": "F"
+                  }
+                ],
+                "wrap": true
+              },
+              "format": "letter"
+            },
+            {
+              "id": "i2",
+              "label": "science",
+              "value": "A",
+              "domain": {
+                "kind": "enum",
+                "options": [
+                  {
+                    "id": "A",
+                    "label": "A"
+                  },
+                  {
+                    "id": "B",
+                    "label": "B"
+                  },
+                  {
+                    "id": "C",
+                    "label": "C"
+                  },
+                  {
+                    "id": "D",
+                    "label": "D"
+                  },
+                  {
+                    "id": "F",
+                    "label": "F"
+                  }
+                ],
+                "wrap": true
+              },
+              "format": "letter"
+            },
+            {
+              "id": "i3",
+              "label": "history",
+              "value": "A",
+              "domain": {
+                "kind": "enum",
+                "options": [
+                  {
+                    "id": "A",
+                    "label": "A"
+                  },
+                  {
+                    "id": "B",
+                    "label": "B"
+                  },
+                  {
+                    "id": "C",
+                    "label": "C"
+                  },
+                  {
+                    "id": "D",
+                    "label": "D"
+                  },
+                  {
+                    "id": "F",
+                    "label": "F"
+                  }
+                ],
+                "wrap": true
+              },
+              "format": "letter"
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "selected": 0
+    },
+    {
+      "id": "inbox",
+      "says": "inbox with three unread messages",
+      "provenance": "agent",
+      "widget": {
+        "id": "ww-inbox",
+        "type": "list",
+        "title": "inbox with three unread messages",
+        "items": [
+          {
+            "id": "i0",
+            "label": "Unread message 1"
+          },
+          {
+            "id": "i1",
+            "label": "Unread message 2"
+          },
+          {
+            "id": "i2",
+            "label": "Unread message 3"
+          }
+        ],
+        "selected": 0,
+        "bindings": {
+          "press": {
+            "op": "item.open"
+          }
+        },
+        "start": {
+          "items": [
+            {
+              "id": "i0",
+              "label": "Unread message 1"
+            },
+            {
+              "id": "i1",
+              "label": "Unread message 2"
+            },
+            {
+              "id": "i2",
+              "label": "Unread message 3"
+            }
+          ],
+          "selected": 0
+        }
+      },
+      "selected": 1
+    },
+    {
+      "id": "deck",
+      "says": "make math flashcards",
+      "provenance": "agent+data",
+      "widget": {
+        "id": "ww-deck",
+        "type": "list",
+        "title": "math flashcards",
+        "items": [
+          {
+            "id": "i0",
+            "label": "7 + 8 = ?",
+            "open": {
+              "body": "15",
+              "target": "sidebar"
+            }
+          },
+          {
+            "id": "i1",
+            "label": "9 × 6 = ?",
+            "open": {
+              "body": "54",
+              "target": "sidebar"
+            }
+          },
+          {
+            "id": "i2",
+            "label": "45 ÷ 5 = ?",
+            "open": {
+              "body": "9",
+              "target": "sidebar"
+            }
+          },
+          {
+            "id": "i3",
+            "label": "12² = ?",
+            "open": {
+              "body": "144",
+              "target": "sidebar"
+            }
+          },
+          {
+            "id": "i4",
+            "label": "⅔ of 18 = ?",
+            "open": {
+              "body": "12",
+              "target": "sidebar"
+            }
+          },
+          {
+            "id": "i5",
+            "label": "25% of 80 = ?",
+            "open": {
+              "body": "20",
+              "target": "sidebar"
+            }
+          }
+        ],
+        "selected": 0,
+        "bindings": {
+          "press": {
+            "op": "view.open"
+          },
+          "swipeUp": {
+            "op": "page.next"
+          },
+          "swipeDown": {
+            "op": "page.prev"
+          }
+        },
+        "sidebar": {
+          "rows": [
+            {
+              "label": "show answer",
+              "open": {
+                "body": "Select a card to reveal its answer.",
+                "target": "sidebar"
+              }
+            }
+          ]
+        },
+        "start": {
+          "items": [
+            {
+              "id": "i0",
+              "label": "7 + 8 = ?",
+              "open": {
+                "body": "15",
+                "target": "sidebar"
+              }
+            },
+            {
+              "id": "i1",
+              "label": "9 × 6 = ?",
+              "open": {
+                "body": "54",
+                "target": "sidebar"
+              }
+            },
+            {
+              "id": "i2",
+              "label": "45 ÷ 5 = ?",
+              "open": {
+                "body": "9",
+                "target": "sidebar"
+              }
+            },
+            {
+              "id": "i3",
+              "label": "12² = ?",
+              "open": {
+                "body": "144",
+                "target": "sidebar"
+              }
+            },
+            {
+              "id": "i4",
+              "label": "⅔ of 18 = ?",
+              "open": {
+                "body": "12",
+                "target": "sidebar"
+              }
+            },
+            {
+              "id": "i5",
+              "label": "25% of 80 = ?",
+              "open": {
+                "body": "20",
+                "target": "sidebar"
+              }
+            }
+          ],
+          "selected": 0
+        },
+        "peek": {
+          "itemId": "i0"
+        }
+      },
+      "selected": 0,
+      "sidebar": true
+    },
+    {
+      "id": "text",
+      "says": "what's the capital of Australia",
+      "provenance": "agent",
+      "widget": {
+        "id": "ww-text",
+        "type": "text",
+        "title": "capital of australia",
+        "body": "Canberra",
+        "bindings": {},
+        "start": {}
+      }
+    },
+    {
+      "id": "reader",
+      "says": "what is the water cycle",
+      "provenance": "agent+data",
+      "widget": {
+        "id": "ww-reader",
+        "type": "reader",
+        "title": "water cycle",
+        "pages": [
+          "The water cycle is the continuous movement of water between Earth’s surface, the atmosphere, and underground.",
+          "Heat from the Sun causes evaporation from oceans, lakes, and soil. Plants add water vapor through transpiration.",
+          "As moist air rises and cools, condensation forms clouds. When droplets or ice crystals grow heavy, precipitation falls as rain, snow, sleet, or hail.",
+          "Water collects in rivers, lakes, glaciers, and oceans. Some soaks into the ground as groundwater, and the cycle begins again."
+        ],
+        "page": 1,
+        "bindings": {
+          "press": {
+            "op": "page.next"
+          },
+          "swipeDown": {
+            "op": "page.prev"
+          },
+          "swipeUp": {
+            "op": "page.next"
+          },
+          "doublePress": {
+            "op": "page.prev"
+          }
+        },
+        "start": {
+          "page": 0
+        }
+      }
+    },
+    {
+      "id": "panel",
+      "says": "set a 25 minute timer",
+      "provenance": "agent+data",
+      "widget": {
+        "id": "ww-panel",
+        "type": "countdown",
+        "title": "25 minute timer",
+        "countdown": {
+          "endsAt": "2026-11-26T17:28:31.000Z",
+          "durationSec": 1500
+        },
+        "bindings": {
+          "press": {
+            "op": "timer.pause"
+          },
+          "swipeUp": {
+            "op": "timer.add",
+            "seconds": 60
+          },
+          "swipeDown": {
+            "op": "timer.add",
+            "seconds": -60
+          }
+        },
+        "sidebar": {
+          "rows": [
+            {
+              "label": "1 min",
+              "action": {
+                "op": "timer.set",
+                "seconds": 60
+              }
+            },
+            {
+              "label": "5 min",
+              "action": {
+                "op": "timer.set",
+                "seconds": 300
+              }
+            },
+            {
+              "label": "25 min",
+              "action": {
+                "op": "timer.set",
+                "seconds": 1500
+              }
+            }
+          ]
+        },
+        "start": {
+          "countdown": {
+            "endsAt": "2026-11-27T17:58:35.379Z",
+            "durationSec": 1500
+          }
+        }
+      },
+      "sidebar": true
+    },
+    {
+      "id": "home",
+      "says": "show me my widgets",
+      "provenance": "fixture",
+      "home": {
+        "rows": [
+          {
+            "id": "focus",
+            "name": "Focus 25"
+          },
+          {
+            "id": "groceries",
+            "name": "Groceries"
+          },
+          {
+            "id": "math",
+            "name": "Math flashcards"
+          },
+          {
+            "id": "score",
+            "name": "Me vs Sam"
+          },
+          {
+            "id": "water",
+            "name": "The water cycle"
+          },
+          {
+            "id": "inbox",
+            "name": "Inbox"
+          }
+        ],
+        "border": "focus",
+        "order": [
+          "focus",
+          "groceries",
+          "math",
+          "score",
+          "water",
+          "inbox"
+        ]
+      }
+    }
+  ]
+}

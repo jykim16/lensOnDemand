@@ -26,11 +26,16 @@
     "agent:intent": "node scripts/agent-intent.mjs",
     "site:wall": "tsx scripts/site-wall/index.ts",
     "site:wall:check": "node scripts/site-wall/shots.mjs",
-    "wall:recapture": "WALL_RECAPTURE=1 vitest run apps/backend/test/wall-recapture.test.ts"
+    "wall:recapture": "WALL_RECAPTURE=1 vitest run apps/backend/test/wall-recapture.test.ts",
+    "demo:film": "tsx scripts/demo-film/index.ts",
+    "demo:film:capture": "tsx scripts/demo-film/index.ts --capture",
+    "demo:film:frames": "tsx scripts/demo-film/index.ts --frames",
+    "demo:film:sheet": "tsx scripts/demo-film/index.ts --sheet"
   },
   "devDependencies": {
     "@lod/widget-spec": "workspace:*",
     "@types/node": "26.6.7",
+    "esbuild": "0.28.2",
     "tsx": "^4.23.15",
     "typescript": "6.0.3",
     "vitest": "5.1.1"
