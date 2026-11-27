@@ -20,13 +20,16 @@
     "demo": "node scripts/demo/run.mjs",
     "token": "node scripts/dev-token.mjs",
     "build": "pnpm -r --workspace-concurrency=1 build",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm -r typecheck && tsc -p scripts/site-wall",
     "test": "vitest run",
     "deploy": "pnpm build && pnpm --filter @lod/backend run deploy",
-    "agent:intent": "node scripts/agent-intent.mjs"
+    "agent:intent": "node scripts/agent-intent.mjs",
+    "site:wall": "tsx scripts/site-wall/index.ts"
   },
   "devDependencies": {
+    "@lod/widget-spec": "workspace:*",
     "@types/node": "26.6.7",
+    "tsx": "^4.23.15",
     "typescript": "6.0.3",
     "vitest": "5.1.1"
   }

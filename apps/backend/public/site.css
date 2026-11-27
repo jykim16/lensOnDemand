@@ -46,8 +46,6 @@ h2 { margin: 0 0 16px; font-size: 13px; line-height: 18px; font-weight: 600; tex
   background: var(--lens-4); color: #000; font: 600 17px/1 var(--font); text-decoration: none;
 }
 .button:hover { box-shadow: 0 0 28px -6px var(--lens-glow), 0 0 28px -6px var(--lens-4); }
-.button.quiet { background: transparent; color: var(--lens-4); box-shadow: inset 0 0 0 1px var(--lens-line); }
-.button.quiet:hover { box-shadow: inset 0 0 0 1px var(--lens-4); }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; }
 
 .hero { display: grid; gap: 40px; align-items: center; }
@@ -92,6 +90,25 @@ section { margin-top: 56px; }
 .says q::before, .says q::after { color: var(--lens-2); }
 .says small { display: block; margin-top: 4px; font-size: 15px; color: var(--lens-2); }
 
+/* The wall: every tile is a lens page at the page's own 576-unit scale. Nothing in
+   this block draws a band, a row or a value — `pnpm site:wall` emits those from the
+   renderer's containers, so a tile is the screen the firmware would draw. */
+.wall-note { margin: 0; font-size: 15px; color: var(--lens-2); }
+.wall { display: grid; gap: 32px; margin-top: 20px; }
+.tile { margin: 0; }
+.tile .band.body { padding-top: 0; }
+.tile .rows, .tile .lines { position: absolute; left: 0; right: 0; }
+.tile .row { height: calc(40 * var(--u)); }
+.tile .line { height: calc(27 * var(--u)); padding: 0 calc(4 * var(--u)); white-space: pre; color: var(--lens-3); }
+.tile .fig { position: absolute; display: block; }
+.tile .band.hint .gutter::before { content: none; }
+.tile .band.hint .gutter { margin-left: auto; }
+.tile figcaption { margin-top: 12px; font-size: 15px; line-height: 1.45; color: var(--lens-2); }
+.tile figcaption q { quotes: "\201C" "\201D"; color: var(--lens-3); }
+.tile figcaption q::before, .tile figcaption q::after { color: var(--lens-2); }
+.tile figcaption .label { color: var(--lens-3); }
+.tile figcaption small { display: block; margin-top: 2px; }
+
 .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 24px; counter-reset: step; }
 .steps li { counter-increment: step; padding-left: 44px; position: relative; }
 .steps li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 15px; font-weight: 600; color: var(--lens-4); box-shadow: inset 0 0 0 1px var(--lens-2); }
@@ -112,6 +129,7 @@ footer { margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--lens-l
   .lede { font-size: 21px; }
   .hero { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 56px; }
   .says { grid-template-columns: repeat(3, 1fr); }
+  .wall { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; }
   .steps { grid-template-columns: repeat(3, 1fr); }
   .result .wrap { align-items: stretch; }
   .result main, .result .masthead { align-items: center; justify-content: center; text-align: center; }
