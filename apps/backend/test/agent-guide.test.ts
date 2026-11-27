@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { AgentWidgetSchema, AGENT_FORMATS, FORMATS, SIDEBAR_SELECT_FIELDS, toWidget, type AgentWidget } from '@lod/widget-spec';
+import {
+  AgentWidgetSchema, AGENT_FORMATS, FORMATS, SIDEBAR_SELECT_FIELDS, glyphFor, HINT_SEPARATOR, hintText, toWidget,
+  withDefaults, type AgentWidget,
+} from '@lod/widget-spec';
 import tasks from '@lod/plugin-tasks';
 import { buildAgent } from '../src/agent.js';
 
@@ -144,6 +147,40 @@ const CAPABILITIES: Capability[] = [
       source: { plugin: 'gmail', tool: 'search', argsJson: '{"query":"is:unread","max":1}', ttlSec: 60 },
     }),
   },
+  {
+    name: 'a row’s gesture follows its cell’s domain',
+    says: [
+      'A row\'s gesture follows its', 'cell\'s domain: a range cell binds {op:"item.add",delta}',
+      'a bool cell', '{op:"item.toggle"}, and an enum cell {op:"value.next"} and {op:"value.prev"}',
+      'item.add on a row with nothing to', 'count advertises an increment the row cannot do, and the hint band is the only instruction the wearer gets',
+    ],
+    accepts: () => ACCEPTED({
+      items: [
+        row({ label: 'sam', value: 'free', domain: domain({ kind: 'enum', options: [{ id: 'free', label: 'free', glyph: null }] }) }),
+        row({ label: 'alex', value: 3, domain: domain({ kind: 'range', min: 0, max: 9, step: 1 }) }),
+      ],
+      bindings: [
+        { gesture: 'press', action: { op: 'value.next' } },
+        { gesture: 'doublePress', action: { op: 'value.prev' } },
+      ],
+    }) && ACCEPTED({
+      items: [row({ label: 'priya', value: 3, domain: domain({ kind: 'range', min: 0, max: 9, step: 1 }) })],
+      bindings: [
+        { gesture: 'press', action: { op: 'item.add', delta: 1 } },
+        { gesture: 'doublePress', action: { op: 'item.add', delta: -1 } },
+      ],
+    }),
+  },
+  {
+    name: 'a widget’s name is the wearer’s own words, in lowercase',
+    says: [
+      "A widget's name is the wearer's own words for the thing, in lowercase: never Title Case, capitalising only a",
+      'proper noun (Sam, Australia, a place or a brand)',
+      '"keep score, me vs Sam" names the widget "score, me vs sam"',
+      'while a card about Canberra may name it "capital of australia"',
+    ],
+    accepts: () => ACCEPTED({ type: 'text', title: 'capital of australia', body: 'Canberra' }),
+  },
 ];
 
 describe('every capability the prompt teaches is one the schema accepts', () => {
@@ -175,5 +212,82 @@ describe('every capability the prompt teaches is one the schema accepts', () => 
 
   it('still retires the counter as an authored type', () => {
     expect(instructions).toContain('Never author a counter widget');
+  });
+});
+
+/**
+ * A gesture's verb and the row it acts on are one thing: the hint band reads the binding
+ * (hintVerb) while the row is what the domain makes it, so item.add over enum or bool cells
+ * advertises an increment the row cannot do. The wall's "who is free: Sam, Alex and Jo" tile is
+ * exactly that — enum cells under "tap +1 · 2× -1" — so the drafter's own schema refuses it and
+ * the model's retry has to bind the step the domain can actually make.
+ */
+describe('the drafter refuses a count on a row that holds no number', () => {
+  const options = [{ id: 'free', label: 'free', glyph: null }, { id: 'busy', label: 'busy', glyph: null }];
+  const count = [
+    { gesture: 'press', action: { op: 'item.add', delta: 1 } },
+    { gesture: 'doublePress', action: { op: 'item.add', delta: -1 } },
+  ];
+  /** The wall's tile, in the strict shape the model fills. */
+  const presence = (bindings: unknown[] = count) => ({
+    items: [
+      row({ label: 'sam', value: 'free', domain: domain({ kind: 'enum', options }), format: 'enumLabel' }),
+      row({ label: 'alex', value: 'free', domain: domain({ kind: 'enum', options }), format: 'enumLabel' }),
+      row({ label: 'jo', value: 'free', domain: domain({ kind: 'enum', options }), format: 'enumLabel' }),
+    ],
+    bindings,
+  });
+
+  it('refuses item.add over enum cells', () => {
+    expect(ACCEPTED(presence())).toBe(false);
+  });
+
+  it('refuses item.add over bool cells', () => {
+    expect(ACCEPTED({
+      type: 'checklist',
+      items: [row({ label: 'milk', value: false, domain: domain({ kind: 'bool' }), done: false })],
+      bindings: count,
+    })).toBe(false);
+  });
+
+  it('refuses counter.add over enum cells the same way', () => {
+    expect(ACCEPTED(presence([{ gesture: 'press', action: { op: 'counter.add', counterIndex: 0, delta: 1 } }]))).toBe(false);
+  });
+
+  it('keeps a scoreboard, whose rows are a range', () => {
+    expect(ACCEPTED({
+      items: [row({ label: 'me', value: 0, domain: domain({ kind: 'range', min: 0, max: 99, step: 1 }) })],
+      bindings: count,
+    })).toBe(true);
+  });
+
+  it('a cell list the model leaves unbound steps instead of counting', () => {
+    const widget = withDefaults(toWidget(output(presence([])), { id: 'w' }));
+    expect(hintText(widget)).toBe(`${glyphFor('press')} next${HINT_SEPARATOR}${glyphFor('doublePress')} back`);
+  });
+
+  it('keeps the enum list once it steps with value.next and value.prev, and the band says next and back', () => {
+    const widget = toWidget(output(presence([
+      { gesture: 'press', action: { op: 'value.next' } },
+      { gesture: 'doublePress', action: { op: 'value.prev' } },
+    ])), { id: 'w' });
+    expect(hintText(widget)).toBe(`${glyphFor('press')} next${HINT_SEPARATOR}${glyphFor('doublePress')} back`);
+  });
+});
+
+describe('the name rule and the binding rule are in the prompt', () => {
+  it('names a widget in the wearer’s lowercase words, with its worked example', () => {
+    expect(flat).toContain("A widget's name is the wearer's own words for the thing, in lowercase: never Title Case");
+    expect(flat).toContain('"keep score, me vs Sam" names the widget "score, me vs sam"');
+    expect(flat).toContain('while a card about Canberra may name it "capital of australia"');
+  });
+
+  it('binds a row’s gesture to its cell’s domain, and says why', () => {
+    expect(flat).toContain("A row's gesture follows its cell's domain: a range cell binds {op:\"item.add\",delta}");
+    expect(flat).toContain('a bool cell {op:"item.toggle"}');
+    expect(flat).toContain('and an enum cell {op:"value.next"} and {op:"value.prev"}');
+    expect(flat).toContain('item.add on a row with nothing to count advertises an increment the row cannot do');
+    expect(flat).toContain('the hint band is the only instruction the wearer gets');
+    expect(flat).not.toContain('Leave bindings empty to get the defaults');
   });
 });

@@ -303,8 +303,33 @@ function toSidebarRows(a: AgentSidebarRow[] | null, counterIds: string[], bare =
   return rows;
 }
 
+/**
+ * A row that holds no number does not take an increment. The hint band is the only instruction the
+ * wearer gets on glass, and `hintVerb` reads the binding rather than the row: item.add over an enum or
+ * a bool advertises "+1"/-1 on a row with nothing to count (the wall's "who is free" tile shipped as
+ * "tap +1 · 2× -1" over free/busy/maybe). value.next/value.prev is the same gesture the domain can
+ * actually make — next/back an enum, check/uncheck a bool, +/- step a range.
+ *
+ * Refused here, in the drafter's own schema, rather than in the runtime WidgetSchema: a draft's bindings
+ * are this prompt's claim about rows the same model wrote, while a hand-authored widget's are a person's
+ * own choice and stored widgets must keep answering exactly as they always have.
+ */
+function refuseCountWithoutNumber(a: AgentWidget): void {
+  const rows = a.items ?? [];
+  const kindOf = (it: AgentItem) => (it.done != null ? 'bool' : it.domain?.kind);
+  const cell = rows.find((it) => kindOf(it) === 'enum' || kindOf(it) === 'bool');
+  if (!cell) return;
+  const bad = a.bindings.find((b) => b.action.op === 'item.add' || b.action.op === 'counter.add');
+  if (!bad) return;
+  throw new Error(
+    `bindings.${bad.gesture} is ${bad.action.op} on "${cell.label}", a row that holds no number (${kindOf(cell)}): `
+    + 'a row\'s gesture follows its cell\'s domain, so bind value.next and value.prev, not an increment',
+  );
+}
+
 /** Convert the agent's strict output into a runtime widget and validate it. */
 export function toWidget(a: AgentWidget, opts: { id: string; now?: Date }): Widget {
+  refuseCountWithoutNumber(a);
   const now = opts.now ?? new Date();
   const counterIds = (a.counters ?? []).map((_, i) => `c${i}`);
   const bindings: Widget['bindings'] = {};
