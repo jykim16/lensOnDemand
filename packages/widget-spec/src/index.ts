@@ -2,6 +2,7 @@ export * from './schema.js';
 export * from './domains.js';
 export * from './formats.js';
 export * from './agent-schema.js';
+export * from './claims.js';
 export * from './defaults.js';
 export * from './render.js';
 export * from './home.js';

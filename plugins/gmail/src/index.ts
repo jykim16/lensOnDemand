@@ -51,7 +51,9 @@ export const gmail: PluginManifest = {
   tools: [
     defineTool({
       name: 'search',
-      description: "Search the mailbox with Gmail's own query syntax, e.g. 'from:priya invoice newer_than:30d'.",
+      description:
+        "Search the mailbox with Gmail's own query syntax, e.g. 'from:priya invoice newer_than:30d', "
+        + "or 'is:unread -from:me' for unread mail from other people.",
       input: z.object({ query: z.string(), max: z.number().int().min(1).max(10) }),
       readOnly: true,
       lens: {

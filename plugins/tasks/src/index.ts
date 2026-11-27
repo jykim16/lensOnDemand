@@ -10,7 +10,20 @@ import { defineTool, getJson, type PluginManifest } from '@lod/plugin-kit';
 const API = 'https://tasks.googleapis.com/tasks/v1';
 
 type TaskList = { id: string; title: string };
-type Task = { id: string; title: string; status: 'needsAction' | 'completed' };
+type Task = { id: string; title: string; status: 'needsAction' | 'completed'; due?: string };
+
+/**
+ * The end of the day `days` from today, UTC, which is the shape the Tasks API's dueMin/dueMax
+ * take. `Task.due` carries a date and no time, so a horizon at the end of a day never cuts a
+ * task that falls on the last day it names.
+ */
+function dueHorizon(days: number): string {
+  const d = new Date();
+  d.setUTCHours(0, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() + days);
+  d.setUTCHours(23, 59, 59, 999);
+  return d.toISOString();
+}
 
 export const tasks: PluginManifest = {
   name: 'tasks',
@@ -30,8 +43,14 @@ export const tasks: PluginManifest = {
     }),
     defineTool({
       name: 'list_tasks',
-      description: 'Tasks in one list, open ones first. Use the result as a checklist.',
-      input: z.object({ list: z.string().describe('task list id') }),
+      description:
+        'Tasks in one list, open ones first. Pass dueWithinDays to keep only tasks that fall due '
+        + 'within that many days from today (overdue ones included); leave it out for the whole list.',
+      input: z.object({
+        list: z.string().describe('task list id'),
+        dueWithinDays: z.number().int().min(1).max(365).optional()
+          .describe('keep only tasks due by the end of that many days from today; a task with no due date is not due'),
+      }),
       readOnly: true,
       lens: {
         widget: 'checklist',
@@ -42,13 +61,18 @@ export const tasks: PluginManifest = {
         ttlSec: 120,
         onToggle: (ref, done, src) => ({ tool: 'complete', args: { list: src.list, task: ref, done } }),
       },
-      async run({ list }, ctx) {
+      async run({ list, dueWithinDays }, ctx) {
+        const dueMax = dueWithinDays != null ? dueHorizon(dueWithinDays) : null;
+        const query = new URLSearchParams({ showCompleted: 'true', showHidden: 'true', maxResults: '100' });
+        if (dueMax) query.set('dueMax', dueMax);
         const r = await getJson<{ items?: Task[] }>(
-          ctx, `${API}/lists/${encodeURIComponent(list)}/tasks?showCompleted=true&showHidden=true&maxResults=100`,
+          ctx, `${API}/lists/${encodeURIComponent(list)}/tasks?${query}`,
         );
         return (r.items ?? [])
-          .filter((t) => t.title)
-          .map((t) => ({ id: t.id, list, title: t.title, done: t.status === 'completed' }))
+          // The API applies dueMax itself; the rows are held to it here too, so the argument is
+          // a filter this tool keeps rather than a request to a server that might not.
+          .filter((t) => t.title && (!dueMax || (!!t.due && t.due <= dueMax)))
+          .map((t) => ({ id: t.id, list, title: t.title, due: t.due ?? null, done: t.status === 'completed' }))
           .sort((a, b) => Number(a.done) - Number(b.done));
       },
     }),

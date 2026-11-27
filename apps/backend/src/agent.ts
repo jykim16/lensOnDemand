@@ -1,6 +1,6 @@
 import { Agent, OpenAIProvider, Runner, tool, type Model } from '@openai/agents';
 import {
-  AgentOutputSchema, LIMITS, toWidget, fillParams, fallbackWidget, withDefaults, connectWidget,
+  AgentOutputSchema, LIMITS, toWidget, fillParams, fallbackWidget, withDefaults, connectWidget, unbackedClaim,
   type AgentOutput, type SavedWidget, type Widget,
 } from '@lod/widget-spec';
 import type { PluginManifest, ToolContext } from '@lod/plugin-kit';
@@ -56,6 +56,13 @@ function guide(deps: AgentDeps): string {
     'A widget\'s name is the wearer\'s own words for the thing, in lowercase: never Title Case, capitalising only a',
     'proper noun (Sam, Australia, a place or a brand). "keep score, me vs Sam" names the widget "score, me vs sam",',
     'while a card about Canberra may name it "capital of australia".',
+    // A title is a claim about the fetch, and the live probes of Nov 27 shipped two overclaims:
+    // "my tasks due this week" over tasks.list_tasks called with {list} alone (nine unfiltered
+    // rows), and "emails waiting on a reply" over `in:anywhere -from:me`, which is "mail not from
+    // me". unbackedClaim() refuses both, so the line has to teach the args that back each claim.
+    'A widget\'s title states only what its source\'s arguments apply; never name a filter the tool call does not carry:',
+    '"my tasks due this week" is tasks.list_tasks with dueWithinDays, "waiting on a reply" is gmail.search with',
+    '"is:unread -from:me", and when the args cannot carry the filter the title drops it and names what the source reads.',
     'A countdown widget is the same figure in three modes, chosen by figureMode: "countdown" (the default:',
     'countdownSeconds left), "stopwatch" (time taken, no duration) and "clock" (the time of day). "What time is it"',
     'is a clock; "start a stopwatch" is a stopwatch.',
@@ -212,6 +219,18 @@ function withConnection(w: Widget, connected: string[]): Widget {
 const readable = (deps: AgentDeps) => deps.connected.map(({ manifest }) => manifest.name);
 
 /**
+ * The title is a claim about the fetch (claims.ts): "my tasks due this week" over a call that
+ * carries no due filter is the screen telling the wearer something the rows do not say. A draft
+ * that makes an unbacked claim is refused, so draftWithRetries asks again instead of publishing
+ * it. A connection draft is exempt: its one row is the press that connects, not data.
+ */
+function claimChecked(w: Widget): Widget {
+  const claim = w.dataState?.state === 'unconnected' ? null : unbackedClaim(w);
+  if (claim) throw new Error(claim);
+  return w;
+}
+
+/**
  * A narrow edit must not unlink a tool-backed widget: when the type is unchanged
  * and every row still carries a ref the original had, a dropped source is the
  * model forgetting to copy it, not the widget changing what it reads. A ref no
@@ -309,7 +328,7 @@ export async function requestWidget(
       };
     }
     if (!out.widget) throw new Error('agent returned no widget');
-    const widget = withConnection(withDefaults(readerPages(toWidget(out.widget, { id }))), readable(deps));
+    const widget = claimChecked(withConnection(withDefaults(readerPages(toWidget(out.widget, { id }))), readable(deps)));
     return { widget, triggers: cleanTriggers(out.triggers, widget.title), description, output: out };
   } catch (e) {
     return {
@@ -336,10 +355,10 @@ export async function refineWidget(
     const out = AgentOutputSchema.parse((await runAgent({ ...deps, current: original, refine: true }, instruction)).finalOutput);
     if (!out.widget) throw new Error(out.kind === 'saved' ? 'a refinement has to return the widget itself' : 'agent returned no widget');
     // The id stays the draft's own: the studio keys its preview, its test requests and its save on it.
-    const widget = withConnection(
+    const widget = claimChecked(withConnection(
       keepSource(original, withDefaults(readerPages(toWidget(out.widget, { id: original.id })))),
       readable(deps),
-    );
+    ));
     return { widget, triggers: cleanTriggers(out.triggers, widget.title), description: cleanDescription(out.description) };
   } catch (e) {
     return { widget: original, triggers: [], description: null, error: e instanceof Error ? e.message : String(e) };
