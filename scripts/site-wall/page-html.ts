@@ -86,7 +86,13 @@ function titleBand(content: string): string {
  */
 function hintBand(content: string, indicator: string): string {
   const line = indicator && content.endsWith(indicator) ? content.slice(0, -indicator.length) : content;
-  const pairs = line.split(HINT_SEPARATOR).map((pair) => pair.trim()).filter(Boolean).map((pair) => span(pair)).join('');
+  // One space per gap: the renderer's own string holds `hold` two spaces from `ask`, and a
+  // band reads as a verb and a word, not as a run of spaces the browser collapses anyway.
+  const pairs = line.split(HINT_SEPARATOR)
+    .map((pair) => pair.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .map((pair) => span(pair))
+    .join('');
   return `<div class="band hint">${pairs}${indicator ? span(indicator, 'gutter') : ''}</div>`;
 }
 
@@ -145,9 +151,11 @@ function bodyHtml(page: LensPage, selected: number, prose: boolean): string {
     // A prose container is one paragraph the firmware breaks at its own measured width.
     // The browser's font is wider than the glass's, so the page lets the paragraph wrap
     // here: the words are the renderer's, and a line that runs past its region is worse
-    // than a break one word earlier. Rows are the other case — they are laid out, not
-    // wrapped — and the text host marks its bordered row with a cursor glyph and no box,
-    // which the wall draws as the box so a press's target reads the same on every tile.
+    // than a break one word earlier. The reader tile is the one place the wall is not
+    // break-exact — holding pretext's breaks would cost about 4% of the type size, which
+    // the wall does not spend. Rows are the other case: they are laid out, not wrapped,
+    // and the text host marks its bordered row with a cursor glyph and no box, which the
+    // wall draws as the box so a press's target reads the same on every tile.
     const lines = prose
       ? box.content.split('\n').map((para) => `<div class="line prose">${esc(para)}</div>`).join('')
       : wrapLines(box.content, box.width - (box.paddingLength ?? 0))

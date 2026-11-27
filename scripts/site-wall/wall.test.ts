@@ -41,6 +41,12 @@ describe('landing page widget wall', () => {
     expect(block![1]).toContain('line cells');
   });
 
+  it('prints a hint pair with one space per gap', () => {
+    for (const hint of block![1]!.matchAll(/<div class="band hint">([\s\S]*?)<\/div>/g)) {
+      expect(hint[1], `"${hint[1]}" holds a gap open with spaces`).not.toMatch(/ {2,}/);
+    }
+  });
+
   it('drops a counter fixture rather than advertising a type the drafter cannot author', () => {
     const counter = { does: 'a counter', widget: { type: 'counter' } } as unknown as WallTile;
     expect(drawableTiles([counter]).tiles).toEqual([]);
