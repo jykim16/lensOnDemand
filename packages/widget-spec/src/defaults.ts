@@ -86,16 +86,26 @@ function mergeCounter(w: Widget): Widget['bindings'] {
  * one back. A row that opens a child view gets the drill-in pair instead: the
  * press pushes the prose and the double click pops it (widget-types.md §4.4), which
  * is what makes the two hosts one list with two things a click can do.
+ *
+ * A score is a number. A row holding a value is only a scoreboard when that value is
+ * one — a range, or a count written without a domain — because an enum's "busy" and a
+ * bool's check are cells, not counts: item.add over them advertises "+1" on a row with
+ * nothing to increment, and the hint band is the only instruction the wearer gets
+ * (the wall's "who is free" list read "tap +1 · 2× -1"). A cell list steps instead, and
+ * value.next is the one op every domain answers: next/back an enum, check/uncheck a bool.
  */
 function listDefaults(w: Widget): Widget['bindings'] {
-  const scored = !!w.items?.some((it) => it.value != null);
-  if (scored) {
+  const rows = w.items ?? [];
+  if (rows.some((it) => typeof it.value === 'number' || it.domain?.kind === 'range')) {
     return {
       press: { op: 'item.add', delta: 1 },
       doublePress: { op: 'item.add', delta: -1 },
     };
   }
-  if (w.items?.some((it) => it.open)) {
+  if (rows.some((it) => it.done != null || it.domain)) {
+    return { press: { op: 'value.next' }, doublePress: { op: 'value.prev' } };
+  }
+  if (rows.some((it) => it.open)) {
     return { press: { op: 'view.open' }, doublePress: { op: 'view.close' } };
   }
   return DEFAULT_BINDINGS.list;
