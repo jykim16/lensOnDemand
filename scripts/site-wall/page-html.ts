@@ -10,6 +10,7 @@ import {
   homePageIndicator,
   itemRow,
   pageIndicatorFor,
+  presenterOf,
   renderPage,
   view,
   wrapLines,
@@ -94,13 +95,38 @@ function rowHtml(label: string, selected: boolean): string {
   return `<div class="row${selected ? ' sel' : ''}">${span(label)}</div>`;
 }
 
+/**
+ * A text line's two cells, where the renderer holds one open with a run of spaces — the
+ * only padding a band or a row has. A line whose run is only leading padding (a centred
+ * figure line, the mark column on a checklist) is not a cell pair, and splitting it would
+ * move text the renderer keeps centred.
+ */
+function splitCells(line: string): [string, string] | null {
+  const gap = [...line.matchAll(/ {2,}/g)].at(-1);
+  if (!gap) return null;
+  const left = line.slice(0, gap.index).trimEnd();
+  const right = line.slice(gap.index + gap[0].length).trim();
+  return left && right ? [left, right] : null;
+}
+
+/** One text line, and whether it is the bordered row. */
+function lineHtml(line: string, bordered: boolean): string {
+  const content = bordered ? ` ${line.slice(CURSOR.length)}` : line;
+  const cells = splitCells(content);
+  const cls = `line${bordered ? ' sel' : ''}${cells ? ' cells' : ''}`;
+  // A cell pair is a layout, not a padded string: the page's font gives a space a
+  // different advance than the glass does, so reproducing the padding clips the value.
+  if (cells) return `<div class="${cls}">${span(cells[0])}${span(cells[1])}</div>`;
+  return `<div class="${cls}">${esc(content)}</div>`;
+}
+
 /** A container's rectangle, in the canvas units the page's `--u` already measures. */
 const rect = (x: number, y: number, width: number, height?: number): string =>
   `left:calc(${x} * var(--u));top:calc(${y - BANDS.body.y} * var(--u));width:calc(${width} * var(--u))`
   + (height == null ? '' : `;height:calc(${height} * var(--u))`);
 
 /** The body's containers, placed at the canvas coordinates the renderer gave them. */
-function bodyHtml(page: LensPage, selected: number): string {
+function bodyHtml(page: LensPage, selected: number, prose: boolean): string {
   const out: string[] = [];
   for (const list of page.listObject ?? []) {
     const labels = list.itemContainer.itemName;
@@ -110,18 +136,23 @@ function bodyHtml(page: LensPage, selected: number): string {
     // A rebuilt container puts its border on row 1, so the panel's bordered row is its top
     // one; the body's is the row the widget has selected.
     const rows = labels.map((label, i) => rowHtml(label, i === (panel ? 0 : selected))).join('');
-    out.push(`<div class="rows" style="${rect(list.xPosition, list.yPosition + centre, list.width)}">${rows}</div>`);
+    // A list container is its own height and clips what falls past it: a deck of six cards
+    // in a five-row container shows five, exactly as the firmware does.
+    out.push(`<div class="rows" style="${rect(list.xPosition, list.yPosition + centre, list.width, list.height)}">${rows}</div>`);
   }
   for (const box of page.textObject) {
     if (box.containerName !== 'body' && box.containerName !== 'sidebar') continue;
-    // Prose is one long paragraph in the container: the firmware wraps it at the width it
-    // has, so the page wraps it with the package's own rule rather than clipping it. The
-    // text host marks its bordered row with a cursor glyph and no box; the wall draws the
-    // row as the box instead, so a press's target reads the same on every tile.
-    const lines = wrapLines(box.content, box.width - (box.paddingLength ?? 0)).map((line) => {
-      const bordered = box.containerName === 'body' && line.startsWith(CURSOR);
-      return `<div class="line${bordered ? ' sel' : ''}">${esc(bordered ? ` ${line.slice(CURSOR.length)}` : line)}</div>`;
-    }).join('');
+    // A prose container is one paragraph the firmware breaks at its own measured width.
+    // The browser's font is wider than the glass's, so the page lets the paragraph wrap
+    // here: the words are the renderer's, and a line that runs past its region is worse
+    // than a break one word earlier. Rows are the other case — they are laid out, not
+    // wrapped — and the text host marks its bordered row with a cursor glyph and no box,
+    // which the wall draws as the box so a press's target reads the same on every tile.
+    const lines = prose
+      ? box.content.split('\n').map((para) => `<div class="line prose">${esc(para)}</div>`).join('')
+      : wrapLines(box.content, box.width - (box.paddingLength ?? 0))
+        .map((line) => lineHtml(line, box.containerName === 'body' && line.startsWith(CURSOR)))
+        .join('');
     out.push(`<div class="lines" style="${rect(box.xPosition, box.yPosition, box.width)}">${lines}</div>`);
   }
   for (const image of page.imageObject ?? []) {
@@ -146,8 +177,9 @@ export function tileHtml(tile: WallTile): string {
   const indicator = tile.home
     ? homePageIndicator(tile.home)
     : pageIndicatorFor(componentFor(tile.widget!), view(tile.widget!, now, 0), REGIONS.body);
+  const prose = !tile.home && presenterOf(tile.widget!.type) === 'prose' && !tile.widget!.child;
   const band = (name: string): string => page.textObject.find((box) => box.containerName === name)?.content ?? '';
-  const screen = `<div class="screen on">${titleBand(band('title'))}${bodyHtml(page, selected)}${hintBand(band('hint'), indicator)}</div>`;
+  const screen = `<div class="screen on">${titleBand(band('title'))}${bodyHtml(page, selected, prose)}${hintBand(band('hint'), indicator)}</div>`;
   return `<figure class="tile"><div class="lens">${screen}</div>${caption(tile)}</figure>`;
 }
 
