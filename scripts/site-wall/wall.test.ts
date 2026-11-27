@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { WidgetSchema, withDefaults } from '@lod/widget-spec';
 import { TILES } from '../../apps/backend/src/site/wall-fixtures.js';
 import { drawableTiles, wallHtml, type WallTile } from './page-html.js';
 import { HOME_LABEL, WALL_TILES, wallTiles } from './wall-tiles.js';
@@ -44,6 +45,24 @@ describe('landing page widget wall', () => {
   it('prints a hint pair with one space per gap', () => {
     for (const hint of block![1]!.matchAll(/<div class="band hint">([\s\S]*?)<\/div>/g)) {
       expect(hint[1], `"${hint[1]}" holds a gap open with spaces`).not.toMatch(/ {2,}/);
+    }
+  });
+
+  it('draws only legal widgets, through the schema the lens reads', () => {
+    for (const tile of TILES) {
+      if (!tile.widget) continue;
+      expect(() => withDefaults(WidgetSchema.parse(tile.widget)), tile.id).not.toThrow();
+    }
+  });
+
+  it('names every widget in the wearer\'s lowercase', () => {
+    for (const tile of TILES) {
+      const title = tile.widget?.title;
+      if (!title) continue;
+      const first = title.split(/[^A-Za-z]+/).filter(Boolean)[0] ?? '';
+      if (!/^[A-Z]/.test(first)) continue;
+      // A capital is allowed only where the caption itself names that word, such as a place.
+      expect(tile.says.includes(first), `"${title}" opens with "${first}", which its caption does not name`).toBe(true);
     }
   });
 

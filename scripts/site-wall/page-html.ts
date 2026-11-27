@@ -152,8 +152,9 @@ function bodyHtml(page: LensPage, selected: number, prose: boolean): string {
     // The browser's font is wider than the glass's, so the page lets the paragraph wrap
     // here: the words are the renderer's, and a line that runs past its region is worse
     // than a break one word earlier. The reader tile is the one place the wall is not
-    // break-exact — holding pretext's breaks would cost about 4% of the type size, which
-    // the wall does not spend. Rows are the other case: they are laid out, not wrapped,
+    // break-exact — holding pretext's breaks would cost about 8% of the type size on the
+    // 2026-11-27 capture (widest line 546 px against a 505 px region), which the wall does
+    // not spend. Rows are the other case: they are laid out, not wrapped,
     // and the text host marks its bordered row with a cursor glyph and no box, which the
     // wall draws as the box so a press's target reads the same on every tile.
     const lines = prose
