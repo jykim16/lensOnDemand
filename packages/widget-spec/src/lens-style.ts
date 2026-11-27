@@ -148,6 +148,8 @@ export function hintVerb(action: Action, w?: Widget): string {
     case 'value.set': return 'set';
     case 'selection.move': return action.delta < 0 ? 'up' : 'down';
     case 'data.refresh': return 'refresh';
+    /** The unconnected widget's one press: it opens the connection its row names. */
+    case 'plugin.connect': return 'connect';
     case 'item.add': return action.delta < 0 ? String(action.delta) : `+${action.delta}`;
     case 'counter.add': {
       const base = action.delta < 0 ? String(action.delta) : `+${action.delta}`;

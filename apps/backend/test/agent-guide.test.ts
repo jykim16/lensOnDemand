@@ -172,6 +172,37 @@ const CAPABILITIES: Capability[] = [
     }),
   },
   {
+    name: 'a widget whose source is not connected draws the connection',
+    says: [
+      'A widget whose source you cannot read is a connection, not content.',
+      'author the connection instead',
+      'an action row labelled "connect gmail"',
+      'whose action is {op:"plugin.connect",plugin:"gmail"}, with press bound to that same action',
+      'Never invent rows to fill it: "Unread message 1" with nothing behind it is a lie that looks like data and',
+      'answers nothing, which is worse than an empty list',
+    ],
+    accepts: () => ACCEPTED({
+      items: [row({ label: 'connect gmail', action: { op: 'plugin.connect', plugin: 'gmail' } })],
+      bindings: [{ gesture: 'press', action: { op: 'plugin.connect', plugin: 'gmail' } }],
+      source: { plugin: 'gmail', tool: 'search', argsJson: '{"query":"is:unread"}', ttlSec: null },
+    }),
+  },
+  {
+    name: 'one gesture per action',
+    says: [
+      'One gesture per action: the press carries the widget\'s primary action, and a second gesture bound to the same',
+      'action is a wasted affordance',
+      'Bind doublePress only when it does something the press cannot',
+    ],
+    accepts: () => ACCEPTED({
+      items: [row({ label: 'Trattoria', value: 0, domain: domain({ kind: 'range', min: 0, max: 5, step: 1 }), format: 'pips' })],
+      bindings: [
+        { gesture: 'press', action: { op: 'item.add', delta: 1 } },
+        { gesture: 'doublePress', action: { op: 'item.add', delta: -1 } },
+      ],
+    }),
+  },
+  {
     name: 'a widget’s name is the wearer’s own words, in lowercase',
     says: [
       "A widget's name is the wearer's own words for the thing, in lowercase: never Title Case, capitalising only a",

@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import {
-  FIGURE_MODES, GESTURES, LIMITS, SIDEBAR_SELECT_FIELDS, WIDGET_TYPES, WidgetSchema,
+  FIGURE_MODES, GESTURES, LIMITS, SIDEBAR_SELECT_FIELDS, WIDGET_TYPES, WidgetSchema, connectLabel,
   type Action, type Domain, type Sidebar, type ViewRef, type Widget,
 } from './schema.js';
 import { createWidget } from './ops.js';
+import { withDefaults } from './defaults.js';
+import { hintVerb } from './lens-style.js';
 
 /**
  * The agent's outputType.
@@ -94,6 +96,9 @@ export const AgentActionSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('counter.undo') }),
   z.object({ op: z.enum(['page.next', 'page.prev']) }),
   z.object({ op: z.literal('data.refresh') }).describe('asks the widget’s source again: the refresh row of a sidebar'),
+  z.object({ op: z.literal('plugin.connect'), plugin: z.string() }).describe(
+    'opens a plugin’s connection: the one press of a widget whose source is not connected, never a read',
+  ),
   z.object({
     op: z.literal('plugin.call'),
     plugin: z.string(),
@@ -327,6 +332,47 @@ function refuseCountWithoutNumber(a: AgentWidget): void {
   );
 }
 
+/**
+ * Two actions are one action when their shapes match, whatever order their keys were written in.
+ */
+const canonical = (v: unknown): string =>
+  JSON.stringify(v, (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+      : value,
+  );
+
+/**
+ * One gesture per action (widget-types.md §4.3): the press carries the widget's primary action,
+ * and a second gesture bound to the same action is a wasted affordance — the band spends its
+ * width saying one thing twice and the wearer learns nothing. The wall shipped both halves of
+ * this: a packing tile whose press, swipe up and swipe down were all `item.toggle`, and a
+ * ratings tile with two ways to take a point off.
+ *
+ * Two gestures are the same affordance when they *say* the same thing, not only when their
+ * actions match: `item.add -1` and `value.prev` on a range row both take a point off, and the
+ * band prints `-1` over each. So a binding is dropped when either its action or the word the
+ * band would print for it (hintVerb) is already spoken for.
+ *
+ * Dropped here rather than refused, because the action is right and only the alias is not: the
+ * first gesture that can carry it keeps it, in the order a wearer finds them (press, double
+ * press, then the swipes), which is the order the band prefers a speaker in too.
+ */
+function oneGesturePerAction(bindings: Widget['bindings'], w: Widget): Widget['bindings'] {
+  const kept: Widget['bindings'] = {};
+  const seen = new Set<string>();
+  for (const gesture of GESTURES) {
+    const action = bindings[gesture];
+    if (!action) continue;
+    const key = `verb:${hintVerb(action, w)}`;
+    if (seen.has(key) || seen.has(`shape:${canonical(action)}`)) continue;
+    seen.add(key);
+    seen.add(`shape:${canonical(action)}`);
+    kept[gesture] = action;
+  }
+  return kept;
+}
+
 /** Convert the agent's strict output into a runtime widget and validate it. */
 export function toWidget(a: AgentWidget, opts: { id: string; now?: Date }): Widget {
   refuseCountWithoutNumber(a);
@@ -334,6 +380,8 @@ export function toWidget(a: AgentWidget, opts: { id: string; now?: Date }): Widg
   const counterIds = (a.counters ?? []).map((_, i) => `c${i}`);
   const bindings: Widget['bindings'] = {};
   for (const b of a.bindings) bindings[b.gesture] = toAction(b.action, counterIds);
+  /** The drafter's claim that its source is not connected: its rows are the connection. */
+  const connecting = (a.items ?? []).find((it) => it.action?.op === 'plugin.connect')?.action;
 
   const draft: Widget = {
     id: opts.id,
@@ -341,6 +389,27 @@ export function toWidget(a: AgentWidget, opts: { id: string; now?: Date }): Widg
     title: a.title.slice(0, LIMITS.titleChars),
     bindings,
   };
+  // A widget whose rows are the connection is drawn as the connection (widget-types.md §2):
+  // its one row, the press that opens it and the `unconnected` state, with nothing of the
+  // content the model also wrote. The schema holds the shape; making it here is what keeps
+  // the state and the drawing one thing, so a screen cannot say `not connected` over rows.
+  if (connecting?.op === 'plugin.connect') {
+    const action: Action = { op: 'plugin.connect', plugin: connecting.plugin };
+    return createWidget(WidgetSchema.parse({
+      ...draft,
+      type: 'list',
+      items: [{ id: 'connect', label: connectLabel(connecting.plugin), action }],
+      selected: 0,
+      bindings: { press: action },
+      dataState: { state: 'unconnected' },
+      // The source is what names the plugin to connect; without one the row is the source.
+      source: {
+        plugin: connecting.plugin,
+        tool: a.source?.tool ?? '',
+        args: parseArgs(a.source?.argsJson ?? '{}'),
+      },
+    }));
+  }
   // The double click is the panel's when a widget has one (schema.ts refuses a widget that
   // spends it, and defaults.ts leaves it out), so a binding the model wrote for it is
   // dropped here rather than failing the whole widget: the sidebar has to stay reachable.
@@ -395,6 +464,11 @@ export function toWidget(a: AgentWidget, opts: { id: string; now?: Date }): Widg
   if (a.menu) {
     draft.menu = a.menu.slice(0, LIMITS.menuItems).map((m) => ({ label: m.label, action: toAction(m.action, counterIds) }));
   }
+  // Read last, and over the map with its defaults filled: a type fills a gesture the answer left
+  // empty (a scored list's double press), and a duplicate the *defaults* create is as wasted as
+  // one the model wrote. The verb is read off the rows too: `-1` is the same word whether it came
+  // from `item.add -1` or `value.prev`, and the band must not print it twice.
+  draft.bindings = oneGesturePerAction(withDefaults(draft).bindings, draft);
   if (a.source) {
     draft.source = {
       plugin: a.source.plugin,

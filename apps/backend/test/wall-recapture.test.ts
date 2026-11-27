@@ -44,7 +44,7 @@ const REWRITTEN: Record<string, { says: string; because: string }> = {
 /** A note the capture made untrue. The plate keeps the honest capture; the description
  * must not keep describing the last one. */
 const NOTE_FIX: Record<string, string> = {
-  inbox: 'Three rows as the drafter draws them with no inbox connected: labels it invented, and nothing behind them.',
+  inbox: 'No inbox connected, so the widget is the connection: one action row and `not connected` in the title.',
   reader: 'A reader: a few pages of prose, wrapped by the lens\u2019s own measurement, paged by a press.',
 };
 

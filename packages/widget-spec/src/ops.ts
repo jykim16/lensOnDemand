@@ -1,5 +1,5 @@
 import type { Action, Item, Value, Widget, WidgetState } from './schema.js';
-import { LIMITS, SELECTED_COUNTER } from './schema.js';
+import { LIMITS, SELECTED_COUNTER, connectLabel } from './schema.js';
 import { coerceIn, itemDomain, itemValue, rowDomain, stepIn } from './domains.js';
 import { withDefaults } from './defaults.js';
 import { childPages } from './render/child.js';
@@ -65,6 +65,32 @@ export function createWidget(w: Widget): Widget {
  */
 export function withStart(w: Widget): Widget {
   return w.start ? w : { ...w, start: startState(w) };
+}
+
+/**
+ * The connection a widget with nothing behind it draws (widget-types.md §2): one row that is
+ * the connection itself, named after the plugin, carrying the press that opens it, and the
+ * `unconnected` state in the title's slot. Everything the widget would have shown is gone —
+ * a title and a source are all it keeps — because invented rows look like data and answer
+ * nothing, which is worse than an empty list.
+ *
+ * The caller decides when a source has nothing behind it: the drafter when it had no tools
+ * for that plugin, the backend when the connection row says so. Nothing here is a claim
+ * about the world, only the drawing of one.
+ */
+export function connectWidget(w: Widget): Widget {
+  const source = { plugin: w.source?.plugin ?? '', tool: w.source?.tool ?? '', args: w.source?.args ?? {} };
+  const action: Action = { op: 'plugin.connect', plugin: source.plugin };
+  return createWidget({
+    id: w.id,
+    type: 'list',
+    title: w.title,
+    items: [{ id: 'connect', label: connectLabel(source.plugin), action }],
+    selected: 0,
+    bindings: { press: action },
+    dataState: { state: 'unconnected' },
+    source,
+  });
 }
 
 /** Drop every field ops move and put `state` back in their place. */

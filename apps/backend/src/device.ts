@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  applyOp, fillParams, fallbackWidget, LIMITS, matchSaved, normalize, paginate, peekWidget, SAVE_REFUSAL, SavedWidgetSchema,
-  WidgetSchema, withDefaults, withSelection, withSidebarSelect, withStart, DATA_RESULT,
+  applyOp, connectLabel, fillParams, fallbackWidget, LIMITS, matchSaved, normalize, paginate, peekWidget, SAVE_REFUSAL,
+  SavedWidgetSchema, WidgetSchema, withDefaults, withSelection, withSidebarSelect, withStart, DATA_RESULT,
   type Item, type SavedWidget, type SaveRefusal, type Widget,
 } from '@lod/widget-spec';
 import { PluginHttpError, type LensHint, type PluginManifest, type ToolContext } from '@lod/plugin-kit';
@@ -380,6 +380,8 @@ export class DeviceObject extends DurableObject<AppEnv> {
     }
 
     switch (action.op) {
+      case 'plugin.connect':
+        return { widget: await this.openConnection(w, action.plugin) };
       case 'data.refresh':
         return { widget: await this.refresh(w) };
       case 'item.open':
@@ -1081,6 +1083,30 @@ export class DeviceObject extends DurableObject<AppEnv> {
     if (!w?.source || !this.hintFor(w)) return w;
     const shown = this.setCurrent(refreshing(w));
     return this.fetchRows(shown ?? w, false);
+  }
+
+  /**
+   * The press an unconnected widget has (widget-types.md §2): the row is the connection, so the
+   * press opens it. Both endings are honest ones. A connection made since the widget was drawn
+   * is simply read — that is what the widget was for — and one that has not been made yet says
+   * where it is made, rather than answering nothing while the band promised otherwise.
+   */
+  private async openConnection(w: Widget, plugin: string): Promise<Widget | null> {
+    const known = PLUGINS.find((m) => m.name === plugin);
+    if (!known) {
+      console.warn(`widget ${w.id}: a connect row names ${JSON.stringify(plugin)}, which is no plugin we have`);
+      return this.failCard(connectLabel(plugin), 'there is no such service to connect');
+    }
+    const live = this.listConnections().find((c) => c.plugin === plugin);
+    if (live?.status !== 'connected') {
+      return this.failCard(connectLabel(plugin), `${known.title} is not connected: connect it in the studio app, Connections, then ask again.`);
+    }
+    // Connected since the widget was drawn: read it. The connect row is not a row anything can
+    // open, so the press is dropped for the fetch and the list's own defaults fill it back in
+    // from the rows that arrive — `openable` then drops it again unless the source can open one.
+    const { press: _connection, ...bindings } = w.bindings;
+    const read = await this.refresh({ ...w, bindings, ...(w.dataState ? { dataState: undefined } : {}) });
+    return read?.items?.some((it) => it.ref) ? this.setCurrent(withDefaults({ ...read, bindings: {} })) : read;
   }
 
   /**

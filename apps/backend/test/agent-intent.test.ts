@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { itemDomain, sidebarRows, type Widget } from '@lod/widget-spec';
+import { hintVerb, itemDomain, presenterOf, sidebarRows, type Widget } from '@lod/widget-spec';
 import { requestWidget } from '../src/agent.js';
 
 /**
@@ -55,6 +55,27 @@ const shape = (w: Widget): string => {
   const forms = cards.length ? ` cards=[${cards.map(howAnswers).join(' ')}]` : '';
   return `${w.type} items=${cards.length}${forms} panel=${rows.length}`
     + ` [${rows.map((r) => r.label).join(' / ')}] pages=${w.pages?.length ?? 0}`;
+};
+
+/**
+ * One action, one gesture (widget-types.md §4.3). The wall shipped a ratings tile with two ways
+ * to take a point off and a packing tile whose press, swipe up and swipe down were all
+ * `item.toggle`; the band spent its width saying one thing twice. Every answer is read for it, by
+ * the word the band would print rather than by the op: `item.add -1` and `value.prev` are the
+ * same affordance to a wearer. Prose is exempt, because a reader's page turn is deliberately on
+ * both the press and the swipe (§4.5), and that map is the host's, not the drafter's.
+ */
+const duplicatedGestures = (w: Widget): string | null => {
+  if (presenterOf(w.type) !== 'rows' && presenterOf(w.type) !== 'figure') return null;
+  const seen = new Map<string, string>();
+  for (const [gesture, action] of Object.entries(w.bindings)) {
+    if (!action) continue;
+    const word = hintVerb(action, w);
+    const first = seen.get(word);
+    if (first) return `${gesture} and ${first} both say "${word}"`;
+    seen.set(word, gesture);
+  }
+  return null;
 };
 
 type Case = { says: string; why: string; ok: (w: Widget) => string | true };
@@ -126,6 +147,28 @@ const CASES: Case[] = [
           : 'the list does not carry a scored row per player',
   },
   {
+    // The wall's inbox tile at 51d67bd: no gmail connection, three rows labelled "Unread message
+    // 1..3", no refs, and `tap open` over rows nothing can open. It must draw the connection.
+    says: 'inbox with three unread messages',
+    why: 'a source with nothing behind it draws the connection, never invented rows (widget-types.md §2)',
+    ok: (w) => {
+      if (w.dataState?.state !== 'unconnected') return `expected the unconnected state, got ${shape(w)}`;
+      const rowsIn = w.items ?? [];
+      if (rowsIn.length !== 1) return `expected one row, the connection, got ${rowsIn.length}`;
+      const only = rowsIn[0]!;
+      if (!/^connect /.test(only.label)) return `expected a connect row, got "${only.label}"`;
+      if (only.action?.op !== 'plugin.connect') return `the connect row runs ${only.action?.op ?? 'nothing'}`;
+      return only.ref ? 'the connect row carries a ref, so it claims to be content' : true;
+    },
+  },
+  {
+    says: 'rate these risotto places out of five',
+    why: 'one gesture per action: the press adds, and the double press takes back what it added',
+    ok: (w) => (w.bindings.press?.op === 'item.add' && w.bindings.press.delta === 1
+      ? true
+      : `expected the press to add a point, got ${JSON.stringify(w.bindings)}`),
+  },
+  {
     says: 'packing list for a trip',
     why: 'a packing list is a checklist, and never earns a panel',
     ok: (w) =>
@@ -153,9 +196,15 @@ describe.skipIf(!live)('what a sentence becomes (§4.8)', () => {
           apiKey: process.env.OPENAI_API_KEY!, model, mode: 'lens', library: [], current: null, connected: [],
         }, () => `intent-${c.says.slice(0, 12).replace(/\W+/g, '-')}-${run}`);
         // A drafter error is the lens saying "couldn't build that", which is worse than a wrong shape.
+        const shapeVerdict = answered.error ? null : c.ok(answered.widget);
+        const repeated = answered.error ? null : duplicatedGestures(answered.widget);
         const verdict = answered.error
           ? `the drafter failed: ${answered.error}`
-          : c.ok(answered.widget);
+          : shapeVerdict !== true
+            ? shapeVerdict
+            : repeated
+              ? `one action is bound twice: ${repeated} (${JSON.stringify(answered.widget.bindings)})`
+              : true;
         if (verdict === true) passed++;
         else if (answered.error) broke.push(`"${c.says}" run ${run}/${RUNS}: ${answered.error}`);
         else mismatched.push(`"${c.says}" run ${run}/${RUNS} (${c.why}): ${verdict}\n  got: ${JSON.stringify(answered.widget)}`);
