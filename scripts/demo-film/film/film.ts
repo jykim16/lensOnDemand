@@ -123,7 +123,9 @@ for (const layer of Object.values(layers)) stage.appendChild(layer);
 layers.breadth.id = 'breadth';
 
 /** One lens plate: a 1152x576 rectangle of the glass, hairlined and faintly lit. */
-type Plate = { host: HTMLDivElement; key: string; scale: number };
+type Plate = { host: HTMLDivElement; key: string; scale: number; page?: LensPage };
+/** Every plate the film ever makes, so the script extractor can read each one's page. */
+const PLATES: Plate[] = [];
 function plate(parent: HTMLElement, x: number, y: number, scale = PLATE.scale): Plate {
   const host = h('div', 'plate');
   host.style.left = `${x}px`;
@@ -131,12 +133,15 @@ function plate(parent: HTMLElement, x: number, y: number, scale = PLATE.scale): 
   host.style.width = `${576 * scale}px`;
   host.style.height = `${288 * scale}px`;
   parent.appendChild(host);
-  return { host, key: '', scale };
+  const made: Plate = { host, key: '', scale };
+  PLATES.push(made);
+  return made;
 }
 function paint(target: Plate, key: string, page: () => LensPage, selected = 0): void {
   if (target.key === key) return;
   target.key = key;
-  drawLensPage(page(), target.host, target.scale, selected);
+  target.page = page();
+  drawLensPage(target.page, target.host, target.scale, selected);
 }
 
 // ---------- 0:00 open ----------
@@ -279,7 +284,10 @@ function renderLanguage(t: number): void {
     const entrance = rise(t, from, 6, 0.45);
     languagePlate.host.style.opacity = String(Math.min(entrance.opacity, 1 - fade(t, T.DECK_ROWS_AT, frames(4))));
     languagePlate.host.style.transform = entrance.transform;
-    paint(languagePlate, 'timer-language', () => pageOf(timer), 0);
+    // The callouts name three bands, so the page has to carry all three: the checklist
+    // reads `groceries` on the left, `2/4` on the right and `tap check` along the bottom,
+    // where a running countdown leaves the title band's right cell empty.
+    paint(languagePlate, 'groceries-language', () => pageOf(groceries), 0);
   }
 
   calloutEls.forEach((c, i) => {
@@ -546,10 +554,13 @@ const closeMark = h('img', 'close-mark');
 closeMark.src = '/repo/apps/backend/public/logo/mark.svg';
 closeMark.alt = '';
 const closeUrls = h('div', 'close-urls');
+// Mark, then the product's name, then where to find it. Our own voice is lowercase; a
+// partner's brand name is theirs, so the device line is capitalised as Even writes it.
 closeUrls.innerHTML = `
+  <p class="name">lens on demand</p>
   <p class="url">lens-on-demand.jykim16.workers.dev</p>
   <p class="url">t.me/lensondemand_bot</p>
-  <p class="device">even realities g2</p>`;
+  <p class="device">Even Realities G2</p>`;
 layers.close.append(closeMark, closeUrls);
 
 function renderClose(t: number): void {
@@ -608,10 +619,77 @@ function verify(): string[] {
   return problems.slice(0, 20);
 }
 
+/**
+ * The script: every string the film puts on screen, in order, with the instant it first
+ * appears. Film type comes from the DOM (what is actually visible), lens pages from the
+ * `renderPage`/`homePage` result each plate was painted from — so the manifest is read off
+ * the film rather than retyped beside it.
+ */
+function plateLines(page: LensPage): string[] {
+  const lines: string[] = [];
+  for (const box of page.textObject) {
+    const content = box.content.split('\n').map((line) => line.replace(/ {2,}/g, '  ').trimEnd()).filter(Boolean);
+    for (const line of content) lines.push(`${box.containerName}: ${line.replace(/ {2,}/g, ' | ')}`);
+  }
+  for (const list of page.listObject ?? []) {
+    for (const row of list.itemContainer.itemName) lines.push(`${list.containerName} row: ${row}`);
+  }
+  if (page.imageObject?.length) lines.push(`${page.imageObject[0]!.containerName}: [digits drawn as an image]`);
+  return lines;
+}
+
+function script(): { at: number; where: string; text: string }[] {
+  const out: { at: number; where: string; text: string }[] = [];
+  const seen = new Map<string, string>();
+  // One stable id per element: two `<p>`s of the same class are two different lines.
+  const ids = new Map<Element, number>();
+  const idOf = (el: Element) => {
+    const found = ids.get(el);
+    if (found !== undefined) return found;
+    const id = ids.size;
+    ids.set(el, id);
+    return id;
+  };
+  const TEXT = '.open-line, .said, .statement, .node-title, .node-label, .footnote, .deck-caption, '
+    + '.studio-text .eyebrow, .studio-text h2, .studio-text .note, .callout-text, .close-urls .name, .close-urls .url, .close-urls .device, .tile-says';
+  const plateOf = new Map<Plate, number>(PLATES.map((plate, index) => [plate, index]));
+
+  for (let frame = 0; frame < T.DURATION * FPS; frame++) {
+    const t = frame / FPS;
+    renderFrame(t);
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>(TEXT))) {
+      const text = (el.textContent ?? '').trim();
+      if (!text) continue;
+      // A hidden ancestor (a scene that is not on yet) leaves no rect, which is the only
+      // reliable way to ask "is this on screen right now".
+      if (el.getClientRects().length === 0) continue;
+      const style = getComputedStyle(el);
+      if (style.visibility === 'hidden' || Number(style.opacity) < 0.05) continue;
+      const key = `el:${idOf(el)}`;
+      if (seen.get(key) === text) continue;
+      seen.set(key, text);
+      out.push({ at: t, where: el.className.split(' ')[0]!, text });
+    }
+    for (const plate of PLATES) {
+      if (!plate.page) continue;
+      if (plate.host.getClientRects().length === 0) continue;
+      const style = getComputedStyle(plate.host);
+      if (style.visibility === 'hidden' || Number(style.opacity) < 0.05) continue;
+      const key = `plate:${plateOf.get(plate)}:${plate.key}`;
+      const text = plateLines(plate.page).join('\n');
+      if (seen.get(key) === text) continue;
+      seen.set(key, text);
+      out.push({ at: t, where: 'lens page', text });
+    }
+  }
+  return out;
+}
+
 declare global {
   interface Window {
     renderFrame(t: number): void;
     verify(): string[];
+    script(): { at: number; where: string; text: string }[];
     ready: boolean;
     stageSize: { width: number; height: number };
     duration: number;
@@ -620,6 +698,7 @@ declare global {
 }
 window.renderFrame = renderFrame;
 window.verify = verify;
+window.script = script;
 window.stageSize = { width: W, height: H };
 window.duration = T.DURATION;
 window.fps = FPS;

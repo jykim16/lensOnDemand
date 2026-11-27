@@ -263,6 +263,27 @@ async function main(): Promise<void> {
     writeManifest();
     return;
   }
+  if (only('--script')) {
+    bundle();
+    const server = await serve();
+    const browser = await launchBrowser();
+    try {
+      await browser.viewport(1920, 1080, 1);
+      await goto(browser, server.url, 'window.ready === true');
+      const entries = await browser.eval<{ at: number; where: string; text: string }[]>('window.script()');
+      const lines = entries.map((entry) => {
+        const at = entry.at;
+        const stamp = `${String(Math.floor(at / 60)).padStart(1, '0')}:${(at % 60).toFixed(2).padStart(5, '0')}`;
+        return `${stamp}  ${entry.where.padEnd(16)} ${entry.text.split('\n').join('\n              ')}`;
+      });
+      writeFileSync(join(buildDir, 'script.txt'), `${lines.join('\n')}\n`);
+      console.log(lines.join('\n'));
+    } finally {
+      await browser.close();
+      server.close();
+    }
+    return;
+  }
   if (only('--manifest')) {
     writeManifest();
     return;
