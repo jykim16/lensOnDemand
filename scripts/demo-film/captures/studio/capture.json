@@ -1,0 +1,15 @@
+{
+  "capturedAt": "2026-11-27T18:30:52.597Z",
+  "commit": "5b859b7",
+  "base": "http://127.0.0.1:8787",
+  "viewport": {
+    "width": 390,
+    "height": 844,
+    "deviceScaleFactor": 3
+  },
+  "theme": "telegram-ios-dark",
+  "studio": {
+    "sentence": "game night scorer, four of us, first to ten",
+    "refine": "add Jo as a fifth player"
+  }
+}

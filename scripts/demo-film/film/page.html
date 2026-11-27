@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Lens on Demand — demo film</title>
+<style>
+  /* One accent green on black, the product's own ladder (apps/backend/public/site.css
+     and packages/widget-spec/src/lens-style.ts). Hairlines are the product's 1px inset
+     line at its own alpha; the glow under a screen is the landing page's. */
+  :root {
+    --lens-4: #00ff00;
+    --lens-3: #00e600;
+    --lens-2: #00c500;
+    --lens-1: #00b300;
+    --lens-dim: #008300;
+    --lens-line: rgba(0, 179, 0, .35);
+    --lens-glow: rgba(0, 230, 0, .28);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #000; }
+  body {
+    font-family: "Inter", system-ui, sans-serif;
+    font-feature-settings: "tnum" 1, "cv05" 1;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+  }
+  #stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #000; }
+  .scene { position: absolute; inset: 0; }
+
+  /* ---- the film's type ---- */
+  .display { font-family: "Inter Display", "Inter", sans-serif; font-weight: 500; letter-spacing: -0.015em; }
+
+  .open-mark { position: absolute; left: calc(50% - 190px); top: 296px; width: 380px; }
+  .open-line {
+    position: absolute; left: 0; top: 552px; width: 1920px; text-align: center;
+    font-family: "Inter Display", "Inter", sans-serif; font-weight: 500;
+    font-size: 76px; line-height: 1.1; letter-spacing: -0.02em; color: var(--lens-3);
+  }
+
+  /* ---- lens plates ---- */
+  .plate {
+    position: absolute; background: #000; border-radius: 10px; overflow: hidden;
+    box-shadow: 0 0 0 1px var(--lens-line), 0 0 64px -16px var(--lens-glow);
+  }
+  .plate canvas { display: block; }
+
+  /* A spoken sentence: the film's only voice, one line, above the plate it made. */
+  .said {
+    position: absolute; left: 384px; top: 196px; width: 1152px; white-space: nowrap;
+    font-family: "Inter Display", "Inter", sans-serif; font-weight: 500;
+    font-size: 46px; line-height: 1.25; letter-spacing: -0.014em; color: var(--lens-3);
+  }
+  .caret { display: inline-block; width: 2px; height: 0.9em; margin-left: 4px; vertical-align: -0.1em; background: var(--lens-4); }
+  .hair { position: absolute; left: 384px; top: 262px; height: 1px; background: var(--lens-line); }
+
+  /* ---- the language beat ---- */
+  .callout { position: absolute; font-size: 19px; color: var(--lens-2); }
+  .callout.right { text-align: right; }
+  .callout-text { display: inline-block; }
+  .leader { position: absolute; width: 1px; background: var(--lens-line); }
+  .leader.above { left: 0; top: 30px; height: 40px; transform-origin: top center; }
+  .leader.below { left: 0; top: -32px; height: 26px; transform-origin: bottom center; }
+  .callout.right .leader.above { left: auto; right: 0; }
+  .home-said { top: 250px; }
+  .deck-caption {
+    position: absolute; left: 384px; top: 902px;
+    font-size: 24px; line-height: 1.4; color: var(--lens-2);
+  }
+
+  /* ---- the studio ---- */
+  .studio { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+  .studio-text { position: absolute; left: 200px; top: 286px; width: 640px; }
+  .eyebrow { margin: 0 0 20px; font-size: 15px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--lens-1); }
+  .studio-text h2 {
+    margin: 0 0 22px; font-family: "Inter Display", "Inter", sans-serif; font-weight: 500;
+    font-size: 48px; line-height: 1.15; letter-spacing: -0.015em; color: var(--lens-3);
+  }
+  .studio-text .note { margin: 0; font-size: 20px; line-height: 1.5; color: var(--lens-2); }
+  .phone {
+    position: absolute; left: 1116px; top: 110px; width: 360px; height: 780px;
+    border-radius: 44px; background: #000; overflow: hidden;
+    box-shadow: 0 0 0 1px var(--lens-line), 0 0 64px -14px var(--lens-glow);
+  }
+  .phone-screen { position: absolute; inset: 0; }
+  .shot { position: absolute; left: 0; top: 0; width: 360px; height: 780px; object-fit: cover; }
+
+  /* ---- the architecture beat ---- */
+  .node {
+    position: absolute; display: flex; align-items: center; justify-content: center;
+    border-radius: 10px; box-shadow: inset 0 0 0 1px rgba(0, 230, 0, .5);
+  }
+  .node-title {
+    font-family: "Inter Display", "Inter", sans-serif; font-weight: 500;
+    font-size: 22px; letter-spacing: -0.01em; color: var(--lens-3); text-align: center;
+  }
+  .node-label { position: absolute; font-size: 17px; line-height: 24px; color: var(--lens-2); }
+  .arrow { position: absolute; height: 1px; background: rgba(0, 230, 0, .55); transform-origin: left center; }
+  .arrow::after {
+    content: ""; position: absolute; right: 0; top: -3px; width: 6px; height: 6px;
+    border-top: 1px solid rgba(0, 230, 0, .55); border-right: 1px solid rgba(0, 230, 0, .55);
+    transform: rotate(45deg);
+  }
+  .statement {
+    position: absolute; font-family: "Inter Display", "Inter", sans-serif; font-weight: 500;
+    font-size: 40px; letter-spacing: -0.015em; color: var(--lens-4);
+  }
+  .footnote { position: absolute; font-size: 20px; line-height: 1.4; color: var(--lens-2); }
+
+  /* ---- the wall ---- */
+  .tile { position: absolute; width: 461px; height: 230px; }
+  .tile-says { position: absolute; left: 0; top: 250px; width: 461px; font-size: 18px; line-height: 1.4; color: var(--lens-1); }
+
+  /* ---- the close ---- */
+  .close-mark { position: absolute; left: calc(50% - 200px); top: 300px; width: 400px; }
+  .close-urls { position: absolute; left: 0; top: 548px; width: 1920px; text-align: center; }
+  .close-urls .url { margin: 0 0 16px; font-size: 30px; color: var(--lens-3); }
+  .close-urls .device { margin: 40px 0 0; font-size: 16px; letter-spacing: 0.04em; color: var(--lens-1); }
+</style>
+</head>
+<body>
+  <div id="stage"></div>
+  <script type="module" src="/film.js"></script>
+</body>
+</html>

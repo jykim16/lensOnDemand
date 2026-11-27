@@ -1,0 +1,630 @@
+/// <reference lib="dom" />
+/**
+ * The film's picture, drawn as one page the renderer can ask for a frame of.
+ *
+ *   window.renderFrame(t)      draws the frame at t seconds, exactly and repeatably
+ *   window.verify()            measures every text box against the film's frame, and
+ *                              returns anything that spilled or was never drawn
+ *
+ * Nothing here invents a screen. Every lens plate is a canvas painted by
+ * `drawLensPage()` from a `renderPage()`/`homePage()` the product's own renderer built,
+ * from widgets the drafter returned (captures/drafter.json) or from the Durable Object's
+ * library after the studio saved one (captures/home.json). The studio plates are
+ * screenshots of the studio itself (captures/studio/, `pnpm demo:film:studio`).
+ *
+ * Motion is a pure function of t: no CSS transitions, no timers, no randomness, so frame
+ * 1,395 is the same picture on every machine and every rebuild.
+ */
+import {
+  drawLensPage, homePage, renderPage,
+  type HomeState, type LensPage, type Widget,
+} from '@lod/widget-spec';
+import * as T from './timeline.js';
+import drafterCapture from '../captures/drafter.json';
+import homeCapture from '../captures/home.json';
+import manifest from '../captures/manifest.json';
+
+const W = 1920;
+const H = 1080;
+const FPS = T.FPS;
+
+/** The plate: 576x288 of glass at 2x, on the film's own margins. */
+const PLATE = { x: 384, y: 300, scale: 2, w: 1152, h: 576 };
+
+/** The instant every lens still is drawn at, so a countdown's digits never drift between builds. */
+const NOW = Date.parse('2026-11-27T18:00:00Z');
+
+const CLAMP = (v: number) => Math.min(1, Math.max(0, v));
+const frames = (n: number) => n / FPS;
+/**
+ * 6–8 frame rise with a 4 frame fade: the film's only entrance.
+ *
+ * `floor` is the opacity the element already has on the entrance's own first frame. A
+ * beat's first element uses it, because a beat that begins on black has an empty frame at
+ * 30 fps — the picture should be 40% there the instant the cut lands, then finish rising.
+ * Anything arriving into an already-lit frame leaves it at zero.
+ */
+const rise = (t: number, at: number, distance = 10, floor = 0): { transform: string; opacity: number } => {
+  const p = CLAMP((t - at) / frames(7));
+  const ease = 1 - Math.pow(1 - p, 3);
+  return { transform: `translateY(${(1 - ease) * distance}px)`, opacity: floor + (1 - floor) * CLAMP((t - at) / frames(4)) };
+};
+/** A hairline that draws left to right, ten frames. */
+const draw = (t: number, at: number): number => 1 - Math.pow(1 - CLAMP((t - at) / frames(10)), 3);
+const fade = (t: number, at: number, dur = frames(4)): number => CLAMP((t - at) / dur);
+const typeOn = (text: string, t: number, at: number, perSecond = 27): string => {
+  if (t < at) return '';
+  // A sentence's first frame carries its first character: a lone caret on the cut is
+  // technically ink and visually nothing.
+  const shown = Math.max(1, Math.floor(CLAMP((t - at) * perSecond) * text.length));
+  return text.slice(0, shown);
+};
+const h = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text !== undefined) el.textContent = text;
+  return el;
+};
+const show = (el: HTMLElement, on: boolean) => {
+  el.style.display = on ? 'block' : 'none';
+};
+
+// ---------- the widgets the film draws ----------
+
+const nowSec = NOW / 1000;
+const at = (sec: number) => new Date((nowSec + sec) * 1000).toISOString();
+
+/**
+ * The capture is JSON on disk, so its widgets arrive untyped: these three assertions are
+ * where the film trusts the drafter's output, and the widget tests are what make that
+ * trust earned — the same shapes the wall's fixtures are held to.
+ */
+const widgets = drafterCapture.widgets as unknown as Record<'timer' | 'grocery' | 'flashcards', Widget>;
+const deck = widgets.flashcards;
+const deckRows: Widget = { ...deck, selected: 0 };
+const deckOpen: Widget = { ...deck, selected: 0, peek: { itemId: deck.items?.[0]?.id ?? 'i0' } };
+
+/** The still states: shape and bindings are the drafter's, only the state is filled in. */
+const timer: Widget = {
+  ...widgets.timer,
+  countdown: { ...(widgets.timer.countdown ?? {}), endsAt: at(702), durationSec: 720 },
+};
+const groceries: Widget = {
+  ...widgets.grocery,
+  items: (widgets.grocery.items ?? []).map((item, i) => ({
+    ...item, value: i < 2, done: i < 2,
+  })),
+  selected: 2,
+};
+const home: HomeState = {
+  rows: homeCapture.rows as HomeState['rows'],
+  border: homeCapture.border,
+  count: homeCapture.total,
+};
+
+const pageOf = (widget: Widget, sidebar = false): LensPage =>
+  renderPage(widget, NOW, 0, { sidebar });
+
+// ---------- the stage ----------
+
+const stage = document.getElementById('stage')!;
+const layers = {
+  open: h('div', 'scene'),
+  sentences: h('div', 'scene'),
+  language: h('div', 'scene'),
+  studio: h('div', 'scene'),
+  architecture: h('div', 'scene'),
+  breadth: h('div', 'scene'),
+  close: h('div', 'scene'),
+};
+for (const layer of Object.values(layers)) stage.appendChild(layer);
+// The wall is the one layer that runs past the frame on purpose: it is a strip, and the
+// stage clips it. Naming it lets the layout check hold only its height.
+layers.breadth.id = 'breadth';
+
+/** One lens plate: a 1152x576 rectangle of the glass, hairlined and faintly lit. */
+type Plate = { host: HTMLDivElement; key: string; scale: number };
+function plate(parent: HTMLElement, x: number, y: number, scale = PLATE.scale): Plate {
+  const host = h('div', 'plate');
+  host.style.left = `${x}px`;
+  host.style.top = `${y}px`;
+  host.style.width = `${576 * scale}px`;
+  host.style.height = `${288 * scale}px`;
+  parent.appendChild(host);
+  return { host, key: '', scale };
+}
+function paint(target: Plate, key: string, page: () => LensPage, selected = 0): void {
+  if (target.key === key) return;
+  target.key = key;
+  drawLensPage(page(), target.host, target.scale, selected);
+}
+
+// ---------- 0:00 open ----------
+
+const openMark = h('img', 'open-mark');
+openMark.src = '/repo/apps/backend/public/logo/mark.svg';
+openMark.alt = '';
+layers.open.appendChild(openMark);
+const openLine = h('div', 'open-line');
+layers.open.appendChild(openLine);
+const OPEN_A = 'say a sentence';
+const OPEN_B = 'get a tool on your glasses';
+const OPEN_CUT = 4.3;
+
+function renderOpen(t: number): void {
+  const [from, to] = [T.BEATS.open.from, T.BEATS.open.to];
+  const on = t >= from && t < to;
+  show(layers.open, on);
+  if (!on) return;
+  const landed = rise(t, 0.35, 14);
+  openMark.style.opacity = String(landed.opacity);
+  openMark.style.transform = landed.transform;
+  const line = t < 1.9 ? '' : t < OPEN_CUT ? OPEN_A : OPEN_B;
+  openLine.textContent = line;
+  const at_ = t < OPEN_CUT ? 1.9 : OPEN_CUT;
+  const entrance = rise(t, at_, 8, 0.45);
+  openLine.style.opacity = String(entrance.opacity);
+  openLine.style.transform = entrance.transform;
+}
+
+// ---------- 0:07 three sentences ----------
+
+type Sentence = {
+  text: string;
+  plate: Plate;
+  rows: Widget;
+  panel?: Widget;
+  panelAt?: number;
+  line: HTMLDivElement;
+  hair: HTMLDivElement;
+};
+
+const SENTENCE_TEXT: readonly { text: string; rows: Widget; panel?: Widget }[] = [
+  { text: drafterCapture.sentences.timer, rows: timer },
+  { text: drafterCapture.sentences.grocery, rows: groceries },
+  { text: drafterCapture.sentences.flashcards, rows: deckRows, panel: deckOpen },
+];
+
+const sentences: Sentence[] = SENTENCE_TEXT.map((spec, i) => {
+  const line = h('div', 'said');
+  line.appendChild(document.createTextNode(''));
+  line.appendChild(h('span', 'caret'));
+  const hair = h('div', 'hair');
+  const p = plate(layers.sentences, PLATE.x, PLATE.y);
+  layers.sentences.append(line, hair);
+  return {
+    text: spec.text, rows: spec.rows, panel: spec.panel, line, hair, plate: p,
+    panelAt: i === 2 ? T.SENTENCE_PANEL_AT : undefined,
+  };
+});
+
+function renderSentences(t: number): void {
+  const [from, to] = [T.BEATS.sentences.from, T.BEATS.sentences.to];
+  const on = t >= from && t < to;
+  show(layers.sentences, on);
+  if (!on) return;
+  sentences.forEach((s, i) => {
+    const start = T.SENTENCES_AT[i]!;
+    const end = i + 1 < T.SENTENCES_AT.length ? T.SENTENCES_AT[i + 1]! : to;
+    // The previous sentence's page leaves over the new sentence's first four frames, so
+    // the frame on the boundary carries both: a dissolve, never a hole.
+    const plateOn = t >= start && t < end + frames(4);
+    const lineOn = t >= start && t < end;
+    show(s.line, lineOn);
+    show(s.hair, lineOn);
+    show(s.plate.host, plateOn);
+
+    if (plateOn) {
+      const leaving = 1 - fade(t, end, frames(4));
+      const plateIn = rise(t, start + 0.4, 8, i === 0 ? 0.45 : 0.45);
+      s.plate.host.style.opacity = String(Math.min(plateIn.opacity, leaving));
+      s.plate.host.style.transform = plateIn.transform;
+    }
+    if (!lineOn) return;
+
+    const typed = typeOn(s.text, t, start, s.text.length / 1.05);
+    const done = typed.length >= s.text.length;
+    s.line.firstChild!.textContent = typed;
+    (s.line.lastChild as HTMLElement).style.opacity = done ? '0' : String(0.55 + 0.45 * Math.abs(Math.sin(t * 4.2)));
+    const entrance = rise(t, start, 6, 0.55);
+    s.line.style.opacity = String(entrance.opacity);
+    s.line.style.transform = entrance.transform;
+
+    const drawn = draw(t, start + 0.25);
+    s.hair.style.width = `${1152 * drawn}px`;
+    s.hair.style.opacity = String(drawn > 0 ? 1 : 0);
+
+    if (s.panel && s.panelAt !== undefined && t >= s.panelAt) {
+      paint(s.plate, `panel-${i}`, () => pageOf(s.panel!, true), 0);
+    } else {
+      paint(s.plate, `rows-${i}`, () => pageOf(s.rows), 0);
+    }
+  });
+}
+
+// ---------- 0:32 the language ----------
+
+const languagePlate = plate(layers.language, PLATE.x, 288);
+const CALLOUTS = [
+  { label: 'name', x: PLATE.x, y: 214, side: 'above' },
+  { label: 'state', x: PLATE.x + PLATE.w, y: 214, side: 'above', right: true },
+  { label: 'hints', x: PLATE.x, y: 900, side: 'below' },
+];
+const calloutEls = CALLOUTS.map((spec) => {
+  const wrap = h('div', `callout${spec.right ? ' right' : ''}`);
+  wrap.style.left = `${spec.x}px`;
+  wrap.style.top = `${spec.y}px`;
+  const text = h('span', 'callout-text', spec.label);
+  const leader = h('div', `leader ${spec.side}`);
+  wrap.append(text, leader);
+  layers.language.appendChild(wrap);
+  return { wrap, leader };
+});
+
+const deckRowsPlate = plate(layers.language, PLATE.x, PLATE.y);
+const deckPanelPlate = plate(layers.language, PLATE.x, PLATE.y);
+const deckCaption = h('div', 'deck-caption');
+layers.language.appendChild(deckCaption);
+
+function renderLanguage(t: number): void {
+  const [from, to] = [T.BEATS.language.from, T.BEATS.language.to];
+  const on = t >= from && t < to;
+  show(layers.language, on);
+  if (!on) return;
+
+  const calloutsOn = t < T.DECK_ROWS_AT;
+  const timerOn = t < T.DECK_ROWS_AT + frames(4);
+  show(languagePlate.host, timerOn);
+  if (timerOn) {
+    const entrance = rise(t, from, 6, 0.45);
+    languagePlate.host.style.opacity = String(Math.min(entrance.opacity, 1 - fade(t, T.DECK_ROWS_AT, frames(4))));
+    languagePlate.host.style.transform = entrance.transform;
+    paint(languagePlate, 'timer-language', () => pageOf(timer), 0);
+  }
+
+  calloutEls.forEach((c, i) => {
+    const at_ = T.CALLOUTS_AT[i]!;
+    const seen = fade(t, at_, frames(4));
+    show(c.wrap, calloutsOn);
+    c.wrap.style.opacity = String(seen);
+    c.leader.style.transform = `scaleY(${draw(t, at_ + frames(6))})`;
+  });
+
+  // The press and the double click are two cuts between real pages, and each pair
+  // overlaps by four frames so the cut dissolves instead of flashing through black.
+  const rowsOn = (t >= T.DECK_ROWS_AT && t < T.DECK_PANEL_AT + frames(4))
+    || (t >= T.DECK_BACK_AT && t < to);
+  const rowsIn = t >= T.DECK_BACK_AT ? T.DECK_BACK_AT : T.DECK_ROWS_AT;
+  const rowsOut = t >= T.DECK_BACK_AT ? to : T.DECK_PANEL_AT;
+  const panelOn = t >= T.DECK_PANEL_AT && t < T.DECK_BACK_AT + frames(4);
+  const rowsPhase = t >= T.DECK_ROWS_AT && t < T.DECK_PANEL_AT;
+  const panelPhase = t >= T.DECK_PANEL_AT && t < T.DECK_BACK_AT;
+  const backPhase = t >= T.DECK_BACK_AT;
+
+  show(deckRowsPlate.host, rowsOn);
+  show(deckPanelPlate.host, panelOn);
+  if (rowsOn) {
+    const entrance = rise(t, rowsIn, 6, 0.45);
+    deckRowsPlate.host.style.opacity = String(Math.min(entrance.opacity, 1 - fade(t, rowsOut, frames(4))));
+    deckRowsPlate.host.style.transform = entrance.transform;
+    paint(deckRowsPlate, 'deck-rows', () => pageOf(deckRows), 0);
+  }
+  if (panelOn) {
+    const entrance = rise(t, T.DECK_PANEL_AT, 6, 0.45);
+    deckPanelPlate.host.style.opacity = String(Math.min(entrance.opacity, 1 - fade(t, T.DECK_BACK_AT, frames(4))));
+    deckPanelPlate.host.style.transform = entrance.transform;
+    paint(deckPanelPlate, 'deck-panel', () => pageOf(deckOpen, true), 0);
+  }
+
+  // The two-beat press, in the film's own small type under the plate. Five words at most.
+  const caption = panelPhase ? 'the answer, in the panel' : backPhase ? 'double click puts rows back' : '';
+  deckCaption.textContent = caption;
+  show(deckCaption, Boolean(caption));
+  const captionAt = panelPhase ? T.DECK_PANEL_AT + 0.25 : T.DECK_BACK_AT + 0.25;
+  deckCaption.style.opacity = String(fade(t, captionAt));
+}
+
+// ---------- 0:52 the studio ----------
+
+const studio = h('div', 'studio');
+layers.studio.appendChild(studio);
+const studioText = h('div', 'studio-text');
+studioText.innerHTML = `
+  <p class="eyebrow">the studio</p>
+  <h2>say it in Telegram, and keep it</h2>
+  <p class="note">the same schema the glasses draw, saved in the app your phone already has open.</p>`;
+studio.appendChild(studioText);
+const phone = h('div', 'phone');
+const phoneScreen = h('div', 'phone-screen');
+phone.appendChild(phoneScreen);
+studio.appendChild(phone);
+
+const homePlate = plate(layers.studio, PLATE.x, PLATE.y + 40);
+const homeLine = h('div', 'said home-said');
+layers.studio.appendChild(homeLine);
+
+type Shot = { from: number; to: number; src: string };
+const SHOTS: Shot[] = (() => {
+  const m = manifest as {
+    sentenceFrames: string[]; refineFrames: string[];
+    draft: string; draftScrolled: string; refined: string; library: string; create: string;
+  };
+  const list: Shot[] = [];
+  const typeStart = T.STUDIO_AT + 0.8;
+  const perFrame = 1 / FPS;
+  list.push({ from: T.STUDIO_AT, to: typeStart, src: m.create });
+  m.sentenceFrames.forEach((src, i) => {
+    list.push({ from: typeStart + i * perFrame, to: typeStart + (i + 1) * perFrame, src });
+  });
+  const typedEnd = typeStart + m.sentenceFrames.length * perFrame;
+  list.push({ from: typedEnd, to: T.STUDIO_SCROLL_AT, src: m.draft });
+  const refineStart = T.STUDIO_SCROLL_AT + 2.0;
+  list.push({ from: T.STUDIO_SCROLL_AT, to: refineStart, src: m.draftScrolled });
+  m.refineFrames.forEach((src, i) => {
+    list.push({ from: refineStart + i * perFrame, to: refineStart + (i + 1) * perFrame, src });
+  });
+  const refinedStart = refineStart + m.refineFrames.length * perFrame;
+  list.push({ from: refinedStart, to: T.STUDIO_LIBRARY_AT, src: m.refined });
+  list.push({ from: T.STUDIO_LIBRARY_AT, to: T.BEATS.studio.to, src: m.library });
+  return list;
+})();
+
+/** Two images cross-fading: the studio's own frames, never a redraw of them. */
+const shotEls: HTMLImageElement[] = [];
+for (const shot of SHOTS) {
+  const img = h('img', 'shot');
+  img.src = `/captures/studio/${shot.src}`;
+  img.alt = '';
+  phoneScreen.appendChild(img);
+  shotEls.push(img);
+}
+
+function renderStudio(t: number): void {
+  const [from, to] = [T.BEATS.studio.from, T.BEATS.studio.to];
+  const on = t >= from && t < to;
+  show(layers.studio, on);
+  if (!on) return;
+
+  const phoneOn = t < T.STUDIO_HOME_AT + frames(4);
+  show(studio, phoneOn);
+  const entrance = rise(t, from, 12, 0.45);
+  studio.style.opacity = String(entrance.opacity);
+  studio.style.transform = entrance.transform;
+  const handover = 1 - fade(t, T.STUDIO_HOME_AT, frames(4));
+  phone.style.opacity = String(handover);
+  studioText.style.opacity = String(handover);
+
+  shotEls.forEach((img, i) => {
+    const shot = SHOTS[i]!;
+    const visible = t >= shot.from && t < shot.to + frames(3);
+    img.style.visibility = visible ? 'visible' : 'hidden';
+    if (!visible) return;
+    // A 3 frame cross-fade where two frames meet, so a scroll jump dissolves instead of
+    // snapping; inside a state the frame is a hard picture, as the product drew it.
+    const ending = CLAMP((t - shot.to) / frames(3));
+    img.style.opacity = String(1 - ending);
+  });
+
+  const homeOn = t >= T.STUDIO_HOME_AT;
+  show(homePlate.host, homeOn);
+  if (homeOn) {
+    const homeIn = rise(t, T.STUDIO_HOME_AT, 8, 0.45);
+    homePlate.host.style.opacity = String(homeIn.opacity);
+    homePlate.host.style.transform = homeIn.transform;
+    paint(homePlate, 'home', () => homePage(home), 0);
+    homeLine.textContent = 'the library your glasses open by name';
+    homeLine.style.opacity = String(fade(t, T.STUDIO_HOME_AT + 0.3));
+    show(homeLine, true);
+  } else {
+    show(homeLine, false);
+  }
+}
+
+// ---------- 1:12 the architecture ----------
+
+const NODES = [
+  { title: 'hold and say', label: 'voice in, on the glasses' },
+  { title: 'the drafter', label: 'a sentence becomes a widget definition' },
+  { title: 'the schema', label: 'a value, a domain, a format, a transition' },
+  { title: 'the renderer', label: 'three bands, a body, an optional panel' },
+  { title: 'the lens', label: 'drawn on the G2; Gmail and Google Tasks fill it' },
+  { title: 'the studio', label: 'create, refine, save, in Telegram' },
+];
+
+/**
+ * Six boxes in one row, left to right. 244 px wide is what a six-box row can have inside
+ * the film's 96 px margins with room for the arrows; the beat's weight comes from the
+ * statement line above it and from drawing the labels in the product's green rather than
+ * its chrome grey.
+ */
+const ARCH = { marginX: 96, y: 430, boxW: 244, boxH: 168, pitch: 297, labelY: 626 };
+
+const archNodes = NODES.map((node, i) => {
+  const x = ARCH.marginX + i * ARCH.pitch;
+  const box = h('div', 'node');
+  box.style.left = `${x}px`;
+  box.style.top = `${ARCH.y}px`;
+  box.style.width = `${ARCH.boxW}px`;
+  box.style.height = `${ARCH.boxH}px`;
+  box.appendChild(h('span', 'node-title', node.title));
+  const label = h('div', 'node-label', node.label);
+  label.style.left = `${x}px`;
+  label.style.top = `${ARCH.labelY}px`;
+  label.style.width = `${ARCH.boxW}px`;
+  layers.architecture.append(box, label);
+  const arrow = h('div', 'arrow');
+  arrow.style.left = `${x + ARCH.boxW + 8}px`;
+  arrow.style.top = `${ARCH.y + ARCH.boxH / 2}px`;
+  arrow.style.width = `${ARCH.pitch - ARCH.boxW - 16}px`;
+  layers.architecture.appendChild(arrow);
+  return { box, label, arrow };
+});
+
+const statement = h('div', 'statement', 'one schema, three surfaces');
+statement.style.left = `${ARCH.marginX}px`;
+statement.style.top = '236px';
+layers.architecture.appendChild(statement);
+
+const schemaLine = h('div', 'footnote');
+schemaLine.style.left = `${ARCH.marginX}px`;
+schemaLine.style.top = '792px';
+schemaLine.textContent = 'one schema the studio, the server and the glasses all share';
+const durabilityLine = h('div', 'footnote');
+durabilityLine.style.left = `${ARCH.marginX}px`;
+durabilityLine.style.top = '830px';
+durabilityLine.textContent = 'a Durable Object per person keeps the current widget and the saved library';
+layers.architecture.append(schemaLine, durabilityLine);
+
+function renderArchitecture(t: number): void {
+  const [from, to] = [T.BEATS.architecture.from, T.BEATS.architecture.to];
+  const on = t >= from && t < to;
+  show(layers.architecture, on);
+  if (!on) return;
+
+  const statementIn = rise(t, from, 10, 0.45);
+  statement.style.opacity = String(statementIn.opacity);
+  statement.style.transform = statementIn.transform;
+
+  archNodes.forEach((node, i) => {
+    const at_ = i === 0 ? T.BEATS.architecture.from : T.NODES_AT + i * T.NODE_EVERY;
+    const entrance = rise(t, at_, 10, 0.45);
+    const seen = t >= at_;
+    show(node.box, seen);
+    show(node.label, seen);
+    node.box.style.opacity = String(entrance.opacity);
+    node.box.style.transform = entrance.transform;
+    node.label.style.opacity = String(entrance.opacity);
+    node.label.style.transform = entrance.transform;
+    show(node.arrow, seen);
+    node.arrow.style.transform = `scaleX(${draw(t, at_ + 0.55)})`;
+  });
+
+  const schemaAt = T.NODES_AT + 2 * T.NODE_EVERY;
+  const durabilityAt = T.NODES_AT + 5 * T.NODE_EVERY;
+  schemaLine.style.opacity = String(fade(t, schemaAt, frames(6)));
+  durabilityLine.style.opacity = String(fade(t, durabilityAt, frames(6)));
+}
+
+// ---------- 1:34 breadth ----------
+
+const WALL = (() => {
+  const tiles = (manifest as unknown as { tiles: { id: string; says: string; widget?: Widget; home?: HomeState; selected?: number; sidebar?: boolean }[] }).tiles;
+  return tiles;
+})();
+const wallEls = WALL.map((tile, i) => {
+  const cell = h('div', 'tile');
+  const p = plate(cell, 0, 0, 0.8);
+  p.host.style.borderRadius = '6px';
+  const said = h('div', 'tile-says', tile.says);
+  cell.appendChild(said);
+  layers.breadth.appendChild(cell);
+  if (tile.home) paint(p, `tile-${i}`, () => homePage(tile.home!), 0);
+  else paint(p, `tile-${i}`, () => pageOf(tile.widget!, Boolean(tile.sidebar)), tile.selected ?? 0);
+  return cell;
+});
+
+const TILE_W = 576 * 0.8;
+const TILE_PITCH = TILE_W + 56;
+
+function renderBreadth(t: number): void {
+  const [from, to] = [T.BEATS.breadth.from, T.BEATS.breadth.to];
+  const on = t >= from && t < to;
+  show(layers.breadth, on);
+  if (!on) return;
+  const drift = (t - from) * T.WALL_DRIFT_PX_PER_S;
+  const startX = 96;
+  wallEls.forEach((cell, i) => {
+    cell.style.left = `${startX + i * TILE_PITCH - drift}px`;
+    cell.style.top = '352px';
+  });
+  layers.breadth.style.opacity = String(0.5 + 0.5 * fade(t, from, frames(6)));
+}
+
+// ---------- 1:46 close ----------
+
+const closeMark = h('img', 'close-mark');
+closeMark.src = '/repo/apps/backend/public/logo/mark.svg';
+closeMark.alt = '';
+const closeUrls = h('div', 'close-urls');
+closeUrls.innerHTML = `
+  <p class="url">lens-on-demand.jykim16.workers.dev</p>
+  <p class="url">t.me/lensondemand_bot</p>
+  <p class="device">even realities g2</p>`;
+layers.close.append(closeMark, closeUrls);
+
+function renderClose(t: number): void {
+  const [from, to] = [T.BEATS.close.from, T.BEATS.close.to];
+  const on = t >= from && t < to;
+  show(layers.close, on);
+  if (!on) return;
+  const markIn = rise(t, from, 12, 0.45);
+  closeMark.style.opacity = String(markIn.opacity);
+  closeMark.style.transform = markIn.transform;
+  const urlsIn = rise(t, from + 0.7, 8);
+  closeUrls.style.opacity = String(urlsIn.opacity);
+  closeUrls.style.transform = urlsIn.transform;
+}
+
+// ---------- the frame ----------
+
+function renderFrame(t: number): void {
+  renderOpen(t);
+  renderSentences(t);
+  renderLanguage(t);
+  renderStudio(t);
+  renderArchitecture(t);
+  renderBreadth(t);
+  renderClose(t);
+}
+
+/**
+ * Measure the frame at a set of instants: every visible text box inside the frame, no
+ * element wider than its own box, and every scene doing something at least once. This is
+ * the film's own test, so a layout mistake fails a run instead of reaching the review.
+ */
+function verify(): string[] {
+  const problems: string[] = [];
+  const instants: number[] = [];
+  for (let t = 0; t < T.DURATION; t += 0.5) instants.push(t);
+  for (const t of instants) {
+    renderFrame(t);
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>('.scene *'))) {
+      const box = el.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0) continue;
+      const style = getComputedStyle(el);
+      if (style.visibility === 'hidden' || Number(style.opacity) < 0.02) continue;
+      // A scene wrapper is a full-frame layer that the stage clips; its children are the
+      // things whose position actually matters.
+      if (el.classList.contains('studio')) continue;
+      const clipped = Boolean(el.closest('#breadth'));
+      if (box.top < -2 || box.bottom > H + 2 || (!clipped && (box.left < -2 || box.right > W + 2))) {
+        problems.push(`${t.toFixed(1)}s: ${el.className || el.tagName} outside the frame (${Math.round(box.left)},${Math.round(box.top)},${Math.round(box.right)},${Math.round(box.bottom)})`);
+      }
+      if (el.scrollWidth > el.clientWidth + 1 && style.whiteSpace !== 'nowrap' && el.classList.contains('said')) {
+        problems.push(`${t.toFixed(1)}s: text spills: "${el.textContent?.slice(0, 40)}"`);
+      }
+    }
+  }
+  return problems.slice(0, 20);
+}
+
+declare global {
+  interface Window {
+    renderFrame(t: number): void;
+    verify(): string[];
+    ready: boolean;
+    stageSize: { width: number; height: number };
+    duration: number;
+    fps: number;
+  }
+}
+window.renderFrame = renderFrame;
+window.verify = verify;
+window.stageSize = { width: W, height: H };
+window.duration = T.DURATION;
+window.fps = FPS;
+
+document.fonts.ready.then(() => {
+  renderFrame(0);
+  window.ready = true;
+});

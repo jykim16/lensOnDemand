@@ -1,0 +1,6 @@
+# The studio's screenshots are a photograph of a running app, like anything under renders/:
+# they are shot by `pnpm demo:film --studio` and re-shot when the studio changes, not
+# reviewed as fixtures. The JSON captures beside them (the drafted widgets, the home
+# library, the manifest) are small, readable, and checked in.
+captures/studio/*.png
+.build/
