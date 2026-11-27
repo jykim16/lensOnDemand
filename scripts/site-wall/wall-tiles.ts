@@ -12,11 +12,12 @@ import type { WallTile } from './page-html.js';
  * Display order, top left to bottom right: what a widget can be, then where they live.
  * Ids, never indices, because a fixture can be inserted anywhere in Frames' module.
  * The three figures are deliberately not adjacent: a wall that reads as an inventory
- * reads as a spec sheet rather than a product.
+ * reads as a spec sheet rather than a product. `presence` is the one fixture the order
+ * did not name; it follows the enum-format tile it belongs beside.
  */
 export const WALL_ORDER = [
   'countdown', 'panel', 'clock', 'stopwatch',
-  'checklist', 'packing', 'score', 'rating', 'presence', 'grades', 'inbox',
+  'checklist', 'packing', 'score', 'rating', 'grades', 'presence', 'inbox',
   'deck', 'text', 'reader',
   'home',
 ] as const;
