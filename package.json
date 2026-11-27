@@ -25,7 +25,8 @@
     "deploy": "pnpm build && pnpm --filter @lod/backend run deploy",
     "agent:intent": "node scripts/agent-intent.mjs",
     "site:wall": "tsx scripts/site-wall/index.ts",
-    "site:wall:check": "node scripts/site-wall/shots.mjs"
+    "site:wall:check": "node scripts/site-wall/shots.mjs",
+    "wall:recapture": "WALL_RECAPTURE=1 vitest run apps/backend/test/wall-recapture.test.ts"
   },
   "devDependencies": {
     "@lod/widget-spec": "workspace:*",
