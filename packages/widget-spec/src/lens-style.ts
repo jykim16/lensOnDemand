@@ -252,10 +252,10 @@ export const HOME_LIBRARY_MAX = LIMITS.items;
 export const HOME_STATE_SAVED = (count: number) => `${count} saved`;
 
 /** Home's band with nothing saved: the ask posture, and nothing else to learn. */
-export const HOME_HINT = `${GLYPHS.hold.glyph}  ask`;
+export const HOME_HINT = `${GLYPHS.hold.glyph} ask`;
 
 /** Home's band with rows: the border moves, a press opens, hold still asks. */
-export const HOME_HINT_ROWS = `${GLYPHS.swipeUp.glyph} ${GLYPHS.swipeDown.glyph}${HINT_SEPARATOR}${GLYPHS.press.glyph} open${HINT_SEPARATOR}${GLYPHS.hold.glyph}  ask`;
+export const HOME_HINT_ROWS = `${GLYPHS.swipeUp.glyph} ${GLYPHS.swipeDown.glyph}${HINT_SEPARATOR}${GLYPHS.press.glyph} open${HINT_SEPARATOR}${GLYPHS.hold.glyph} ask`;
 
 /**
  * Launching a row whose widget is no longer in the library: the send route answers
