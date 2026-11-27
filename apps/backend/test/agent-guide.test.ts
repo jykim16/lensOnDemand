@@ -212,6 +212,20 @@ const CAPABILITIES: Capability[] = [
     ],
     accepts: () => ACCEPTED({ type: 'text', title: 'capital of australia', body: 'Canberra' }),
   },
+  {
+    name: 'a title names only the filter its source call carries',
+    says: [
+      "A widget's title states only what its source's arguments apply; never name a filter the tool call does not carry",
+      '"my tasks due this week" is tasks.list_tasks with dueWithinDays',
+      '"is:unread -from:me"',
+      'when the args cannot carry the filter the title drops it and names what the source reads',
+    ],
+    accepts: () => ACCEPTED({
+      items: [row({ label: 'file taxes', ref: 't1' })],
+      title: 'my tasks due this week',
+      source: { plugin: 'tasks', tool: 'list_tasks', argsJson: '{"list":"L1","dueWithinDays":7}', ttlSec: null },
+    }),
+  },
 ];
 
 describe('every capability the prompt teaches is one the schema accepts', () => {
