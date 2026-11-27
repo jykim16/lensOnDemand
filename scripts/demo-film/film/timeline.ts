@@ -7,10 +7,12 @@
  * and both the film and the track follow. Total stays under two minutes.
  *
  * The integration beat is three shots at 0:27 — a mailbox narrowed to one sender, a task
- * list, and the same mailbox narrowed to one person. Its two absent sentences are a
- * product matter, not a pacing one: `my tasks due this week` and `emails waiting on a
- * reply` are not things the drafter can honestly say yet (JON-130 and its sibling), so
- * when they land this beat's third shot becomes the reply swap and nothing else moves.
+ * list, and the same mailbox narrowed to one person. Two sentences are swapped in as they
+ * become honest, not rebuilt: `my tasks due this week` now calls `list_tasks` with
+ * `dueWithinDays: 7` and returns eight rows under the title `my tasks`, and
+ * `emails waiting on a reply from me` searches `is:unread -from:me`. Both replace the
+ * third shot when their factory lands; the fixture's source args go with whichever
+ * sentence is on screen, which is what `integration.test.ts` holds.
  */
 export const FPS = 30;
 export const DURATION = 114;

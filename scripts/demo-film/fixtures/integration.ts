@@ -29,6 +29,26 @@ export const SENTENCES = {
   priya: 'emails from priya',
 } as const;
 
+/**
+ * The call each plate represents: the plugin, the tool, and the arguments the widget was
+ * minted from. A live run of the github sentence returned `{query:"from:github",max:10}`
+ * twice and an empty argument object once, over the same ten filtered rows — a plate can
+ * be a photograph of a filtered fetch whose own call carries no filter (JON-131). Stating
+ * the source beside the rows is what lets `integration.test.ts` refuse a plate and a call
+ * that disagree.
+ */
+export type ToolSource = {
+  plugin: 'gmail' | 'tasks';
+  tool: string;
+  args: Record<string, unknown>;
+};
+
+export const SOURCES: Record<keyof typeof SENTENCES, ToolSource> = {
+  github: { plugin: 'gmail', tool: 'search', args: { query: 'from:github', max: 10 } },
+  tasks: { plugin: 'tasks', tool: 'list_tasks', args: {} },
+  priya: { plugin: 'gmail', tool: 'search', args: { query: 'from:priya', max: 10 } },
+};
+
 /** A row of a plugin-backed list: the label Gmail shows, a ref, and the prose it opens. */
 const mailRow = (id: string, label: string, body: string, ref: string) => ({
   id,
