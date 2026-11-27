@@ -13,6 +13,11 @@
  * if the browser's space is the glass's space: on `who is free` the values ran past the
  * tile's edge and the marker clipped them. `scrollWidth > clientWidth` is the assertion
  * that catches that class of bug, and a downscaled render cannot.
+ *
+ * The pass emulates `prefers-reduced-motion: reduce`, which the page honours by never
+ * starting the hero's rotation or its countdown. Without it a capture lands wherever the
+ * four-second timer happened to be, sometimes mid-fade with every screen on top of every
+ * other — a render nobody can compare against the next one.
  */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -97,6 +102,8 @@ const WIDTHS = [{ width: 1400, height: 900 }, { width: 390, height: 844 }];
 await mkdir(outDir, { recursive: true });
 const failures = [];
 
+await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+
 for (const { width, height } of WIDTHS) {
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 });
   await send('Page.navigate', { url: base });
@@ -131,6 +138,7 @@ for (const { width, height } of WIDTHS) {
         scrollWidth: document.documentElement.scrollWidth,
         scrollHeight: document.documentElement.scrollHeight,
         marks: tiles.filter((tile) => tile.querySelectorAll('.line.sel, .row.sel').length === 1).length,
+        heroScreensOn: document.querySelectorAll('#lens .screen.on').length,
       };
     })()`,
   });
@@ -138,7 +146,18 @@ for (const { width, height } of WIDTHS) {
   console.log(`${width}px: ${value.tiles} tiles, hero ends at ${value.heroBottom}, ${value.marks} bordered rows, ${value.spills.length} spills`);
   if (value.scrollWidth > width) failures.push(`${width}px: the page scrolls sideways (${value.scrollWidth})`);
   if (value.tiles !== 15) failures.push(`${width}px: expected 15 tiles, found ${value.tiles}`);
+  // One hero screen on screen is the reduced-motion resting state; more means the shot
+  // caught a rotation, and the PNG would be a different page every run.
+  if (value.heroScreensOn !== 1) failures.push(`${width}px: the hero has ${value.heroScreensOn} screens on at once`);
   for (const spill of value.spills) failures.push(`${width}px: ${spill} overflows its region`);
+
+  if (width === WIDTHS[0].width) {
+    // The fold, at the viewport rather than the page: the hero still has to fit one screen.
+    const fold = await send('Page.captureScreenshot', { format: 'png' });
+    const file = join(outDir, 'hero-1400.png');
+    await writeFile(file, Buffer.from(fold.result.data, 'base64'));
+    console.log(`  wrote ${file}`);
+  }
 
   await send('Emulation.setDeviceMetricsOverride', { width, height: value.scrollHeight, deviceScaleFactor: 1, mobile: width < 500 });
   await new Promise((resolve) => setTimeout(resolve, 300));
