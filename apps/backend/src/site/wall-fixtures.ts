@@ -1353,9 +1353,10 @@ export const TILES: Tile[] = [
   // ── rows: one presenter, the row's domain decides its cell ────────────────────
   {
     id: 'checklist',
-    // caption: drafter run, "groceries, ticking" — the first two rows are ticked for the still.
+    // caption: the plain request "groceries"; the captured run that produced this shape was
+    // "groceries, ticking", and the first two rows are ticked for the still.
     group: 'rows',
-    says: 'groceries, ticking',
+    says: 'groceries',
     note: 'Checklist: a bool per row, drawn as ● / ○; press ticks the bordered row.',
     provenance: 'agent+data',
     widget: {
@@ -1512,9 +1513,10 @@ export const TILES: Tile[] = [
   },
   {
     id: 'home',
-    // caption: fixture, "put them on" — home is not a widget, so no sentence makes it.
+    // caption: fixture — home is not a widget, so no drafter sentence makes it; this is the plain
+    // request that brings the saved library up.
     group: 'chrome',
-    says: 'put them on',
+    says: 'show me my widgets',
     note: 'Home is not a widget: the saved library as a firmware list, border on the last row used.',
     provenance: 'fixture',
     home: {
