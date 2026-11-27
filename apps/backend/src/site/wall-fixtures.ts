@@ -43,7 +43,7 @@ export const AGENT_WIDGETS = {
     "type": "countdown",
     "title": "ten minute timer",
     "countdown": {
-      "endsAt": "2026-11-27T17:42:56.228Z",
+      "endsAt": "2026-11-27T18:18:49.347Z",
       "durationSec": 600
     },
     "bindings": {
@@ -57,43 +57,14 @@ export const AGENT_WIDGETS = {
       "swipeDown": {
         "op": "timer.add",
         "seconds": -60
+      },
+      "doublePress": {
+        "op": "widget.reset"
       }
-    },
-    "sidebar": {
-      "rows": [
-        {
-          "label": "1 min",
-          "action": {
-            "op": "timer.set",
-            "seconds": 60
-          }
-        },
-        {
-          "label": "5 min",
-          "action": {
-            "op": "timer.set",
-            "seconds": 300
-          }
-        },
-        {
-          "label": "10 min",
-          "action": {
-            "op": "timer.set",
-            "seconds": 600
-          }
-        },
-        {
-          "label": "+1 min",
-          "action": {
-            "op": "timer.add",
-            "seconds": 60
-          }
-        }
-      ]
     },
     "start": {
       "countdown": {
-        "endsAt": "2026-11-27T17:42:56.228Z",
+        "endsAt": "2026-11-27T18:18:49.347Z",
         "durationSec": 600
       }
     }
@@ -127,14 +98,21 @@ export const AGENT_WIDGETS = {
         "op": "timer.toggle"
       },
       "swipeUp": {
-        "op": "timer.lap"
+        "op": "page.next"
       },
       "swipeDown": {
         "op": "page.prev"
-      },
-      "doublePress": {
-        "op": "timer.lap"
       }
+    },
+    "sidebar": {
+      "rows": [
+        {
+          "label": "lap",
+          "action": {
+            "op": "timer.lap"
+          }
+        }
+      ]
     },
     "start": {
       "countdown": {
@@ -260,7 +238,7 @@ export const AGENT_WIDGETS = {
       },
       {
         "id": "i2",
-        "label": "phone and charger",
+        "label": "phone charger",
         "value": false,
         "domain": {
           "kind": "bool"
@@ -269,7 +247,7 @@ export const AGENT_WIDGETS = {
       },
       {
         "id": "i3",
-        "label": "wallet and ID",
+        "label": "travel documents",
         "value": false,
         "domain": {
           "kind": "bool"
@@ -287,15 +265,6 @@ export const AGENT_WIDGETS = {
       },
       {
         "id": "i5",
-        "label": "travel documents",
-        "value": false,
-        "domain": {
-          "kind": "bool"
-        },
-        "done": false
-      },
-      {
-        "id": "i6",
         "label": "shoes",
         "value": false,
         "domain": {
@@ -304,8 +273,17 @@ export const AGENT_WIDGETS = {
         "done": false
       },
       {
+        "id": "i6",
+        "label": "underwear and socks",
+        "value": false,
+        "domain": {
+          "kind": "bool"
+        },
+        "done": false
+      },
+      {
         "id": "i7",
-        "label": "sunglasses",
+        "label": "water bottle",
         "value": false,
         "domain": {
           "kind": "bool"
@@ -316,12 +294,6 @@ export const AGENT_WIDGETS = {
     "selected": 0,
     "bindings": {
       "press": {
-        "op": "item.toggle"
-      },
-      "swipeUp": {
-        "op": "item.toggle"
-      },
-      "swipeDown": {
         "op": "item.toggle"
       }
     },
@@ -347,7 +319,7 @@ export const AGENT_WIDGETS = {
         },
         {
           "id": "i2",
-          "label": "phone and charger",
+          "label": "phone charger",
           "value": false,
           "domain": {
             "kind": "bool"
@@ -356,7 +328,7 @@ export const AGENT_WIDGETS = {
         },
         {
           "id": "i3",
-          "label": "wallet and ID",
+          "label": "travel documents",
           "value": false,
           "domain": {
             "kind": "bool"
@@ -374,15 +346,6 @@ export const AGENT_WIDGETS = {
         },
         {
           "id": "i5",
-          "label": "travel documents",
-          "value": false,
-          "domain": {
-            "kind": "bool"
-          },
-          "done": false
-        },
-        {
-          "id": "i6",
           "label": "shoes",
           "value": false,
           "domain": {
@@ -391,8 +354,17 @@ export const AGENT_WIDGETS = {
           "done": false
         },
         {
+          "id": "i6",
+          "label": "underwear and socks",
+          "value": false,
+          "domain": {
+            "kind": "bool"
+          },
+          "done": false
+        },
+        {
           "id": "i7",
-          "label": "sunglasses",
+          "label": "water bottle",
           "value": false,
           "domain": {
             "kind": "bool"
@@ -412,12 +384,26 @@ export const AGENT_WIDGETS = {
         "id": "i0",
         "label": "me",
         "value": 0,
+        "domain": {
+          "kind": "range",
+          "min": 0,
+          "max": 999,
+          "step": 1,
+          "wrap": true
+        },
         "format": "integer"
       },
       {
         "id": "i1",
         "label": "Sam",
         "value": 0,
+        "domain": {
+          "kind": "range",
+          "min": 0,
+          "max": 999,
+          "step": 1,
+          "wrap": true
+        },
         "format": "integer"
       }
     ],
@@ -438,12 +424,26 @@ export const AGENT_WIDGETS = {
           "id": "i0",
           "label": "me",
           "value": 0,
+          "domain": {
+            "kind": "range",
+            "min": 0,
+            "max": 999,
+            "step": 1,
+            "wrap": true
+          },
           "format": "integer"
         },
         {
           "id": "i1",
           "label": "Sam",
           "value": 0,
+          "domain": {
+            "kind": "range",
+            "min": 0,
+            "max": 999,
+            "step": 1,
+            "wrap": true
+          },
           "format": "integer"
         }
       ],
@@ -495,12 +495,10 @@ export const AGENT_WIDGETS = {
     "selected": 0,
     "bindings": {
       "press": {
-        "op": "item.add",
-        "delta": 1
+        "op": "value.next"
       },
       "doublePress": {
-        "op": "item.add",
-        "delta": -1
+        "op": "value.prev"
       }
     },
     "start": {
@@ -559,21 +557,17 @@ export const AGENT_WIDGETS = {
           "options": [
             {
               "id": "free",
-              "label": "Free",
-              "glyph": "✓"
+              "label": "free"
             },
             {
               "id": "busy",
-              "label": "Busy",
-              "glyph": "×"
+              "label": "busy"
             },
             {
               "id": "unknown",
-              "label": "Unknown",
-              "glyph": "?"
+              "label": "unknown"
             }
-          ],
-          "wrap": true
+          ]
         },
         "format": "enumLabel"
       },
@@ -586,21 +580,17 @@ export const AGENT_WIDGETS = {
           "options": [
             {
               "id": "free",
-              "label": "Free",
-              "glyph": "✓"
+              "label": "free"
             },
             {
               "id": "busy",
-              "label": "Busy",
-              "glyph": "×"
+              "label": "busy"
             },
             {
               "id": "unknown",
-              "label": "Unknown",
-              "glyph": "?"
+              "label": "unknown"
             }
-          ],
-          "wrap": true
+          ]
         },
         "format": "enumLabel"
       },
@@ -613,21 +603,17 @@ export const AGENT_WIDGETS = {
           "options": [
             {
               "id": "free",
-              "label": "Free",
-              "glyph": "✓"
+              "label": "free"
             },
             {
               "id": "busy",
-              "label": "Busy",
-              "glyph": "×"
+              "label": "busy"
             },
             {
               "id": "unknown",
-              "label": "Unknown",
-              "glyph": "?"
+              "label": "unknown"
             }
-          ],
-          "wrap": true
+          ]
         },
         "format": "enumLabel"
       }
@@ -638,12 +624,6 @@ export const AGENT_WIDGETS = {
         "op": "value.next"
       },
       "doublePress": {
-        "op": "value.prev"
-      },
-      "swipeUp": {
-        "op": "value.next"
-      },
-      "swipeDown": {
         "op": "value.prev"
       }
     },
@@ -658,21 +638,17 @@ export const AGENT_WIDGETS = {
             "options": [
               {
                 "id": "free",
-                "label": "Free",
-                "glyph": "✓"
+                "label": "free"
               },
               {
                 "id": "busy",
-                "label": "Busy",
-                "glyph": "×"
+                "label": "busy"
               },
               {
                 "id": "unknown",
-                "label": "Unknown",
-                "glyph": "?"
+                "label": "unknown"
               }
-            ],
-            "wrap": true
+            ]
           },
           "format": "enumLabel"
         },
@@ -685,21 +661,17 @@ export const AGENT_WIDGETS = {
             "options": [
               {
                 "id": "free",
-                "label": "Free",
-                "glyph": "✓"
+                "label": "free"
               },
               {
                 "id": "busy",
-                "label": "Busy",
-                "glyph": "×"
+                "label": "busy"
               },
               {
                 "id": "unknown",
-                "label": "Unknown",
-                "glyph": "?"
+                "label": "unknown"
               }
-            ],
-            "wrap": true
+            ]
           },
           "format": "enumLabel"
         },
@@ -712,21 +684,17 @@ export const AGENT_WIDGETS = {
             "options": [
               {
                 "id": "free",
-                "label": "Free",
-                "glyph": "✓"
+                "label": "free"
               },
               {
                 "id": "busy",
-                "label": "Busy",
-                "glyph": "×"
+                "label": "busy"
               },
               {
                 "id": "unknown",
-                "label": "Unknown",
-                "glyph": "?"
+                "label": "unknown"
               }
-            ],
-            "wrap": true
+            ]
           },
           "format": "enumLabel"
         }
@@ -875,12 +843,6 @@ export const AGENT_WIDGETS = {
       },
       "doublePress": {
         "op": "value.prev"
-      },
-      "swipeUp": {
-        "op": "value.prev"
-      },
-      "swipeDown": {
-        "op": "value.next"
       }
     },
     "start": {
@@ -1043,11 +1005,8 @@ export const AGENT_WIDGETS = {
     },
     "source": {
       "plugin": "gmail",
-      "tool": "search",
-      "args": {
-        "query": "is:unread",
-        "max": 3
-      }
+      "tool": "",
+      "args": {}
     },
     "start": {
       "items": [
@@ -1070,49 +1029,49 @@ export const AGENT_WIDGETS = {
     "items": [
       {
         "id": "i0",
-        "label": "7 + 8 = ?",
+        "label": "What is 7 × 8?",
         "open": {
-          "body": "15",
+          "body": "56",
           "target": "sidebar"
         }
       },
       {
         "id": "i1",
-        "label": "9 × 6 = ?",
-        "open": {
-          "body": "54",
-          "target": "sidebar"
-        }
-      },
-      {
-        "id": "i2",
-        "label": "45 ÷ 5 = ?",
-        "open": {
-          "body": "9",
-          "target": "sidebar"
-        }
-      },
-      {
-        "id": "i3",
-        "label": "12² = ?",
-        "open": {
-          "body": "144",
-          "target": "sidebar"
-        }
-      },
-      {
-        "id": "i4",
-        "label": "⅔ of 18 = ?",
+        "label": "What is 144 ÷ 12?",
         "open": {
           "body": "12",
           "target": "sidebar"
         }
       },
       {
-        "id": "i5",
-        "label": "25% of 80 = ?",
+        "id": "i2",
+        "label": "What is 15% of 200?",
         "open": {
-          "body": "20",
+          "body": "30",
+          "target": "sidebar"
+        }
+      },
+      {
+        "id": "i3",
+        "label": "What is 9²?",
+        "open": {
+          "body": "81",
+          "target": "sidebar"
+        }
+      },
+      {
+        "id": "i4",
+        "label": "What is √64?",
+        "open": {
+          "body": "8",
+          "target": "sidebar"
+        }
+      },
+      {
+        "id": "i5",
+        "label": "What is 3/4 + 1/4?",
+        "open": {
+          "body": "1",
           "target": "sidebar"
         }
       }
@@ -1122,71 +1081,57 @@ export const AGENT_WIDGETS = {
       "press": {
         "op": "view.open"
       },
-      "swipeUp": {
-        "op": "page.next"
-      },
-      "swipeDown": {
-        "op": "page.prev"
+      "doublePress": {
+        "op": "view.close"
       }
-    },
-    "sidebar": {
-      "rows": [
-        {
-          "label": "show answer",
-          "open": {
-            "body": "Select a card to reveal its answer.",
-            "target": "sidebar"
-          }
-        }
-      ]
     },
     "start": {
       "items": [
         {
           "id": "i0",
-          "label": "7 + 8 = ?",
+          "label": "What is 7 × 8?",
           "open": {
-            "body": "15",
+            "body": "56",
             "target": "sidebar"
           }
         },
         {
           "id": "i1",
-          "label": "9 × 6 = ?",
-          "open": {
-            "body": "54",
-            "target": "sidebar"
-          }
-        },
-        {
-          "id": "i2",
-          "label": "45 ÷ 5 = ?",
-          "open": {
-            "body": "9",
-            "target": "sidebar"
-          }
-        },
-        {
-          "id": "i3",
-          "label": "12² = ?",
-          "open": {
-            "body": "144",
-            "target": "sidebar"
-          }
-        },
-        {
-          "id": "i4",
-          "label": "⅔ of 18 = ?",
+          "label": "What is 144 ÷ 12?",
           "open": {
             "body": "12",
             "target": "sidebar"
           }
         },
         {
-          "id": "i5",
-          "label": "25% of 80 = ?",
+          "id": "i2",
+          "label": "What is 15% of 200?",
           "open": {
-            "body": "20",
+            "body": "30",
+            "target": "sidebar"
+          }
+        },
+        {
+          "id": "i3",
+          "label": "What is 9²?",
+          "open": {
+            "body": "81",
+            "target": "sidebar"
+          }
+        },
+        {
+          "id": "i4",
+          "label": "What is √64?",
+          "open": {
+            "body": "8",
+            "target": "sidebar"
+          }
+        },
+        {
+          "id": "i5",
+          "label": "What is 3/4 + 1/4?",
+          "open": {
+            "body": "1",
             "target": "sidebar"
           }
         }
@@ -1207,10 +1152,10 @@ export const AGENT_WIDGETS = {
     "type": "reader",
     "title": "water cycle",
     "pages": [
-      "The water cycle is the continuous movement of water between Earth’s surface, the atmosphere, and underground.",
-      "Heat from the Sun causes evaporation from oceans, lakes, and soil. Plants add water vapor through transpiration.",
-      "As moist air rises and cools, condensation forms clouds. When droplets or ice crystals grow heavy, precipitation falls as rain, snow, sleet, or hail.",
-      "Water collects in rivers, lakes, glaciers, and oceans. Some soaks into the ground as groundwater, and the cycle begins again."
+      "The water cycle is the continuous movement of water through Earth’s atmosphere, land, oceans, and living things.",
+      "Sunlight causes evaporation from oceans, lakes, and soil. Plants release water vapor through transpiration. Together, these processes add moisture to the air.",
+      "As moist air rises and cools, condensation forms clouds. When droplets or ice crystals become heavy enough, precipitation falls as rain, snow, sleet, or hail.",
+      "Water collects in rivers, lakes, groundwater, and oceans. Some soaks into the soil, while runoff flows downhill. The cycle then begins again."
     ],
     "page": 0,
     "bindings": {
@@ -1218,10 +1163,10 @@ export const AGENT_WIDGETS = {
         "op": "page.next"
       },
       "swipeDown": {
-        "op": "page.prev"
+        "op": "page.next"
       },
       "swipeUp": {
-        "op": "page.next"
+        "op": "page.prev"
       },
       "doublePress": {
         "op": "page.prev"
@@ -1236,7 +1181,7 @@ export const AGENT_WIDGETS = {
     "type": "countdown",
     "title": "25 minute timer",
     "countdown": {
-      "endsAt": "2026-11-27T17:58:35.379Z",
+      "endsAt": "2026-11-27T18:34:35.523Z",
       "durationSec": 1500
     },
     "bindings": {
@@ -1250,43 +1195,14 @@ export const AGENT_WIDGETS = {
       "swipeDown": {
         "op": "timer.add",
         "seconds": -60
+      },
+      "doublePress": {
+        "op": "widget.reset"
       }
-    },
-    "sidebar": {
-      "rows": [
-        {
-          "label": "1 min",
-          "action": {
-            "op": "timer.set",
-            "seconds": 60
-          }
-        },
-        {
-          "label": "5 min",
-          "action": {
-            "op": "timer.set",
-            "seconds": 300
-          }
-        },
-        {
-          "label": "25 min",
-          "action": {
-            "op": "timer.set",
-            "seconds": 1500
-          }
-        },
-        {
-          "label": "+1 min",
-          "action": {
-            "op": "timer.add",
-            "seconds": 60
-          }
-        }
-      ]
     },
     "start": {
       "countdown": {
-        "endsAt": "2026-11-27T17:58:35.379Z",
+        "endsAt": "2026-11-27T18:34:35.523Z",
         "durationSec": 1500
       }
     }
@@ -1329,31 +1245,6 @@ export const TILES: Tile[] = [
       countdown: {
         "endsAt": "2026-11-26T17:12:47.000Z",
         "durationSec": 600
-      },
-      sidebar: {
-        "rows": [
-          {
-            "label": "1 min",
-            "action": {
-              "op": "timer.set",
-              "seconds": 60
-            }
-          },
-          {
-            "label": "5 min",
-            "action": {
-              "op": "timer.set",
-              "seconds": 300
-            }
-          },
-          {
-            "label": "10 min",
-            "action": {
-              "op": "timer.set",
-              "seconds": 600
-            }
-          }
-        ]
       },
     },
   },
@@ -1465,12 +1356,26 @@ export const TILES: Tile[] = [
           "id": "i0",
           "label": "me",
           "value": 3,
+          "domain": {
+            "kind": "range",
+            "min": 0,
+            "max": 999,
+            "step": 1,
+            "wrap": true
+          },
           "format": "integer"
         },
         {
           "id": "i1",
           "label": "Sam",
           "value": 2,
+          "domain": {
+            "kind": "range",
+            "min": 0,
+            "max": 999,
+            "step": 1,
+            "wrap": true
+          },
           "format": "integer"
         }
       ],
@@ -1478,9 +1383,7 @@ export const TILES: Tile[] = [
     selected: 0,
   },
   {
-    // caption: fresh drafter run, "rate trattoria, osteria and risotteria out of five" — captured 2026-11-27 on
-    // gpt-5.6-luna; the bindings are the re-capture after the one-gesture-per-action rule (3 of 3 runs), where
-    // the `51d67bd` run had a swipe up repeating the press and two ways to take a point off.
+    // caption: fresh drafter run, "rate trattoria, osteria and risotteria out of five" — captured 2026-11-27 at `51d67bd` on gpt-5.6-luna.
     // The first run of "rate trattoria, osteria and risotteria out of five" came back thin (the first run of "rate these risotto places out of five" drew two rows called "place 1" and "place 2"), so the sentence names the content; this is its one run.
     id: 'rating',
     group: 'rows',
@@ -1549,21 +1452,17 @@ export const TILES: Tile[] = [
             "options": [
               {
                 "id": "free",
-                "label": "Free",
-                "glyph": "✓"
+                "label": "free"
               },
               {
                 "id": "busy",
-                "label": "Busy",
-                "glyph": "×"
+                "label": "busy"
               },
               {
                 "id": "unknown",
-                "label": "Unknown",
-                "glyph": "?"
+                "label": "unknown"
               }
-            ],
-            "wrap": true
+            ]
           },
           "format": "enumLabel"
         },
@@ -1576,21 +1475,17 @@ export const TILES: Tile[] = [
             "options": [
               {
                 "id": "free",
-                "label": "Free",
-                "glyph": "✓"
+                "label": "free"
               },
               {
                 "id": "busy",
-                "label": "Busy",
-                "glyph": "×"
+                "label": "busy"
               },
               {
                 "id": "unknown",
-                "label": "Unknown",
-                "glyph": "?"
+                "label": "unknown"
               }
-            ],
-            "wrap": true
+            ]
           },
           "format": "enumLabel"
         },
@@ -1603,21 +1498,17 @@ export const TILES: Tile[] = [
             "options": [
               {
                 "id": "free",
-                "label": "Free",
-                "glyph": "✓"
+                "label": "free"
               },
               {
                 "id": "busy",
-                "label": "Busy",
-                "glyph": "×"
+                "label": "busy"
               },
               {
                 "id": "unknown",
-                "label": "Unknown",
-                "glyph": "?"
+                "label": "unknown"
               }
-            ],
-            "wrap": true
+            ]
           },
           "format": "enumLabel"
         }
@@ -1769,16 +1660,15 @@ export const TILES: Tile[] = [
     selected: 0,
   },
   {
-    // caption: fresh drafter run, "inbox with three unread messages" — captured 2026-11-27 on gpt-5.6-luna, again
-    // after the connection rule (3 of 3 runs): at `51d67bd` this sentence drew three invented rows with nothing
-    // behind them, and the band promised a press.
+    // caption: fresh drafter run, "inbox with three unread messages" — captured 2026-11-27 at `51d67bd` on gpt-5.6-luna.
+    // The sentence is the intent case's; this is a fresh run of it, not a copy of the test's fixture.
     id: 'inbox',
     group: 'rows',
     says: "inbox with three unread messages",
     note: "No inbox connected, so the widget is the connection: one action row and `not connected` in the title.",
     provenance: 'agent',
     widget: AGENT_WIDGETS.inbox,
-    selected: 0,
+    selected: 1,
   },
   {
     // caption: fresh drafter run, "make math flashcards" — captured 2026-11-27 at `51d67bd` on gpt-5.6-luna.
@@ -1831,31 +1721,6 @@ export const TILES: Tile[] = [
       countdown: {
         "endsAt": "2026-11-26T17:28:31.000Z",
         "durationSec": 1500
-      },
-      sidebar: {
-        "rows": [
-          {
-            "label": "1 min",
-            "action": {
-              "op": "timer.set",
-              "seconds": 60
-            }
-          },
-          {
-            "label": "5 min",
-            "action": {
-              "op": "timer.set",
-              "seconds": 300
-            }
-          },
-          {
-            "label": "25 min",
-            "action": {
-              "op": "timer.set",
-              "seconds": 1500
-            }
-          }
-        ]
       },
     },
     sidebar: true,
