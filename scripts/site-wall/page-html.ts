@@ -4,6 +4,7 @@ import {
   LIST_ROW_PX,
   REGIONS,
   componentFor,
+  glyphFor,
   homeBorderRow,
   homePage,
   homePageIndicator,
@@ -29,17 +30,26 @@ import { pngDataUri } from './png.js';
 
 /** One tile: the sentence that produced it (or the named screen that was not said) and its page. */
 export type WallTile = {
+  /** The fixture's anchor id, from the tile module. */
+  id?: string;
   /** The sentence the drafter accepted, exactly as the wearer said it. */
   said?: string;
   /** A screen that is not a sentence's result, such as the library home. */
   label?: string;
-  /** One clause on what the widget does, in the page's voice. */
+  /** One clause on what the tile shows. */
   does: string;
   widget?: Widget;
   home?: HomeState;
+  /** The bordered row, when the fixture names one. */
+  selected?: number;
+  /** Draw the widget's panel over the body. */
+  sidebar?: boolean;
   /** The instant the tile is drawn at, so a counting figure is stable between runs. */
   now?: number;
 };
+
+/** The glyph the text host marks its bordered row with: `›`, or `>` where the font lacks it. */
+const CURSOR = glyphFor('cursor');
 
 /** The fixed instant a tile without its own `now` is drawn at: a printed page must not drift. */
 export const WALL_NOW = Date.parse('2026-11-26T18:00:00Z');
@@ -84,28 +94,38 @@ function rowHtml(label: string, selected: boolean): string {
   return `<div class="row${selected ? ' sel' : ''}">${span(label)}</div>`;
 }
 
+/** A container's rectangle, in the canvas units the page's `--u` already measures. */
+const rect = (x: number, y: number, width: number, height?: number): string =>
+  `left:calc(${x} * var(--u));top:calc(${y - BANDS.body.y} * var(--u));width:calc(${width} * var(--u))`
+  + (height == null ? '' : `;height:calc(${height} * var(--u))`);
+
 /** The body's containers, placed at the canvas coordinates the renderer gave them. */
 function bodyHtml(page: LensPage, selected: number): string {
   const out: string[] = [];
   for (const list of page.listObject ?? []) {
     const labels = list.itemContainer.itemName;
-    // A firmware list draws five 40 px rows and is vertically centred when it holds fewer.
-    const top = Math.max(0, Math.round((list.height - labels.length * LIST_ROW_PX) / 2));
-    const rows = labels.map((label, i) => rowHtml(label, i === selected)).join('');
-    out.push(`<div class="rows" style="top:calc(${top} * var(--u))">${rows}</div>`);
+    const panel = list.containerName === 'sidebar';
+    // A firmware list draws whole 40 px rows and is vertically centred when it holds fewer.
+    const centre = Math.max(0, Math.round((list.height - labels.length * LIST_ROW_PX) / 2));
+    // A rebuilt container puts its border on row 1, so the panel's bordered row is its top
+    // one; the body's is the row the widget has selected.
+    const rows = labels.map((label, i) => rowHtml(label, i === (panel ? 0 : selected))).join('');
+    out.push(`<div class="rows" style="${rect(list.xPosition, list.yPosition + centre, list.width)}">${rows}</div>`);
   }
   for (const box of page.textObject) {
-    if (box.containerName !== 'body') continue;
-    // Prose is one long paragraph in the container: the firmware wraps it at the width
-    // it has, so the page wraps it with the package's own rule rather than clipping it.
-    const lines = wrapLines(box.content, box.width - (box.paddingLength ?? 0))
-      .map((line) => `<div class="line">${esc(line)}</div>`).join('');
-    out.push(`<div class="lines" style="top:calc(${box.yPosition - BANDS.body.y} * var(--u))">${lines}</div>`);
+    if (box.containerName !== 'body' && box.containerName !== 'sidebar') continue;
+    // Prose is one long paragraph in the container: the firmware wraps it at the width it
+    // has, so the page wraps it with the package's own rule rather than clipping it. The
+    // text host marks its bordered row with a cursor glyph and no box; the wall draws the
+    // row as the box instead, so a press's target reads the same on every tile.
+    const lines = wrapLines(box.content, box.width - (box.paddingLength ?? 0)).map((line) => {
+      const bordered = box.containerName === 'body' && line.startsWith(CURSOR);
+      return `<div class="line${bordered ? ' sel' : ''}">${esc(bordered ? ` ${line.slice(CURSOR.length)}` : line)}</div>`;
+    }).join('');
+    out.push(`<div class="lines" style="${rect(box.xPosition, box.yPosition, box.width)}">${lines}</div>`);
   }
   for (const image of page.imageObject ?? []) {
-    const box = `left:calc(${image.xPosition} * var(--u));top:calc(${image.yPosition - BANDS.body.y} * var(--u))`
-      + `;width:calc(${image.width} * var(--u));height:calc(${image.height} * var(--u))`;
-    out.push(`<img class="fig" alt="" style="${box}" src="${pngDataUri(image.width, image.height, image.data)}">`);
+    out.push(`<img class="fig" alt="" style="${rect(image.xPosition, image.yPosition, image.width, image.height)}" src="${pngDataUri(image.width, image.height, image.data)}">`);
   }
   return `<div class="band body">${out.join('')}</div>`;
 }
@@ -119,10 +139,10 @@ export function tileHtml(tile: WallTile): string {
   if (!!tile.widget === !!tile.home) throw new Error('a wall tile is one widget or the home library, never both');
   if (!tile.said && !tile.label) throw new Error('a wall tile is captioned by the sentence that made it, or by a label');
   const now = tile.now ?? WALL_NOW;
-  const page = tile.home ? homePage(tile.home) : renderPage(tile.widget!, now, 0);
+  const page = tile.home ? homePage(tile.home) : renderPage(tile.widget!, now, 0, { sidebar: !!tile.sidebar });
   const selected = tile.home
     ? homeBorderRow(tile.home)
-    : itemRow(tile.widget!, tile.widget!.selected ?? 0);
+    : itemRow(tile.widget!, tile.selected ?? tile.widget!.selected ?? 0);
   const indicator = tile.home
     ? homePageIndicator(tile.home)
     : pageIndicatorFor(componentFor(tile.widget!), view(tile.widget!, now, 0), REGIONS.body);

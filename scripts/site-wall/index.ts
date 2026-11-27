@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { WALL_TILES } from './fixtures.js';
+import { WALL_TILES } from './wall-tiles.js';
 import { drawableTiles, wallHtml } from './page-html.js';
 
 /**
