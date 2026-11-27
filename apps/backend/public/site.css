@@ -101,6 +101,8 @@ section { margin-top: 56px; }
 .tile .rows { overflow: hidden; }
 .tile .row { height: calc(40 * var(--u)); }
 .tile .line { height: calc(27 * var(--u)); padding: 0 calc(4 * var(--u)); white-space: pre; color: var(--lens-3); }
+/* Prose wraps here: the lens breaks it at its own measured width, and the browser's font
+   is wider. See scripts/site-wall/page-html.ts for why the wall spends a break, not type. */
 .tile .line.prose { height: auto; white-space: normal; }
 .tile .line.cells { display: flex; justify-content: space-between; gap: calc(12 * var(--u)); white-space: normal; }
 .tile .line.cells span { white-space: pre; }
