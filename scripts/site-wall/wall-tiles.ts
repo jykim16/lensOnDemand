@@ -43,7 +43,7 @@ const CLAUSE: Record<string, string> = {
   rating: 'the same scores drawn as pips',
   presence: 'a closed set of answers, one row each',
   grades: 'one letter per class',
-  inbox: 'messages you press to read',
+  inbox: 'Gmail\u2019s three newest, once it\u2019s connected',
   deck: 'cards whose answers open on the panel',
   text: 'one short answer',
   reader: 'pages you turn with a press',
