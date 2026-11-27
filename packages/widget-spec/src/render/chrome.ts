@@ -60,11 +60,13 @@ export function titleText(title: string, indicator = '', width = INNER_W): strin
 /**
  * The data state's word for the title slot (widget-types.md §2). It is dated when it
  * is stale, because "the list hasn't synced since I left the house" and "the glasses
- * are broken" are different facts, and `ready` says nothing at all.
+ * are broken" are different facts, and `ready` says nothing at all. `unconnected` reads
+ * as the fact the wearer can act on, not as the state's own name.
  */
 export function dataStateLabel(w: Widget, now = Date.now()): string {
   const data = w.dataState;
   if (!data || data.state === 'ready') return '';
+  if (data.state === 'unconnected') return 'not connected';
   if (data.state !== 'stale') return data.state;
   const age = data.asOf ? now - Date.parse(data.asOf) : NaN;
   return Number.isFinite(age) ? `stale · ${ageText(Math.max(0, age))}` : 'stale';

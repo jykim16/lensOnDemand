@@ -1,6 +1,6 @@
 import { Agent, OpenAIProvider, Runner, tool, type Model } from '@openai/agents';
 import {
-  AgentOutputSchema, LIMITS, toWidget, fillParams, fallbackWidget, withDefaults,
+  AgentOutputSchema, LIMITS, toWidget, fillParams, fallbackWidget, withDefaults, connectWidget,
   type AgentOutput, type SavedWidget, type Widget,
 } from '@lod/widget-spec';
 import type { PluginManifest, ToolContext } from '@lod/plugin-kit';
@@ -61,6 +61,13 @@ function guide(deps: AgentDeps): string {
     'is a clock; "start a stopwatch" is a stopwatch.',
     'A list opens the selected row only when every item carries a ref from a tool and the widget has a source;',
     'bind press to {op:"item.open"} only then. A list you write yourself has no refs, so never bind item.open on it.',
+    'A widget whose source you cannot read is a connection, not content. When the ask needs a plugin you have no tools',
+    'for, that plugin is not connected and you have nothing to put in it: author the connection instead. The widget',
+    'keeps its source and carries one row, an action row labelled "connect gmail" (lowercase, the plugin\'s own name)',
+    'whose action is {op:"plugin.connect",plugin:"gmail"}, with press bound to that same action and nothing else in the',
+    'widget. Never invent rows to fill it: "Unread message 1" with nothing behind it is a lie that looks like data and',
+    'answers nothing, which is worse than an empty list. The backend marks the widget not connected and the screen draws',
+    'that one row until the wearer connects it.',
     'A deck is a list of cards, four to eight of them, every card written out. When the ask names no subject ("quiz me",',
     '"make flashcards"), choose an everyday one — arithmetic, capitals — and write the cards: never a card asking the wearer',
     'what to study. A card answers itself: its label is the question, or the question\'s few words, and its answer is the',
@@ -95,6 +102,9 @@ function guide(deps: AgentDeps): string {
     'cell\'s domain: a range cell binds {op:"item.add",delta} (or {op:"value.next"} and {op:"value.prev"}), a bool cell',
     '{op:"item.toggle"}, and an enum cell {op:"value.next"} and {op:"value.prev"} — item.add on a row with nothing to',
     'count advertises an increment the row cannot do, and the hint band is the only instruction the wearer gets.',
+    'One gesture per action: the press carries the widget\'s primary action, and a second gesture bound to the same',
+    'action is a wasted affordance — the band spends its width saying one thing twice and the wearer learns nothing.',
+    'Bind doublePress only when it does something the press cannot, such as taking back what the press just did.',
     'For data, call the read-only tools first, then build the widget from their results. Put each item\'s plugin id in ref.',
     'For a list or checklist built from a tool, set source to that tool and its args so the lens can refresh, open and tick',
     'items: source is {plugin, tool, argsJson, ttlSec}, with ttlSec copied from the tool\'s own hint when it has one and',
@@ -186,6 +196,20 @@ export function cleanDescription(raw: string | null | undefined): string | null 
   const text = plain(String(raw ?? '').replace(/^["'“”]+|["'“”]+$/g, ''));
   return text ? text.slice(0, DESCRIPTION_CHARS) : null;
 }
+
+/**
+ * The truth behind the connection (widget-types.md §2): a source whose plugin has no working
+ * connection has nothing to read, whatever rows were written beside it. The draft becomes the
+ * connection itself — one row, the press that opens it — rather than a list of labels that look
+ * like an inbox. The drafter is told this shape and usually writes it; this is the half that
+ * holds when it does not, because a plausible fabrication is worse than an empty list.
+ */
+function withConnection(w: Widget, connected: string[]): Widget {
+  return w.source && !connected.includes(w.source.plugin) ? connectWidget(w) : w;
+}
+
+/** The plugins this run could actually read: the ones with a working connection. */
+const readable = (deps: AgentDeps) => deps.connected.map(({ manifest }) => manifest.name);
 
 /**
  * A narrow edit must not unlink a tool-backed widget: when the type is unchanged
@@ -285,7 +309,7 @@ export async function requestWidget(
       };
     }
     if (!out.widget) throw new Error('agent returned no widget');
-    const widget = withDefaults(readerPages(toWidget(out.widget, { id })));
+    const widget = withConnection(withDefaults(readerPages(toWidget(out.widget, { id }))), readable(deps));
     return { widget, triggers: cleanTriggers(out.triggers, widget.title), description, output: out };
   } catch (e) {
     return {
@@ -312,7 +336,10 @@ export async function refineWidget(
     const out = AgentOutputSchema.parse((await runAgent({ ...deps, current: original, refine: true }, instruction)).finalOutput);
     if (!out.widget) throw new Error(out.kind === 'saved' ? 'a refinement has to return the widget itself' : 'agent returned no widget');
     // The id stays the draft's own: the studio keys its preview, its test requests and its save on it.
-    const widget = keepSource(original, withDefaults(readerPages(toWidget(out.widget, { id: original.id }))));
+    const widget = withConnection(
+      keepSource(original, withDefaults(readerPages(toWidget(out.widget, { id: original.id })))),
+      readable(deps),
+    );
     return { widget, triggers: cleanTriggers(out.triggers, widget.title), description: cleanDescription(out.description) };
   } catch (e) {
     return { widget: original, triggers: [], description: null, error: e instanceof Error ? e.message : String(e) };

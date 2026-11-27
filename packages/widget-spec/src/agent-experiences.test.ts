@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AgentWidgetSchema, applyOp, createWidget, FORMATS, renderPage, sidebarRows, toWidget, WidgetSchema,
+  AgentWidgetSchema, applyOp, createWidget, FORMATS, glyphFor, hintText, renderPage, sidebarRows, toWidget, WidgetSchema,
   type AgentWidget, type LensPage, type Widget,
 } from './index.js';
 
@@ -554,5 +554,115 @@ describe('the schema is the model\u2019s output type, so it is strict', () => {
 
   it('refuses a format the registry does not know, rather than dropping it', () => {
     expect(() => output({ items: [row({ label: 'a', value: 1, format: 'sparkline' })] })).toThrow();
+  });
+});
+
+/**
+ * Two rules the drafter is held to at the boundary, both found on the marketing page's wall
+ * (widget-types.md §2 and §4.3). The prompt teaches them, the strict output type can express
+ * them, and here is what the runtime does with each answer — because a prompt line the harness
+ * does not enforce is a hope, not a rule.
+ */
+describe('the drafter’s own rules, applied as the output becomes a widget', () => {
+  it('draws the connection when the drafter says its source is not connected', () => {
+    const w = authored({
+      type: 'list', title: 'inbox with three unread messages',
+      items: [row({ label: 'connect gmail', action: { op: 'plugin.connect', plugin: 'gmail' } })],
+      bindings: [{ gesture: 'press', action: { op: 'plugin.connect', plugin: 'gmail' } }],
+      source: { plugin: 'gmail', tool: 'search', argsJson: '{"query":"is:unread"}', ttlSec: null },
+    });
+    expect(w.dataState?.state).toBe('unconnected');
+    expect(w.items).toHaveLength(1);
+    expect(w.items![0]!.label).toBe('connect gmail');
+    expect(w.items![0]!.action).toEqual({ op: 'plugin.connect', plugin: 'gmail' });
+    expect(w.bindings.press).toEqual({ op: 'plugin.connect', plugin: 'gmail' });
+    // Nothing of what the model also wrote is kept: the row is the whole widget.
+    expect(w.body).toBeUndefined();
+    expect(w.pages).toBeUndefined();
+  });
+
+  it('drops the content a connect row was authored beside, rather than drawing it', () => {
+    // A model that writes the connection and an inbox in one answer: the connection wins,
+    // because the rows are what it said it cannot have.
+    const w = authored({
+      type: 'list', title: 'unread mail',
+      items: [
+        row({ label: 'connect gmail', action: { op: 'plugin.connect', plugin: 'gmail' } }),
+        row({ label: 'Unread message 1' }),
+      ],
+      bindings: [{ gesture: 'press', action: { op: 'plugin.connect', plugin: 'gmail' } }],
+      source: { plugin: 'gmail', tool: 'search', argsJson: '{}', ttlSec: null },
+    });
+    expect(w.items!.map((i) => i.label)).toEqual(['connect gmail']);
+  });
+
+  it('binds one gesture per action, keeping the press’s own action whole', () => {
+    // The wall's packing tile: press, swipe up and swipe down all bound to item.toggle.
+    const packing = authored({
+      type: 'checklist', title: 'packing list',
+      items: [row({ label: 'Clothes', done: false }), row({ label: 'Wallet', done: false })],
+      bindings: [
+        { gesture: 'press', action: { op: 'item.toggle' } },
+        { gesture: 'swipeUp', action: { op: 'item.toggle' } },
+        { gesture: 'swipeDown', action: { op: 'item.toggle' } },
+      ],
+    });
+    expect(packing.bindings).toEqual({ press: { op: 'item.toggle' } });
+    // Its ratings tile: two ways to take a point off, and a swipe that repeated the press.
+    const ratings = authored({
+      type: 'list', title: 'risotto places',
+      items: [row({ label: 'Trattoria', value: 0, domain: domain({ kind: 'range', min: 0, max: 5, step: 1 }), format: 'pips' })],
+      bindings: [
+        { gesture: 'press', action: { op: 'item.add', delta: 1 } },
+        { gesture: 'swipeUp', action: { op: 'item.add', delta: 1 } },
+        { gesture: 'swipeDown', action: { op: 'item.add', delta: -1 } },
+        { gesture: 'doublePress', action: { op: 'item.add', delta: -1 } },
+      ],
+    });
+    expect(ratings.bindings).toEqual({ press: { op: 'item.add', delta: 1 }, doublePress: { op: 'item.add', delta: -1 } });
+  });
+
+  it('reads two gestures as one when they print the same word, whatever op they use', () => {
+    // The drafter's own answer for the same sentence on another run: the press steps the range
+    // forward, and `value.prev` takes a point off in a different spelling than `item.add -1`.
+    // The band prints `-1` over both, so one of them goes.
+    const w = authored({
+      type: 'list', title: 'risotto places',
+      items: [row({ label: 'place 1', value: 0, domain: domain({ kind: 'range', min: 0, max: 5, step: 1 }), format: 'pips' })],
+      bindings: [
+        { gesture: 'press', action: { op: 'value.next' } },
+        { gesture: 'doublePress', action: { op: 'item.add', delta: -1 } },
+        { gesture: 'swipeDown', action: { op: 'value.prev' } },
+      ],
+    });
+    expect(w.bindings).toEqual({ press: { op: 'value.next' }, doublePress: { op: 'item.add', delta: -1 } });
+    expect(hintText(w, {}, now).match(/-1/g)).toHaveLength(1);
+  });
+
+  it('drops a swipe the type’s own default already answers', () => {
+    // No double press in the answer at all: the scored list's default fills one, and the swipe
+    // that says the same word is the alias nobody needs. This is the run that shipped `↓ -1`
+    // beside `2× -1` even with the answer's own duplicates removed.
+    const w = authored({
+      type: 'list', title: 'risotto places',
+      items: [row({ label: 'place 1', value: 0, domain: domain({ kind: 'range', min: 0, max: 5, step: 1 }), format: 'pips' })],
+      bindings: [
+        { gesture: 'press', action: { op: 'value.next' } },
+        { gesture: 'swipeUp', action: { op: 'value.prev' } },
+      ],
+    });
+    expect(w.bindings).toEqual({ press: { op: 'value.next' }, doublePress: { op: 'item.add', delta: -1 } });
+  });
+
+  it('keeps a double press that does something the press cannot', () => {
+    const deck = authored({
+      type: 'list', title: 'maths',
+      items: [row({ label: '7 × 8', open: prose({ body: '56', target: 'sidebar' }) })],
+      bindings: [
+        { gesture: 'press', action: { op: 'item.open' } },
+        { gesture: 'doublePress', action: { op: 'data.refresh' } },
+      ],
+    });
+    expect(deck.bindings.doublePress).toEqual({ op: 'data.refresh' });
   });
 });

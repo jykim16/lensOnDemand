@@ -548,26 +548,26 @@ export const AGENT_WIDGETS = {
   "inbox": {
     "id": "ww3-inbox-with",
     "type": "list",
-    "title": "Unread Inbox",
+    "title": "inbox with three unread messages",
     "items": [
       {
-        "id": "i0",
-        "label": "Unread message 1"
-      },
-      {
-        "id": "i1",
-        "label": "Unread message 2"
-      },
-      {
-        "id": "i2",
-        "label": "Unread message 3"
+        "id": "connect",
+        "label": "connect gmail",
+        "action": {
+          "op": "plugin.connect",
+          "plugin": "gmail"
+        }
       }
     ],
     "selected": 0,
     "bindings": {
       "press": {
-        "op": "item.open"
+        "op": "plugin.connect",
+        "plugin": "gmail"
       }
+    },
+    "dataState": {
+      "state": "unconnected"
     },
     "source": {
       "plugin": "gmail",
@@ -580,16 +580,12 @@ export const AGENT_WIDGETS = {
     "start": {
       "items": [
         {
-          "id": "i0",
-          "label": "Unread message 1"
-        },
-        {
-          "id": "i1",
-          "label": "Unread message 2"
-        },
-        {
-          "id": "i2",
-          "label": "Unread message 3"
+          "id": "connect",
+          "label": "connect gmail",
+          "action": {
+            "op": "plugin.connect",
+            "plugin": "gmail"
+          }
         }
       ],
       "selected": 0
@@ -777,24 +773,11 @@ export const AGENT_WIDGETS = {
       "press": {
         "op": "item.add",
         "delta": 1
+      },
+      "doublePress": {
+        "op": "item.add",
+        "delta": -1
       }
-    },
-    "sidebar": {
-      "rows": [
-        {
-          "label": "-1",
-          "action": {
-            "op": "item.add",
-            "delta": -1
-          }
-        },
-        {
-          "label": "Clear ratings",
-          "action": {
-            "op": "value.next"
-          }
-        }
-      ]
     },
     "start": {
       "items": [
@@ -1433,35 +1416,14 @@ export const TILES: Tile[] = [
   },
   {
     id: 'inbox',
-    // caption: drafter run, "inbox with three unread messages" — the three messages are the still.
+    // caption: drafter run, "inbox with three unread messages" — no Gmail connection, so the
+    // widget is the connection and nothing is filled in for a still.
     group: 'rows',
     says: 'inbox with three unread messages',
-    note: 'Plugin rows: a gmail source, and each row opens the message as prose on a press.',
-    provenance: 'agent+data',
-    widget: {
-      ...AGENT_WIDGETS.inbox,
-      items: [
-        {
-          id: 'i0',
-          label: 'Dana · lease renewal',
-          ref: 'msg-1',
-          open: { title: 'Dana Whitfield', body: 'Renewal is ready to sign. Same terms, one more year, and the parking spot is included this time.' },
-        },
-        {
-          id: 'i1',
-          label: 'Ravi · Q4 numbers',
-          ref: 'msg-2',
-          open: { title: 'Ravi Menon', body: 'Numbers are in for the quarter: two points over plan, and the churn we were worried about did not happen.' },
-        },
-        {
-          id: 'i2',
-          label: 'Studio · tomorrow',
-          ref: 'msg-3',
-          open: { title: 'Studio front desk', body: 'Your session moved to 9:00 tomorrow. The room is the same one, third floor, bring the laptop.' },
-        },
-      ],
-    },
-    selected: 1,
+    note: 'Unconnected: one action row, the connection itself, with `not connected` in the title.',
+    provenance: 'agent',
+    widget: AGENT_WIDGETS.inbox,
+    selected: 0,
   },
   {
     id: 'deck',

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Usage, type Model, type ModelRequest, type ModelResponse } from '@openai/agents';
 import { WidgetSchema, applyOp, withDefaults } from '@lod/widget-spec';
+import gmail from '@lod/plugin-gmail';
 import tasks from '@lod/plugin-tasks';
 import { buildAgent, cleanTriggers, refineWidget, requestWidget } from '../src/agent.js';
 
@@ -294,7 +295,11 @@ describe('refining a draft', () => {
       }] },
     ]]);
 
-    const r = await refineWidget(sourced, 'show the two newest', deps(model));
+    // The widget on screen carries gmail rows, so gmail is connected: a source that could not be
+    // read is the connection drawing, never a list of rows (widget-types.md §2).
+    const r = await refineWidget(sourced, 'show the two newest', {
+      ...deps(model), connected: [{ manifest: gmail, ctx: async () => ({ credential: 'tok', fetch: fakeFetch }) }],
+    });
 
     expect(r.error).toBeUndefined();
     expect(r.widget.items?.map((i) => i.ref)).toEqual(['m1', 'm2']);

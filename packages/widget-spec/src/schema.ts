@@ -158,6 +158,12 @@ export const ActionSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('selection.move'), delta: z.number().int() }),
   /** Ask the source again. The backend runs it; nothing in the widget moves. */
   z.object({ op: z.literal('data.refresh') }),
+  /**
+   * Open a plugin's connection (widget-types.md §2, `unconnected`): the one press an
+   * unconnected widget has. It names the plugin rather than a tool because there is no
+   * connection to call through — the row is the connection, so the action is too.
+   */
+  z.object({ op: z.literal('plugin.connect'), plugin: z.string() }),
   z.object({ op: z.literal('counter.add'), counterId: z.string(), delta: z.number().int() }),
   z.object({ op: z.literal('counter.undo') }),
   z.object({ op: z.enum(['page.next', 'page.prev']) }),
@@ -184,6 +190,13 @@ export const LIFECYCLE_OPS: readonly Action['op'][] = ['widget.save', 'widget.re
 
 /** The label of the sidebar's overflow row, the one row that runs nothing. */
 export const SIDEBAR_MORE_LABEL = 'more…';
+
+/**
+ * The label of the one row an unconnected widget draws (widget-types.md §2): the connection
+ * itself, named in the wearer's lowercase after the plugin. Built here so the drafter, the
+ * runtime and the band cannot word the same row two ways.
+ */
+export const connectLabel = (plugin: string) => `connect ${plugin}`;
 
 /**
  * A card's own panel rows, read lazily: the row schema is declared below the item that may carry
@@ -381,12 +394,13 @@ export type Sidebar = z.infer<typeof SidebarSchema>;
  */
 /**
  * Where a component's content came from outside the device, and whether it is current
- * (widget-types.md §2). Four states, drawn in the title band's one slot: `ready` says
+ * (widget-types.md §2). Five states, drawn in the title band's one slot: `ready` says
  * nothing, `loading` draws start-state data, `refreshing` keeps the old data and says
- * so, and `stale` keeps it at secondary brightness with its age. `asOf` is when the
- * data on screen was fetched, which is how `stale · 2m` is measured.
+ * so, `stale` keeps it at secondary brightness with its age, and `unconnected` draws the
+ * connection in place of content the widget cannot have. `asOf` is when the data on
+ * screen was fetched, which is how `stale · 2m` is measured.
  */
-export const DATA_STATES = ['ready', 'loading', 'refreshing', 'stale'] as const;
+export const DATA_STATES = ['ready', 'loading', 'refreshing', 'stale', 'unconnected'] as const;
 export const DataStateSchema = z.object({
   state: z.enum(DATA_STATES),
   /** ISO instant the data on screen was fetched; without it, stale is undated. */
@@ -540,6 +554,36 @@ export const WidgetSchema = z
         break;
       case 'text':
         break;
+    }
+
+    // The fifth data state (widget-types.md §2): a widget with nothing behind it draws the
+    // connection, never the content it cannot have. That makes the connection the whole
+    // widget — one action row naming its plugin, the press that opens it, and no content
+    // anywhere — so rows that claim to be data are refused here rather than drawn as an
+    // inbox the wearer presses and nothing answers. The state is a claim about the world the
+    // backend keeps true; this is the shape it is allowed to wear while it says so.
+    if (w.dataState?.state === 'unconnected') {
+      const plugin = w.source?.plugin;
+      need(!!plugin, 'an unconnected widget needs its source: the row it draws is the connection to that plugin');
+      const rows = w.items ?? [];
+      const action = rows[0]?.action;
+      need(
+        rows.length === 1 && action?.op === 'plugin.connect' && action.plugin === plugin,
+        `an unconnected widget draws one row, the connection itself (${plugin ? connectLabel(plugin) : 'connect <plugin>'}): `
+          + 'rows that carry no ref are content the widget cannot have',
+      );
+      need(
+        !w.body && !w.pages?.length && !w.countdown && !w.counters?.length,
+        'an unconnected widget has no content: it draws the connection in place of what it cannot read',
+      );
+      need(
+        presenterOf(w.type) === 'rows',
+        `an unconnected ${w.type} widget draws the connection, which is a row: a ${presenterOf(w.type)} presenter has nothing to draw it with`,
+      );
+      need(
+        !!plugin && w.bindings.press?.op === 'plugin.connect' && w.bindings.press.plugin === plugin,
+        `an unconnected widget's press is the connection, and the band is the only instruction the wearer gets`,
+      );
     }
 
     // `sidebar.more` is a row of the sidebar and nothing else: as a gesture binding or a

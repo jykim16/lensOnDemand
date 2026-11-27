@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BRIGHTNESS, DATA_PLACEHOLDER, dataStateLabel, renderPage, stateIndicator, WidgetSchema, withDefaults, type Widget,
+  BRIGHTNESS, DATA_PLACEHOLDER, dataStateLabel, glyphFor, hintText, renderPage, stateIndicator, WidgetSchema, withDefaults,
+  type Widget,
 } from './index.js';
 
 /**
- * The data state (widget-types.md §2): four drawings of the same component, and one
+ * The data state (widget-types.md §2): five drawings of the same component, and one
  * slot in the title band that says which. None of them is a screen of its own.
  */
 
@@ -35,7 +36,7 @@ const rows = (w: Widget) => {
 const flat = (line: string) => line.replace(/\s+/g, ' ').trim();
 const title = (w: Widget) => renderPage(w, now).textObject[0]!.content;
 
-describe('the four states, in the one title slot', () => {
+describe('the five states, in the one title slot', () => {
   it('says nothing at all when the data is ready, and lets the widget compute the slot', () => {
     expect(dataStateLabel(list({ state: 'ready' }), now)).toBe('');
     expect(stateIndicator(checklist(), now)).toBe('1/2');
@@ -141,5 +142,58 @@ describe('stale keeps the data, dimmed and dated', () => {
       expect(page.textObject.map((t) => t.containerID)).toEqual([1, 2, 3]);
       expect(page.listObject).toBeUndefined();
     }
+  });
+});
+
+/**
+ * The fifth state (widget-types.md §2): a widget whose source the wearer has not connected draws
+ * one row that is the connection itself. It is the same three bands and the same presenter; what
+ * changes is that the content is not there to draw, and inventing it would be the worst empty.
+ */
+describe('unconnected draws the connection, never the content it cannot have', () => {
+  const connecting = (spec: Record<string, unknown> = {}) => widget({
+    id: 'g', type: 'list', title: 'inbox with three unread messages',
+    items: [{ id: 'connect', label: 'connect gmail', action: { op: 'plugin.connect', plugin: 'gmail' } }],
+    bindings: { press: { op: 'plugin.connect', plugin: 'gmail' } },
+    dataState: { state: 'unconnected' },
+    source: { plugin: 'gmail', tool: 'search', args: { query: 'is:unread' } },
+    ...spec,
+  });
+
+  it('says `not connected` in the title slot, in the wearer’s words and not the state’s name', () => {
+    expect(dataStateLabel(connecting(), now)).toBe('not connected');
+    expect(stateIndicator(connecting(), now)).toBe('not connected');
+    expect(title(connecting())).toMatch(/inbox with three unread messages +not connected$/);
+  });
+
+  it('draws one row, and that row is the connection', () => {
+    const drawn = rows(connecting()).map(flat);
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]).toContain('connect gmail');
+  });
+
+  it('promises the press its one row can keep: connect', () => {
+    expect(hintText(connecting(), {}, now)).toBe(`${glyphFor('press')} connect`);
+  });
+
+  it('is still the widget’s three bands, with no screen of its own', () => {
+    const page = renderPage(connecting(), now);
+    expect(page.containerTotalNum).toBe(3);
+    expect(page.listObject).toHaveLength(1);
+  });
+
+  it('refuses rows that carry no ref, because those are content it cannot have', () => {
+    const invented = ['Unread message 1', 'Unread message 2', 'Unread message 3']
+      .map((label, i) => ({ id: `i${i}`, label }));
+    expect(() => connecting({ items: invented })).toThrow(/one row, the connection itself/);
+    // The wall's shipped tile, exactly: three labels, no refs, and an open nothing answers.
+    expect(() => connecting({ items: invented, bindings: { press: { op: 'item.open' } } }))
+      .toThrow(/one row, the connection itself/);
+  });
+
+  it('refuses content beside the connection, and a press that runs something else', () => {
+    expect(() => connecting({ body: 'three unread messages' })).toThrow(/no content/);
+    expect(() => connecting({ bindings: { press: { op: 'data.refresh' } } })).toThrow(/press is the connection/);
+    expect(() => connecting({ source: undefined })).toThrow(/needs its source/);
   });
 });
