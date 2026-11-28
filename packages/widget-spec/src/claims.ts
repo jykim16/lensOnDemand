@@ -52,6 +52,24 @@ const CLAIMS: Claim[] = [
 ];
 
 /**
+ * The arguments a tool's own schema requires that a source does not carry, by name. A required
+ * argument is one the schema says cannot be `undefined`; the schema is the authority, so there
+ * is no list of filters here to grow. A blank string counts as absent, because a search with an
+ * empty query is the whole mailbox and a task call with an empty list id is no list at all.
+ *
+ * This is the same defect as an unbacked title, one layer down: on c3f6ab3f, one draft in three
+ * of "show me emails from github" shipped ten filtered rows over `source.args === {}` — the
+ * `argsJson` the drafter wrote did not parse, and the widget would refetch the whole mailbox
+ * under a title naming a sender filter.
+ */
+export function unfilledArgs(args: Record<string, unknown>, required: string[]): string[] {
+  return required.filter((name) => {
+    const value = args[name];
+    return value == null || (typeof value === 'string' && !value.trim());
+  });
+}
+
+/**
  * The claim a widget's title makes that its source's arguments do not apply, or null. A widget
  * with no source claims nothing about data, and a connection draft is not claiming rows either:
  * its one row is the press that connects, so its title has nothing to be wrong about yet.

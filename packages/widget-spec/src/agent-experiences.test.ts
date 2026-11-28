@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AgentWidgetSchema, applyOp, createWidget, FORMATS, glyphFor, hintText, renderPage, sidebarRows, toWidget, WidgetSchema,
+  AgentWidgetSchema, applyOp, createWidget, FORMATS, glyphFor, hintText, readArgs, renderPage, sidebarRows, toWidget, WidgetSchema,
   type AgentWidget, type LensPage, type Widget,
 } from './index.js';
 
@@ -664,5 +664,22 @@ describe('the drafter’s own rules, applied as the output becomes a widget', ()
       ],
     });
     expect(deck.bindings.doublePress).toEqual({ op: 'data.refresh' });
+  });
+});
+
+/**
+ * `toWidget` folds an unreadable `argsJson` into `{}`, so the loss is invisible once the widget
+ * exists. `readArgs` is the same parse, asked the question the draft path logs: did the drafter's
+ * arguments survive? (JON-131: one draft in three kept its filtered rows while its args JSON did
+ * not parse, and the widget would have refetched the whole mailbox.)
+ */
+describe('the source args a drafter wrote, and whether they survived', () => {
+  it('reads the object, and answers null for anything that is not one', () => {
+    expect(readArgs('{"query":"from:github","max":10}')).toEqual({ query: 'from:github', max: 10 });
+    expect(readArgs('')).toBeNull();
+    expect(readArgs('{')).toBeNull();
+    expect(readArgs('null')).toBeNull();
+    expect(readArgs('[]')).toBeNull();
+    expect(readArgs('"from:github"')).toBeNull();
   });
 });

@@ -1,7 +1,8 @@
 import { Agent, OpenAIProvider, Runner, tool, type Model } from '@openai/agents';
 import {
   AgentOutputSchema, LIMITS, toWidget, fillParams, fallbackWidget, withDefaults, connectWidget, unbackedClaim,
-  type AgentOutput, type SavedWidget, type Widget,
+  unfilledArgs, readArgs,
+  type AgentOutput, type AgentWidget, type SavedWidget, type Widget,
 } from '@lod/widget-spec';
 import type { PluginManifest, ToolContext } from '@lod/plugin-kit';
 
@@ -218,15 +219,60 @@ function withConnection(w: Widget, connected: string[]): Widget {
 /** The plugins this run could actually read: the ones with a working connection. */
 const readable = (deps: AgentDeps) => deps.connected.map(({ manifest }) => manifest.name);
 
+/** An argument schema, read for the keys it will not accept `undefined` for. */
+type ArgSchema = { shape?: Record<string, { safeParse(v: unknown): { success: boolean } }> };
+
+/** The keys a tool's own input schema requires: the ones `undefined` fails. Nothing is hard-coded. */
+function requiredArgs(input: unknown): string[] {
+  const shape = (input as ArgSchema).shape ?? {};
+  return Object.entries(shape).filter(([, s]) => !s.safeParse(undefined).success).map(([name]) => name);
+}
+
 /**
- * The title is a claim about the fetch (claims.ts): "my tasks due this week" over a call that
- * carries no due filter is the screen telling the wearer something the rows do not say. A draft
- * that makes an unbacked claim is refused, so draftWithRetries asks again instead of publishing
- * it. A connection draft is exempt: its one row is the press that connects, not data.
+ * What the source cannot be called with, by the tool's own schema: arguments the schema refuses,
+ * or a required one left empty. A widget is a photograph of one fetch, and its source is the call
+ * it makes again — on c3f6ab3f, one draft in three of "show me emails from github" kept its ten
+ * filtered rows while its `argsJson` failed to parse, so the refresh would read the whole mailbox
+ * under a title naming a sender. The schema is the authority here; there is no list of filters.
  */
-function claimChecked(w: Widget): Widget {
-  const claim = w.dataState?.state === 'unconnected' ? null : unbackedClaim(w);
-  if (claim) throw new Error(claim);
+function sourceProblem(w: Widget, deps: AgentDeps): string | null {
+  const source = w.source;
+  if (!source) return null;
+  const tool = deps.connected
+    .find((c) => c.manifest.name === source.plugin)?.manifest.tools
+    .find((t) => t.name === source.tool);
+  if (!tool) return null;
+  const empty = unfilledArgs(source.args, requiredArgs(tool.input));
+  const schema = tool.input as unknown as { safeParse(v: unknown): { success: boolean; error?: { issues: { message: string }[] } } };
+  const parsed = schema.safeParse(source.args);
+  if (!empty.length && parsed.success) return null;
+  return `the source ${source.plugin}.${source.tool} would be refetched with ${JSON.stringify(source.args)}`
+    + (empty.length
+      ? `, leaving ${empty.join(', ')} empty`
+      : `, which the tool's own schema refuses: ${parsed.error?.issues[0]?.message ?? 'invalid args'}`);
+}
+
+/**
+ * A source the drafter wrote but whose args JSON could not be read: the one loss the refusal
+ * cannot see, because `toWidget` has already turned it into `{}`. Logged on the draft path so the
+ * Worker log answers how often a live model loses its own arguments instead of a probe answering it.
+ */
+function lostArgs(widget: AgentWidget): string | null {
+  const json = widget.source?.argsJson;
+  return json != null && !readArgs(json) ? `the drafter's source argsJson did not parse: ${JSON.stringify(json).slice(0, 120)}` : null;
+}
+
+/**
+ * What a draft would put on glass that its own fetch does not back. The title is a claim about the
+ * fetch (claims.ts) and the source is the fetch itself, so both are refused here and draftWithRetries
+ * asks again rather than publishing a screen that tells the wearer something the data does not say.
+ * A connection draft is exempt: its one row is the press that connects, not data, and a plugin that
+ * is not connected offers no tools for the drafter to learn the call's required arguments from.
+ */
+function sourceChecked(w: Widget, deps: AgentDeps): Widget {
+  if (w.dataState?.state === 'unconnected') return w;
+  const problem = sourceProblem(w, deps) ?? unbackedClaim(w);
+  if (problem) throw new Error(problem);
   return w;
 }
 
@@ -328,7 +374,9 @@ export async function requestWidget(
       };
     }
     if (!out.widget) throw new Error('agent returned no widget');
-    const widget = claimChecked(withConnection(withDefaults(readerPages(toWidget(out.widget, { id }))), readable(deps)));
+    const lost = lostArgs(out.widget);
+    if (lost) console.warn(`${lost} ("${request.slice(0, 80)}")`);
+    const widget = sourceChecked(withConnection(withDefaults(readerPages(toWidget(out.widget, { id }))), readable(deps)), deps);
     return { widget, triggers: cleanTriggers(out.triggers, widget.title), description, output: out };
   } catch (e) {
     return {
@@ -354,11 +402,13 @@ export async function refineWidget(
   try {
     const out = AgentOutputSchema.parse((await runAgent({ ...deps, current: original, refine: true }, instruction)).finalOutput);
     if (!out.widget) throw new Error(out.kind === 'saved' ? 'a refinement has to return the widget itself' : 'agent returned no widget');
+    const lost = lostArgs(out.widget);
+    if (lost) console.warn(`${lost} ("${instruction.slice(0, 80)}")`);
     // The id stays the draft's own: the studio keys its preview, its test requests and its save on it.
-    const widget = claimChecked(withConnection(
+    const widget = sourceChecked(withConnection(
       keepSource(original, withDefaults(readerPages(toWidget(out.widget, { id: original.id })))),
       readable(deps),
-    ));
+    ), deps);
     return { widget, triggers: cleanTriggers(out.triggers, widget.title), description: cleanDescription(out.description) };
   } catch (e) {
     return { widget: original, triggers: [], description: null, error: e instanceof Error ? e.message : String(e) };

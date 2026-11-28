@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Usage, type Model, type ModelRequest, type ModelResponse } from '@openai/agents';
+import gmail from '@lod/plugin-gmail';
 import tasks from '@lod/plugin-tasks';
 import { requestWidget } from '../src/agent.js';
 
@@ -72,5 +73,81 @@ describe('a title naming a filter its call does not carry', () => {
     expect(error).toBeUndefined();
     expect(widget.title).toBe('my tasks due this week');
     expect(widget.source?.args).toEqual({ list: 'L1', dueWithinDays: 7 });
+  });
+});
+
+/**
+ * The source is the call the widget makes again (JON-131). On c3f6ab3f, one live draft in three
+ * of "show me emails from github" kept its ten filtered rows while its `argsJson` failed to parse,
+ * so `source.args` was `{}` and a refresh would read the whole mailbox under a sender title. The
+ * rule is structural: a source must satisfy the tool's own schema, and its required arguments must
+ * not be empty. No vocabulary of filters is involved.
+ */
+const gmailFetch: typeof fetch = async (url) => {
+  const u = String(url);
+  if (/\/messages\/[^/?]+\?/.test(u)) {
+    return new Response(JSON.stringify({
+      id: 'gh1', threadId: 'gh1',
+      payload: { headers: [{ name: 'From', value: 'GitHub <noreply@github.com>' }, { name: 'Subject', value: 'notification 1' }] },
+    }));
+  }
+  return new Response(JSON.stringify({ messages: Array.from({ length: 10 }, (_, i) => ({ id: `gh${i}` })) }));
+};
+
+/** A draft that read ten github rows with the right query but wrote no args back onto the widget. */
+function gmailDraft(argsJson: string): ScriptedModel {
+  return new ScriptedModel([
+    [{ type: 'function_call', callId: 'c1', name: 'gmail_search', arguments: '{"query":"from:github","max":10}', status: 'completed' }],
+    [{
+      type: 'message', role: 'assistant', status: 'completed',
+      content: [{
+        type: 'output_text',
+        text: JSON.stringify({
+          kind: 'widget', saved: null, triggers: ['emails from github'], description: null,
+          widget: {
+            type: 'list', title: 'emails from github', body: null, pages: null, countdownSeconds: null, figureMode: null,
+            counters: null, menu: null, sidebar: null,
+            items: [{ label: 'notification 0 — GitHub', done: null, ref: 'gh0', value: null, domain: null, format: null, open: null, action: null, rows: null }],
+            bindings: [],
+            source: { plugin: 'gmail', tool: 'search', argsJson, ttlSec: 60 },
+          },
+        }),
+      }],
+    }],
+  ]);
+}
+
+const gmailDeps = (model: Model) => ({
+  apiKey: 'unused', model: 'unused', mode: 'lens' as const, library: [], current: null, modelOverride: model,
+  connected: [{ manifest: gmail, ctx: async () => ({ credential: 'tok', fetch: gmailFetch }) }],
+});
+
+describe('a source that would refetch without its own arguments', () => {
+  it('refuses a gmail source whose argsJson never parsed, instead of shipping the filtered rows', async () => {
+    const { widget, error } = await requestWidget('show me emails from github', gmailDeps(gmailDraft('')), () => 'w3');
+    expect(error).toContain('gmail.search');
+    expect(error).toContain('query');
+    expect(widget.title).toBe("Couldn't build that");
+  });
+
+  it('refuses a query left blank, which is the whole mailbox under any title', async () => {
+    const { error } = await requestWidget('show me emails from github', gmailDeps(gmailDraft('{"query":"  ","max":10}')), () => 'w4');
+    expect(error).toContain('leaving query empty');
+  });
+
+  it('logs the argsJson it could not read, so the log answers how often this happens', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await requestWidget('show me emails from github', gmailDeps(gmailDraft('')), () => 'w6');
+      expect(warn.mock.calls.flat().join(' ')).toContain('argsJson did not parse');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('publishes the same draft when the source carries the call it was built from', async () => {
+    const { widget, error } = await requestWidget('show me emails from github', gmailDeps(gmailDraft('{"query":"from:github","max":10}')), () => 'w5');
+    expect(error).toBeUndefined();
+    expect(widget.source?.args).toEqual({ query: 'from:github', max: 10 });
   });
 });

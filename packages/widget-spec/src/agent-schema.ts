@@ -220,13 +220,24 @@ export const AgentOutputSchema = z.object({
 });
 export type AgentOutput = z.infer<typeof AgentOutputSchema>;
 
-function parseArgs(json: string): Record<string, unknown> {
+/**
+ * The args object a drafter wrote, or null when the JSON cannot be read as one. `toWidget` builds
+ * a widget from `parseArgs`'s answer, which is `{}` for anything it cannot read, so this is the
+ * half that can still say the loss happened: the draft path logs it, and that log is how often a
+ * model writes an `argsJson` that does not parse (one draft in three of "show me emails from
+ * github" on c3f6ab3f, which shipped ten filtered rows over an empty source — JON-131).
+ */
+export function readArgs(json: string): Record<string, unknown> | null {
   try {
     const v = JSON.parse(json);
-    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
   } catch {
-    return {};
+    return null;
   }
+}
+
+function parseArgs(json: string): Record<string, unknown> {
+  return readArgs(json) ?? {};
 }
 
 function toAction(a: AgentAction, counterIds: string[]): Action {
