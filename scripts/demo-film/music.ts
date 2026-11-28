@@ -14,7 +14,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DURATION, MUSIC_START, RESOLVE_AT, SWEEP_AT } from './film/timeline.js';
+import { BEATS, DURATION, MUSIC_START, RESOLVE_AT, SWEEP_AT } from './film/timeline.js';
 
 const SR = 48_000;
 const BPM = 116;
@@ -177,8 +177,7 @@ function arrange(): Bus {
 
   const beatTime = (n: number) => MUSIC_START + n * BEAT;
   const architecture = SWEEP_AT;
-  const breadth = 94;
-  const outro = 106;
+  const outro = BEATS.close.from;
 
   const totalBeats = Math.floor((DURATION - MUSIC_START) / BEAT);
   for (let b = 0; b < totalBeats; b++) {

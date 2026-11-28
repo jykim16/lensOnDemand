@@ -1,6 +1,6 @@
 {
-  "capturedAt": "2026-11-27T18:03:33.201Z",
-  "commit": "5b859b7",
+  "capturedAt": "2026-11-27T23:48:32.004Z",
+  "commit": "73b8330",
   "model": "gpt-5.6-luna",
   "sentences": {
     "timer": "12 minute pasta timer",
@@ -9,11 +9,11 @@
   },
   "widgets": {
     "timer": {
-      "id": "69507bd6",
+      "id": "adc5b413",
       "type": "countdown",
       "title": "12 minute pasta timer",
       "countdown": {
-        "endsAt": "2026-11-27T18:15:25.840Z",
+        "endsAt": "2026-11-28T00:00:24.193Z",
         "durationSec": 720
       },
       "bindings": {
@@ -27,42 +27,20 @@
         "swipeDown": {
           "op": "timer.add",
           "seconds": -60
+        },
+        "doublePress": {
+          "op": "widget.reset"
         }
-      },
-      "sidebar": {
-        "rows": [
-          {
-            "label": "start 12 min",
-            "action": {
-              "op": "timer.set",
-              "seconds": 720
-            }
-          },
-          {
-            "label": "+1 min",
-            "action": {
-              "op": "timer.add",
-              "seconds": 60
-            }
-          },
-          {
-            "label": "-1 min",
-            "action": {
-              "op": "timer.add",
-              "seconds": -60
-            }
-          }
-        ]
       },
       "start": {
         "countdown": {
-          "endsAt": "2026-11-27T18:15:25.840Z",
+          "endsAt": "2026-11-28T00:00:24.193Z",
           "durationSec": 720
         }
       }
     },
     "grocery": {
-      "id": "0d3aeece",
+      "id": "51e9e781",
       "type": "checklist",
       "title": "groceries",
       "items": [
@@ -152,55 +130,55 @@
       }
     },
     "flashcards": {
-      "id": "a43a4d96",
+      "id": "369bb6ef",
       "type": "list",
       "title": "math flashcards",
       "items": [
         {
           "id": "i0",
-          "label": "What is 7 × 8?",
+          "label": "9 × 6 = ?",
           "open": {
-            "body": "56",
+            "body": "54",
             "target": "sidebar"
           }
         },
         {
           "id": "i1",
-          "label": "What is 12 ÷ 3?",
+          "label": "144 ÷ 12 = ?",
           "open": {
-            "body": "4",
+            "body": "12",
             "target": "sidebar"
           }
         },
         {
           "id": "i2",
-          "label": "What is 15 + 27?",
+          "label": "25% of 80 = ?",
           "open": {
-            "body": "42",
+            "body": "20",
             "target": "sidebar"
           }
         },
         {
           "id": "i3",
-          "label": "What is 9²?",
+          "label": "√81 = ?",
           "open": {
-            "body": "81",
+            "body": "9",
             "target": "sidebar"
           }
         },
         {
           "id": "i4",
-          "label": "What is 100 − 37?",
+          "label": "What is 2⁵?",
           "open": {
-            "body": "63",
+            "body": "32",
             "target": "sidebar"
           }
         },
         {
           "id": "i5",
-          "label": "What is ¾ of 20?",
+          "label": "If x + 9 = 17, x = ?",
           "open": {
-            "body": "15",
+            "body": "8",
             "target": "sidebar"
           }
         }
@@ -208,7 +186,7 @@
       "selected": 0,
       "bindings": {
         "press": {
-          "op": "view.open"
+          "op": "item.open"
         },
         "doublePress": {
           "op": "view.close"
@@ -218,49 +196,49 @@
         "items": [
           {
             "id": "i0",
-            "label": "What is 7 × 8?",
+            "label": "9 × 6 = ?",
             "open": {
-              "body": "56",
+              "body": "54",
               "target": "sidebar"
             }
           },
           {
             "id": "i1",
-            "label": "What is 12 ÷ 3?",
+            "label": "144 ÷ 12 = ?",
             "open": {
-              "body": "4",
+              "body": "12",
               "target": "sidebar"
             }
           },
           {
             "id": "i2",
-            "label": "What is 15 + 27?",
+            "label": "25% of 80 = ?",
             "open": {
-              "body": "42",
+              "body": "20",
               "target": "sidebar"
             }
           },
           {
             "id": "i3",
-            "label": "What is 9²?",
+            "label": "√81 = ?",
             "open": {
-              "body": "81",
+              "body": "9",
               "target": "sidebar"
             }
           },
           {
             "id": "i4",
-            "label": "What is 100 − 37?",
+            "label": "What is 2⁵?",
             "open": {
-              "body": "63",
+              "body": "32",
               "target": "sidebar"
             }
           },
           {
             "id": "i5",
-            "label": "What is ¾ of 20?",
+            "label": "If x + 9 = 17, x = ?",
             "open": {
-              "body": "15",
+              "body": "8",
               "target": "sidebar"
             }
           }

@@ -21,6 +21,7 @@ import {
 } from '@lod/widget-spec';
 import * as T from './timeline.js';
 import drafterCapture from '../captures/drafter.json';
+import { GITHUB_ROWS, PRIYA_ROWS, SENTENCES as INTEGRATION_SENTENCES, TASK_ROWS, TASK_TICKED } from '../fixtures/integration.js';
 import homeCapture from '../captures/home.json';
 import manifest from '../captures/manifest.json';
 
@@ -111,6 +112,7 @@ const stage = document.getElementById('stage')!;
 const layers = {
   open: h('div', 'scene'),
   sentences: h('div', 'scene'),
+  integration: h('div', 'scene'),
   language: h('div', 'scene'),
   studio: h('div', 'scene'),
   architecture: h('div', 'scene'),
@@ -247,7 +249,100 @@ function renderSentences(t: number): void {
   });
 }
 
-// ---------- 0:32 the language ----------
+// ---------- 0:27 the integration ----------
+
+/**
+ * Three shots of one tool family, on the same plate as a sentence's own result: a mailbox
+ * narrowed to one sender (ten rows, the count `from:github, max:10` returns), a task list
+ * whose first row the press ticks, and the mailbox narrowed to one person. The content is
+ * invented (`fixtures/integration.ts`); the shapes, the row count, the count in the title
+ * band and the panel are the product's.
+ */
+type IntegrationShot = {
+  at: number;
+  sentence: string;
+  rows: Widget;
+  /** A cut inside the shot: the panel opening, or the tick landing. */
+  then?: { at: number; widget: Widget; panel?: boolean };
+};
+
+const INTEGRATION_SHOTS: IntegrationShot[] = [
+  {
+    at: T.INTEGRATION_SHOTS_AT[0],
+    sentence: INTEGRATION_SENTENCES.github,
+    rows: GITHUB_ROWS,
+    then: {
+      at: T.GITHUB_PANEL_AT,
+      widget: { ...GITHUB_ROWS, peek: { itemId: GITHUB_ROWS.items![0]!.id } },
+      panel: true,
+    },
+  },
+  {
+    at: T.INTEGRATION_SHOTS_AT[1],
+    sentence: INTEGRATION_SENTENCES.tasks,
+    rows: TASK_ROWS,
+    then: { at: T.TASK_PRESS_AT, widget: TASK_TICKED },
+  },
+  {
+    at: T.INTEGRATION_SHOTS_AT[2],
+    sentence: INTEGRATION_SENTENCES.priya,
+    rows: PRIYA_ROWS,
+  },
+];
+
+const integrationLine = h('div', 'said');
+integrationLine.append(document.createTextNode(''), h('span', 'caret'));
+const integrationHair = h('div', 'hair');
+const integrationPlate = plate(layers.integration, PLATE.x, PLATE.y);
+layers.integration.append(integrationLine, integrationHair);
+
+function renderIntegration(t: number): void {
+  const [from, to] = [T.BEATS.integration.from, T.BEATS.integration.to];
+  const on = t >= from && t < to;
+  show(layers.integration, on);
+  if (!on) return;
+
+  // The three shots share one line and one plate, so exactly one shot may touch them:
+  // a shot's window is its own start to the next shot's, plus the four frames it takes
+  // the outgoing page to dissolve.
+  const index = INTEGRATION_SHOTS.findLastIndex((shot) => t >= shot.at);
+  if (index < 0) return;
+  const shot = INTEGRATION_SHOTS[index]!;
+  const next = INTEGRATION_SHOTS[index + 1]?.at ?? to;
+  const plateOn = t < next + frames(4);
+  const lineOn = t < next;
+  show(integrationLine, lineOn);
+  show(integrationHair, lineOn);
+  show(integrationPlate.host, plateOn);
+
+  if (plateOn) {
+    const leaving = 1 - fade(t, next, frames(4));
+    const entrance = rise(t, shot.at + 1.4, 8, 0.45);
+    integrationPlate.host.style.opacity = String(Math.min(t < shot.at + 1.4 ? 0 : entrance.opacity, leaving));
+    integrationPlate.host.style.transform = entrance.transform;
+    const swapped = shot.then && t >= shot.then.at;
+    if (swapped) {
+      paint(integrationPlate, `shot-${index}-after`, () => pageOf(shot.then!.widget, Boolean(shot.then!.panel)), 0);
+    } else {
+      paint(integrationPlate, `shot-${index}-rows`, () => pageOf(shot.rows), 0);
+    }
+  }
+
+  if (!lineOn) return;
+  const typed = typeOn(shot.sentence, t, shot.at, shot.sentence.length / 1.05);
+  integrationLine.firstChild!.textContent = typed;
+  (integrationLine.lastChild as HTMLElement).style.opacity = typed.length >= shot.sentence.length
+    ? '0' : String(0.55 + 0.45 * Math.abs(Math.sin(t * 4.2)));
+  const entrance = rise(t, shot.at, 6, 0.55);
+  integrationLine.style.opacity = String(entrance.opacity);
+  integrationLine.style.transform = entrance.transform;
+
+  const drawn = draw(t, shot.at + 0.25);
+  integrationHair.style.width = `${1152 * drawn}px`;
+  integrationHair.style.opacity = String(drawn > 0 ? 1 : 0);
+}
+
+// ---------- 0:43 the language ----------
 
 const languagePlate = plate(layers.language, PLATE.x, 288);
 const CALLOUTS = [
@@ -574,6 +669,7 @@ function renderClose(t: number): void {
 function renderFrame(t: number): void {
   renderOpen(t);
   renderSentences(t);
+  renderIntegration(t);
   renderLanguage(t);
   renderStudio(t);
   renderArchitecture(t);

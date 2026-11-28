@@ -28,12 +28,21 @@ Frames land in `<out>/frames/` — a source input, never committed.
 | the studio | `captures/studio/*.png`: screenshots of the studio at 390 px, `initData` signed with the bot token and `telegram-web-app.js` stubbed (the CREW recipe) |
 | the home library | `captures/home.json`: `GET /api/lens/home` after the studio's Save, drawn by `homePage()` |
 | the architecture | the film's own hairlines and type, one box per claim |
+| the integration | `fixtures/integration.ts`: invented content in the shapes `gmail.search` and `tasks.list_tasks` return — ten rows for `from:github`, a nine-row task list whose press ticks, four rows from one sender |
 | the wall | the fifteen tiles from `apps/backend/src/site/wall-fixtures.ts`, `renderPage()` again |
 
 The captures are checked in beside the generator for the same reason
 `wall-fixtures.ts` is: a rebuild should not need the network to be the same film. Re-run
 the capture when the drafter or the studio changes — the JSON's `capturedAt` and `commit`
 say which build drew it.
+
+The integration beat is fixtures, not a capture: its mailbox and task list belong to a
+person, and a film does not put someone's mail on screen. `fixtures/integration.ts` is one
+reviewable file of invented senders, subjects and tasks in the product's own row shape —
+same discipline as the wall, one layer out. Two sentences are deliberately absent because
+the product cannot say them yet: `my tasks due this week` (JON-130) and `emails waiting on
+a reply`; when those land, the beat's third shot becomes the swap described at the top of
+`film/timeline.ts`.
 
 ## The track
 
