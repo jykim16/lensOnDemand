@@ -58,11 +58,37 @@ function withBudget<T>(work: Promise<T>, fallback: T, ms: number): Promise<T> {
   });
 }
 
+/**
+ * The bytes one image container should be given: the frame, cropped to the width the
+ * container declares.
+ *
+ * A gray8 frame is one byte per pixel, row-major, so its own length over the container's
+ * height says how wide it is; the renderer builds a figure at the frame's full width
+ * whichever rectangle the container ended up with. While the panel is open the body's
+ * containers stop where the panel starts (widget-types.md §3), so the digits' container can
+ * be narrower than the frame drawn for it — and a buffer wider than its container is a
+ * defect whether the firmware clips it or refuses it, which is not an answer the lens should
+ * have to know. The leading columns are the ones kept: a container only ever gives up its
+ * right edge, so every pixel stays where it was, and a frame that already fits is sent as it
+ * is.
+ */
+export function frameFor(box: { width: number; height: number }, data: Uint8Array): Uint8Array {
+  const frameWidth = box.height ? data.length / box.height : box.width;
+  if (!Number.isInteger(frameWidth) || frameWidth <= box.width) return data;
+  const out = new Uint8Array(box.width * box.height);
+  for (let y = 0; y < box.height; y++) {
+    out.set(data.subarray(y * frameWidth, y * frameWidth + box.width), y * box.width);
+  }
+  return out;
+}
+
 // ---------------- inside the Even app ----------------
 export class EvenDisplay implements Display {
   private created = false;
   private inputCbs: ((i: LensInput) => void)[] = [];
   private audioCbs: ((p: Uint8Array) => void)[] = [];
+  /** Every image container of the page on glass: the width a later frame is cropped to. */
+  private frames = new Map<number, { width: number; height: number }>();
   constructor(private bridge: EvenAppBridge) {
     bridge.onEvenHubEvent((e) => this.route(e));
   }
@@ -78,6 +104,7 @@ export class EvenDisplay implements Display {
   }
 
   async show(page: LensPage): Promise<boolean> {
+    this.frames = new Map((page.imageObject ?? []).map((i) => [i.containerID, { width: i.width, height: i.height }]));
     // The SDK takes its own model classes; the renderer's plain objects have the same fields.
     const payload = {
       containerTotalNum: page.containerTotalNum,
@@ -112,8 +139,10 @@ export class EvenDisplay implements Display {
   }
 
   async setImage(containerID: number, data: Uint8Array, budgetMs = 0): Promise<boolean> {
+    const box = this.frames.get(containerID);
+    const image = box ? frameFor(box, data) : data;
     const push = this.bridge
-      .updateImageRawData(new ImageRawDataUpdate({ containerID, containerName: NAMES[containerID] ?? '', imageData: data }))
+      .updateImageRawData(new ImageRawDataUpdate({ containerID, containerName: NAMES[containerID] ?? '', imageData: image }))
       .then((r) => ImageRawDataUpdateResult.isSuccess(r), () => false);
     return withBudget(push, false, budgetMs);
   }
