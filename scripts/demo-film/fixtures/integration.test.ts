@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { WidgetSchema, withDefaults } from '@lod/widget-spec';
-import { GITHUB_ROWS, PRIYA_ROWS, SENTENCES, SOURCES, TASK_ROWS, TASK_TICKED } from './integration.js';
+import {
+  GITHUB_ROWS, GITHUB_SYNCING, PRIYA_ROWS, SENTENCES, SOURCES, TASK_ROWS, TASK_SYNCING, TASK_TICKED,
+} from './integration.js';
 
 /**
  * The integration beat's fixtures are data, so the fixture file is what has to be held.
@@ -26,7 +28,7 @@ const queryOf = (key: keyof typeof SOURCES) => String(SOURCES[key].args.query ??
 
 describe('the integration fixtures', () => {
   it('are legal widgets', () => {
-    for (const plate of [GITHUB_ROWS, TASK_ROWS, TASK_TICKED, PRIYA_ROWS]) {
+    for (const plate of [GITHUB_ROWS, GITHUB_SYNCING, TASK_ROWS, TASK_TICKED, TASK_SYNCING, PRIYA_ROWS]) {
       expect(() => withDefaults(WidgetSchema.parse(plate))).not.toThrow();
     }
   });
@@ -62,11 +64,33 @@ describe('the integration fixtures', () => {
     for (const key of ['github', 'priya'] as const) {
       for (const item of PLATES[key].items ?? []) {
         expect(Object.keys(item).sort()).toEqual(['id', 'label', 'open', 'ref']);
+        // A message is read on the page, so its ref drills in rather than peeking.
+        expect(item.open.target).toBe('body');
       }
-      expect(PLATES[key].bindings).toEqual({ press: { op: 'view.open' }, doublePress: { op: 'view.close' } });
+      // A widget with a sidebar owns its double click, and the schema refuses one that
+      // binds both: the mail list binds the press alone.
+      expect(PLATES[key].bindings).toEqual({ press: { op: 'view.open' } });
     }
     for (const item of TASK_ROWS.items ?? []) {
       expect(Object.keys(item).sort()).toEqual(['domain', 'done', 'id', 'label', 'ref', 'value']);
+    }
+  });
+
+  it('offers the two writes Gmail has, on the row the wearer picked', () => {
+    const rows = GITHUB_ROWS.sidebar?.rows ?? [];
+    expect(rows.map((row) => row.label)).toEqual(['archive', 'star']);
+    for (const row of rows) {
+      expect(row.action?.op).toBe('plugin.call');
+      // `$selected.ref` is what makes the press act on the bordered message and nothing else.
+      expect(JSON.stringify(row.action?.args)).toContain('$selected.ref');
+    }
+  });
+
+  it('says refreshing the way the backend does, without moving a row', () => {
+    for (const [syncing, ready] of [[GITHUB_SYNCING, GITHUB_ROWS], [TASK_SYNCING, TASK_TICKED]] as const) {
+      expect(syncing.dataState).toEqual({ state: 'refreshing' });
+      expect(syncing.items).toEqual(ready.items);
+      expect(syncing.title).toBe(ready.title);
     }
   });
 
