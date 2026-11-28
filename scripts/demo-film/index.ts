@@ -22,6 +22,7 @@ import { goto, launchBrowser } from './chrome.js';
 import { captureDrafter, readDrafter } from './capture-drafter.js';
 import { captureStudio } from './capture-studio.js';
 import { writeMusic } from './music.js';
+import { writeNarration } from './voice.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '..', '..');
@@ -138,6 +139,7 @@ async function renderFrames(): Promise<void> {
     console.log(`  ${TOTAL_FRAMES} frames in ${((Date.now() - started) / 1000).toFixed(0)} s`);
     checkEmptyFrames();
     checkPlateEntrances();
+    checkPlateMotion();
   } finally {
     await browser.close();
     server.close();
@@ -205,14 +207,79 @@ function checkPlateEntrances(): void {
   console.log(`  no plate shows a title without its body: longest title-only run ${worst.run} frame${worst.run === 1 ? '' : 's'}`);
 }
 
+/**
+ * The motion check: a lens plate is a widget being used, not a screenshot of one. A plate
+ * that holds still for most of a second reads as a picture pasted into the film, which is
+ * exactly what a viewer sees when the product on screen is not moving — so the film is not
+ * allowed to do it. Measured from the frames: the mean absolute difference between each
+ * frame and the one before, over the plate's own rectangle, through the two beats that are
+ * the lens doing its job. 60 frames is the allowance — two seconds, which is more than a
+ * 1 Hz countdown's own stillness and more than the pause before a press, and less than
+ * anything a viewer would call a photograph — and a longer hold fails the build.
+ */
+function checkPlateMotion(): void {
+  const ALLOWANCE = 60;
+  const windows: { from: number; to: number; at: { x: number; y: number } }[] = [
+    { from: 7.5, to: 27, at: { x: 768, y: 600 } },
+    { from: 27.5, to: 43, at: { x: 768, y: 600 } },
+  ];
+  let worst = { run: 0, at: 0 };
+  for (const window of windows) {
+    const out = execFileSync('sh', ['-c',
+      `ffmpeg -hide_banner -loglevel error -framerate 30 -start_number ${Math.round(window.from * T.FPS)} `
+      + `-i '${join(framesDir, '%05d.png')}' -frames:v ${Math.round((window.to - window.from) * T.FPS)} `
+      + `-vf "crop=2304:1152:${window.at.x}:${window.at.y},format=gray,tblend=all_mode=difference,`
+      + `signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-" -f null - 2>/dev/null`,
+    ], { maxBuffer: 64 * 1024 * 1024 }).toString();
+    const diffs = [...out.matchAll(/lavfi\.signalstats\.YAVG=([\d.]+)/g)].map((m) => Number(m[1]));
+    let run = 0;
+    for (let i = 0; i < diffs.length; i++) {
+      run = (diffs[i] ?? 0) < 0.02 ? run + 1 : 0;
+      const at = window.from + i / T.FPS;
+      if (run > worst.run) worst = { run, at };
+    }
+  }
+  if (worst.run > ALLOWANCE) {
+    throw new Error(`a lens plate holds still for ${worst.run} frames, ending at ${worst.at.toFixed(2)}s (allowance ${ALLOWANCE})`);
+  }
+  console.log(`  every lens plate moves: longest hold ${worst.run} frames (${(worst.run / T.FPS).toFixed(2)}s), ending at ${worst.at.toFixed(2)}s`);
+}
+
 function ffmpeg(args: string[]): void {
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], { stdio: 'inherit' });
 }
 
 /** Encode 3840x2160 captures down to 1080p30 with the track. */
+/**
+ * The bed and the voice, one track: the music sits under the narration and ducks beneath it,
+ * so Cliff is never competing with a pad in the same octave. The bed is eased down before
+ * the sidechain and the sum is normalised to a web playout level rather than the music's
+ * own, which is what an unaccompanied track was measured at.
+ */
+function mixedTrack(music: string, voice: string): string {
+  const out = join(buildDir, 'mix.wav');
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', music, '-i', voice,
+    '-filter_complex',
+    // The voice track is padded to the film's own length before it is split: the sidechain
+    // ends when its key ends, so an unpadded narration would cut the bed — and with it the
+    // picture, since the encode is bounded by `-shortest` — at the last spoken word.
+    // The voice arrives about 7 dB under the bed out of Deepgram, so the gains are stated
+    // rather than left to the ducking: the bed sits 6 dB down and the voice 9 dB up, which
+    // puts speech roughly 17 dB over the music at the moment a line is spoken.
+    `[0:a]volume=0.5[bed];[1:a]volume=2.8,asplit=2[vo][key];`
+    + `[vo]apad=whole_dur=${T.DURATION},atrim=0:${T.DURATION}[vop];`
+    + `[key]apad=whole_dur=${T.DURATION},atrim=0:${T.DURATION}[keyp];`
+    + '[bed][keyp]sidechaincompress=threshold=0.05:ratio=8:attack=15:release=420[ducked];'
+    + '[ducked][vop]amix=inputs=2:duration=longest:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11[out]',
+    '-map', '[out]', '-ar', '48000', '-ac', '2', out]);
+  return out;
+}
+
 function encode(): void {
-  const wav = join(buildDir, 'music.wav');
-  if (!existsSync(wav)) throw new Error('no track: run the music step');
+  const music = join(buildDir, 'music.wav');
+  if (!existsSync(music)) throw new Error('no track: run the music step');
+  const narration = join(buildDir, 'narration.wav');
+  const wav = existsSync(narration) ? mixedTrack(music, narration) : music;
   const mp4 = join(outDir, 'lens-demo.mp4');
   ffmpeg([
     '-framerate', String(T.FPS), '-i', join(framesDir, '%05d.png'),
@@ -284,6 +351,12 @@ async function probeFrames(): Promise<void> {
 async function main(): Promise<void> {
   mkdirSync(outDir, { recursive: true });
   if (args.some((a) => a.startsWith('--at='))) { await probeFrames(); return; }
+  if (args.includes('--voice')) {
+    const lines = writeNarration(join(buildDir, 'voice'), join(buildDir, 'narration.wav'), args.includes('--force'));
+    for (const line of lines) console.log(`  ${line.at.toFixed(1)}s  ${line.seconds.toFixed(2)}s  ${line.text}`);
+    console.log(`  ${lines.length} lines, ${lines.reduce((sum, l) => sum + l.seconds, 0).toFixed(1)}s of speech`);
+    return;
+  }
   const clean = args.filter((a) => !a.startsWith('--at='));
   if (!clean.length) {
     console.log('capture:');
@@ -323,6 +396,18 @@ async function main(): Promise<void> {
     }
     return;
   }
+  if (only('--check')) {
+    checkEmptyFrames();
+    checkPlateEntrances();
+    checkPlateMotion();
+    return;
+  }
+  if (only('--encode')) {
+    encode();
+    sheet();
+    probe();
+    return;
+  }
   if (only('--manifest')) {
     writeManifest();
     return;
@@ -339,6 +424,10 @@ async function main(): Promise<void> {
   if (!only('--frames')) {
     console.log('track:');
     writeMusic(join(buildDir, 'music.wav'));
+  }
+  if (!only('--frames')) {
+    console.log('voice:');
+    writeNarration(join(buildDir, 'voice'), join(buildDir, 'narration.wav'));
   }
   if (existsSync(join(buildDir, 'music.wav'))) {
     console.log('encode:');

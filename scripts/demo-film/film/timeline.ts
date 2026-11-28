@@ -37,10 +37,26 @@ export const SENTENCES_AT = [7.0, 13.6, 20.2] as const;
 /** Inside the third sentence: the deck's card turns over and the panel carries the answer. */
 export const SENTENCE_PANEL_AT = 25.0;
 
-/** The integration beat's three shots, and the two presses inside them. */
-export const INTEGRATION_SHOTS_AT = [27.0, 34.0, 39.0] as const;
-export const GITHUB_PANEL_AT = 30.9;
-export const TASK_PRESS_AT = 37.0;
+/**
+ * The integration beat's three shots, and what happens inside the first two. The mailbox
+ * shot walks one message: the press opens it on the page, the press again turns the page,
+ * two presses back to the list, a double click opens the panel with the two writes Gmail
+ * has, and the press on `star` runs it — which is where the title slot says `refreshing`.
+ */
+export const INTEGRATION_SHOTS_AT = [27.0, 36.5, 40.0] as const;
+export const EMAIL_READ_AT = 28.6;
+export const EMAIL_TURNS_AT = [30.0, 31.4] as const;
+export const EMAIL_BACK_AT = 32.8;
+export const EMAIL_MENU_AT = 33.4;
+export const EMAIL_STAR_AT = 34.8;
+/** The list comes back after the write, which is the last state before the next shot. */
+export const EMAIL_DONE_AT = 35.9;
+/** The task list: the press ticks the row, the write goes to Google Tasks, the read returns. */
+export const TASK_PRESS_AT = 37.4;
+export const TASK_SYNCING_AT = 38.2;
+export const TASK_READY_AT = 39.3;
+/** The third shot browses: the border moves down two rows while the sentence lands. */
+export const PRIYA_SWIPES_AT = [41.0, 42.0] as const;
 
 /** The language beat: three callouts, then the deck's two-beat press and double click. */
 export const CALLOUTS_AT = [43.8, 44.4, 45.0] as const;

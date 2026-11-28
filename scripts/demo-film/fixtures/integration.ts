@@ -49,13 +49,32 @@ export const SOURCES: Record<keyof typeof SENTENCES, ToolSource> = {
   priya: { plugin: 'gmail', tool: 'search', args: { query: 'from:priya', max: 10 } },
 };
 
-/** A row of a plugin-backed list: the label Gmail shows, a ref, and the prose it opens. */
-const mailRow = (id: string, label: string, body: string, ref: string) => ({
+/**
+ * A row of a plugin-backed list: the label Gmail shows, a ref, and the prose it opens. The
+ * prose opens on the page (the drill-in), not in the panel, because a message is read and
+ * not glanced at: `target: 'body'` is what the product does for a long body, and `pages` is
+ * how the reader paginates it.
+ */
+const mailRow = (id: string, label: string, body: string, ref: string, pages?: string[]) => ({
   id,
   label,
   ref,
-  open: { body, target: 'sidebar' as const },
+  open: { body, pages, target: 'body' as const },
 });
+
+/**
+ * The panel's own rows for the mailbox: the two writes Gmail offers on a message, in the
+ * shape `sidebar-row.test.ts` holds — a `plugin.call` whose argument is the bordered row's
+ * ref, so the press acts on whatever the wearer has selected and nothing else.
+ */
+/* eslint-disable-next-line -- a mail widget's double click is the sidebar's, so it binds
+   only the press; the schema refuses a widget that binds both. */
+export const MAIL_SIDEBAR = {
+  rows: [
+    { label: 'archive', action: { op: 'plugin.call' as const, plugin: 'gmail', tool: 'archive', args: { id: '$selected.ref' }, confirm: false } },
+    { label: 'star', action: { op: 'plugin.call' as const, plugin: 'gmail', tool: 'star', args: { id: '$selected.ref' }, confirm: false } },
+  ],
+};
 
 /** Ten rows, the count `gmail.search {query: "from:github", max: 10}` actually returns. */
 export const GITHUB_ROWS: Widget = {
@@ -64,7 +83,11 @@ export const GITHUB_ROWS: Widget = {
   title: 'emails from github',
   items: [
     mailRow('g0', 'GitHub — [lensOnDemand] pull request #84 merged',
-      'Merged into main by jykim16. 12 files changed, 3 commits. The demo film generator ships as a build artifact.', '4f2a91c0e7'),
+      'Merged into main by jykim16. 12 files changed, 3 commits. The demo film generator ships as a build artifact, so the repo stays a source tree.',
+      '4f2a91c0e7',
+      ['Merged into main by jykim16.',
+       '12 files changed, 3 commits.',
+       'The demo film generator ships as a build artifact, so the repo stays a source tree and the video is rebuilt by one command.']),
     mailRow('g1', 'GitHub — Security alert: new sign-in to your account',
       'A new sign-in to your GitHub account was recorded from San Francisco, CA. If this was you, no action is needed.', '9b71d2f4aa'),
     mailRow('g2', 'GitHub — [lensOnDemand] workflow run failed on main',
@@ -84,7 +107,9 @@ export const GITHUB_ROWS: Widget = {
     mailRow('g9', 'GitHub — [lensOnDemand] branch protection bypassed',
       'A push to main skipped the required review. The rule is enforced again on the next push.', '83b2f0c41d'),
   ],
-  bindings: { press: { op: 'view.open' }, doublePress: { op: 'view.close' } },
+  selected: 0,
+  sidebar: MAIL_SIDEBAR,
+  bindings: { press: { op: 'view.open' } },
 };
 
 /** Nine rows in `tasks.list_tasks` shape, none done, so the count reads 0/9. */
@@ -115,11 +140,25 @@ export const TASK_ROWS: Widget = {
   bindings: { press: { op: 'item.toggle' } },
 };
 
+/**
+ * The same mailbox while the star runs: `refreshing` is the product's own word for it
+ * (`apps/backend/src/data.ts`), drawn in the title slot while the rows the wearer is
+ * reading stay exactly where they are — the panel never blanks for a write.
+ */
+export const GITHUB_SYNCING: Widget = { ...GITHUB_ROWS, dataState: { state: 'refreshing' } };
+
 /** The same list after the wearer's press on the first row: the count moves to 1/9. */
 export const TASK_TICKED: Widget = {
   ...TASK_ROWS,
   items: TASK_ROWS.items!.map((item, index) => (index === 0 ? { ...item, value: true, done: true } : item)),
 };
+
+/**
+ * The tick on its way back to Google Tasks: the write goes to the plugin and the list is
+ * re-read, which is what `refreshing` in the title slot is — the same state the mailbox
+ * shows while the star runs.
+ */
+export const TASK_SYNCING: Widget = { ...TASK_TICKED, dataState: { state: 'refreshing' } };
 
 /** Four rows from one sender: the same tool, narrowed, which is the point of the shot. */
 export const PRIYA_ROWS: Widget = {
@@ -136,5 +175,5 @@ export const PRIYA_ROWS: Widget = {
     mailRow('p3', 'Priya Raman — photos from the launch',
       'Two hundred frames in the shared album, the sharp ones are sorted to the front.', 'a0b5c72e18'),
   ],
-  bindings: { press: { op: 'view.open' }, doublePress: { op: 'view.close' } },
+  bindings: { press: { op: 'view.open' } },
 };

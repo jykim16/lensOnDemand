@@ -16,12 +16,14 @@
  * 1,395 is the same picture on every machine and every rebuild.
  */
 import {
-  drawLensPage, homePage, renderPage,
-  type HomeState, type LensPage, type Widget,
+  applyOp, drawLensPage, homePage, renderPage,
+  type Action, type HomeState, type LensPage, type Widget,
 } from '@lod/widget-spec';
 import * as T from './timeline.js';
 import drafterCapture from '../captures/drafter.json';
-import { GITHUB_ROWS, PRIYA_ROWS, SENTENCES as INTEGRATION_SENTENCES, TASK_ROWS, TASK_TICKED } from '../fixtures/integration.js';
+import {
+  GITHUB_ROWS, GITHUB_SYNCING, PRIYA_ROWS, SENTENCES as INTEGRATION_SENTENCES, TASK_ROWS, TASK_SYNCING, TASK_TICKED,
+} from '../fixtures/integration.js';
 import homeCapture from '../captures/home.json';
 import manifest from '../captures/manifest.json';
 
@@ -84,6 +86,12 @@ const widgets = drafterCapture.widgets as unknown as Record<'timer' | 'grocery' 
 const deck = widgets.flashcards;
 const deckRows: Widget = { ...deck, selected: 0 };
 const deckOpen: Widget = { ...deck, selected: 0, peek: { itemId: deck.items?.[0]?.id ?? 'i0' } };
+/** The panel following the border to the next card, which is what a press there does. */
+const deckOpenSecond: Widget = {
+  ...deckOpen,
+  selected: 1,
+  peek: { itemId: deck.items?.[1]?.id ?? 'i1' },
+};
 
 /** The still states: shape and bindings are the drafter's, only the state is filled in. */
 const timer: Widget = {
@@ -103,8 +111,18 @@ const home: HomeState = {
   count: homeCapture.total,
 };
 
-const pageOf = (widget: Widget, sidebar = false): LensPage =>
-  renderPage(widget, NOW, 0, { sidebar });
+/**
+ * The page a plate draws. `now` is what makes a countdown a countdown: the figure reads its
+ * remaining seconds off the clock it is handed, so a plate painted once is a still of a
+ * timer and a plate painted every second is a timer. The film paints at the frame's own
+ * instant, which is why the digits move at 1 Hz instead of sitting at :42 for seven seconds.
+ */
+const pageOf = (widget: Widget, sidebar = false, now = NOW): LensPage =>
+  renderPage(widget, now, 0, { sidebar });
+
+/** One op, applied the way the lens and the Worker apply it, so a state is never hand-built. */
+const step = (widget: Widget, action: Action, now = NOW): Widget =>
+  applyOp(widget, action, now).widget ?? widget;
 
 // ---------- the stage ----------
 
@@ -176,20 +194,66 @@ function renderOpen(t: number): void {
 
 // ---------- 0:07 three sentences ----------
 
+/**
+ * A plate is not a screenshot: the lens draws a widget that is being used, so every shot
+ * here steps the widget through the states its own ops produce — the countdown run by the
+ * clock, a checklist row ticked by a press, the deck's border moving before a card opens.
+ * `steps` are applied at their instants with `applyOp`, the same function the lens and the
+ * Worker call, so a state on screen is a state the product can be in.
+ */
 type Sentence = {
   text: string;
   plate: Plate;
   rows: Widget;
   panel?: Widget;
   panelAt?: number;
+  steps?: { at: number; widget: Widget; selected?: number }[];
+  /** Cuts inside the panel phase, for the same reason: a state the panel moves through. */
+  panelSteps?: { at: number; widget: Widget; selected?: number }[];
+  /** Run the countdown off the frame's own instant, so the digits and the bar move. */
+  tick?: boolean;
   line: HTMLDivElement;
   hair: HTMLDivElement;
 };
 
-const SENTENCE_TEXT: readonly { text: string; rows: Widget; panel?: Widget }[] = [
-  { text: drafterCapture.sentences.timer, rows: timer },
-  { text: drafterCapture.sentences.grocery, rows: groceries },
-  { text: drafterCapture.sentences.flashcards, rows: deckRows, panel: deckOpen },
+const grocerySelected: Widget = { ...groceries, selected: 3 };
+const groceryTicked: Widget = step(grocerySelected, { op: 'item.toggle' } as Action);
+const groceryNext: Widget = { ...groceryTicked, selected: 2 };
+const groceryTickedTwice: Widget = step(groceryNext, { op: 'item.toggle' } as Action);
+
+const SENTENCE_TEXT: readonly {
+  text: string;
+  rows: Widget;
+  panel?: Widget;
+  steps?: { at: number; widget: Widget; selected?: number }[];
+  panelSteps?: { at: number; widget: Widget; selected?: number }[];
+  tick?: boolean;
+}[] = [
+  { text: drafterCapture.sentences.timer, rows: timer, tick: true },
+  {
+    text: drafterCapture.sentences.grocery,
+    rows: groceries,
+    // Three presses spread across the sentence's own dwell: the border moves, the row
+    // ticks, the count moves. A list that updates once and then sits is a screenshot.
+    steps: [
+      { at: T.SENTENCES_AT[1] + 1.2, widget: grocerySelected, selected: 3 },
+      { at: T.SENTENCES_AT[1] + 2.4, widget: groceryTicked, selected: 3 },
+      { at: T.SENTENCES_AT[1] + 3.6, widget: { ...groceryTicked, selected: 2 }, selected: 2 },
+      { at: T.SENTENCES_AT[1] + 4.8, widget: groceryTickedTwice, selected: 2 },
+      { at: T.SENTENCES_AT[1] + 6.0, widget: { ...groceryTickedTwice, selected: 0 }, selected: 0 },
+    ],
+  },
+  {
+    text: drafterCapture.sentences.flashcards,
+    rows: deckRows,
+    panel: deckOpen,
+    steps: [
+      { at: T.SENTENCES_AT[2] + 2.2, widget: deckRows, selected: 1 },
+      { at: T.SENTENCES_AT[2] + 3.4, widget: deckRows, selected: 2 },
+      { at: T.SENTENCES_AT[2] + 4.0, widget: deckRows, selected: 0 },
+    ],
+    panelSteps: [{ at: T.SENTENCE_PANEL_AT + 1.2, widget: deckOpenSecond, selected: 1 }],
+  },
 ];
 
 const sentences: Sentence[] = SENTENCE_TEXT.map((spec, i) => {
@@ -200,7 +264,9 @@ const sentences: Sentence[] = SENTENCE_TEXT.map((spec, i) => {
   const p = plate(layers.sentences, PLATE.x, PLATE.y);
   layers.sentences.append(line, hair);
   return {
-    text: spec.text, rows: spec.rows, panel: spec.panel, line, hair, plate: p,
+    text: spec.text, rows: spec.rows, panel: spec.panel, steps: spec.steps,
+    panelSteps: spec.panelSteps, tick: spec.tick,
+    line, hair, plate: p,
     panelAt: i === 2 ? T.SENTENCE_PANEL_AT : undefined,
   };
 });
@@ -241,10 +307,16 @@ function renderSentences(t: number): void {
     s.hair.style.width = `${1152 * drawn}px`;
     s.hair.style.opacity = String(drawn > 0 ? 1 : 0);
 
+    const index = s.steps ? s.steps.findLastIndex((st) => t >= st.at) : -1;
+    const chosen = index >= 0 ? s.steps![index]! : undefined;
+    const shown = chosen?.widget ?? s.rows;
+    const clock = NOW + (s.tick ? Math.round(t * 1000) : 0);
     if (s.panel && s.panelAt !== undefined && t >= s.panelAt) {
-      paint(s.plate, `panel-${i}`, () => pageOf(s.panel!, true), 0);
+      const panelAt = s.panelSteps ? s.panelSteps.findLastIndex((st) => t >= st.at) : -1;
+      const panelShown = panelAt >= 0 ? s.panelSteps![panelAt]! : undefined;
+      paint(s.plate, `panel-${i}-${panelAt}`, () => pageOf(panelShown?.widget ?? s.panel!, true, clock), panelShown?.selected ?? 0);
     } else {
-      paint(s.plate, `rows-${i}`, () => pageOf(s.rows), 0);
+      paint(s.plate, `rows-${i}-${index}-${s.tick ? Math.floor(t) : 0}`, () => pageOf(shown, false, clock), chosen?.selected ?? 0);
     }
   });
 }
@@ -258,35 +330,60 @@ function renderSentences(t: number): void {
  * invented (`fixtures/integration.ts`); the shapes, the row count, the count in the title
  * band and the panel are the product's.
  */
+/**
+ * A step is one state of the widget, reached at an instant by the op that produces it. The
+ * panel is a render option rather than widget state (the sidebar closes with the double
+ * press, it does not live in the widget), so a step says whether the plate draws it.
+ */
+type IntegrationStep = { at: number; widget: Widget; sidebar?: boolean; selected?: number };
+
 type IntegrationShot = {
   at: number;
   sentence: string;
   rows: Widget;
-  /** A cut inside the shot: the panel opening, or the tick landing. */
-  then?: { at: number; widget: Widget; panel?: boolean };
+  /** What the wearer does inside the shot, in order. */
+  steps?: IntegrationStep[];
 };
+
+const firstMail = GITHUB_ROWS.items![0]!.id;
+const emailOpen = step(GITHUB_ROWS, { op: 'view.open', itemId: firstMail } as Action);
+const emailTurned = step(emailOpen, { op: 'page.next' } as Action);
+const emailTurnedTwice = step(emailTurned, { op: 'page.next' } as Action);
+const emailClosed = step(emailTurnedTwice, { op: 'view.close' } as Action);
 
 const INTEGRATION_SHOTS: IntegrationShot[] = [
   {
     at: T.INTEGRATION_SHOTS_AT[0],
     sentence: INTEGRATION_SENTENCES.github,
     rows: GITHUB_ROWS,
-    then: {
-      at: T.GITHUB_PANEL_AT,
-      widget: { ...GITHUB_ROWS, peek: { itemId: GITHUB_ROWS.items![0]!.id } },
-      panel: true,
-    },
+    steps: [
+      { at: T.EMAIL_READ_AT, widget: emailOpen },
+      { at: T.EMAIL_TURNS_AT[0], widget: emailTurned },
+      { at: T.EMAIL_TURNS_AT[1], widget: emailTurnedTwice },
+      { at: T.EMAIL_BACK_AT, widget: emailClosed },
+      { at: T.EMAIL_MENU_AT, widget: emailClosed, sidebar: true },
+      { at: T.EMAIL_STAR_AT, widget: GITHUB_SYNCING },
+      { at: T.EMAIL_DONE_AT, widget: GITHUB_ROWS },
+    ],
   },
   {
     at: T.INTEGRATION_SHOTS_AT[1],
     sentence: INTEGRATION_SENTENCES.tasks,
     rows: TASK_ROWS,
-    then: { at: T.TASK_PRESS_AT, widget: TASK_TICKED },
+    steps: [
+      { at: T.TASK_PRESS_AT, widget: TASK_TICKED },
+      { at: T.TASK_SYNCING_AT, widget: TASK_SYNCING },
+      { at: T.TASK_READY_AT, widget: TASK_TICKED },
+    ],
   },
   {
     at: T.INTEGRATION_SHOTS_AT[2],
     sentence: INTEGRATION_SENTENCES.priya,
     rows: PRIYA_ROWS,
+    steps: [
+      { at: T.PRIYA_SWIPES_AT[0], widget: PRIYA_ROWS, selected: 1 },
+      { at: T.PRIYA_SWIPES_AT[1], widget: PRIYA_ROWS, selected: 2 },
+    ],
   },
 ];
 
@@ -324,12 +421,9 @@ function renderIntegration(t: number): void {
     const entrance = rise(t, shot.at + 0.4, 8, 0.8);
     integrationPlate.host.style.opacity = String(Math.min(t < shot.at + 0.4 ? 0 : entrance.opacity, leaving));
     integrationPlate.host.style.transform = entrance.transform;
-    const swapped = shot.then && t >= shot.then.at;
-    if (swapped) {
-      paint(integrationPlate, `shot-${index}-after`, () => pageOf(shot.then!.widget, Boolean(shot.then!.panel)), 0);
-    } else {
-      paint(integrationPlate, `shot-${index}-rows`, () => pageOf(shot.rows), 0);
-    }
+    const at = shot.steps ? shot.steps.findLastIndex((st) => t >= st.at) : -1;
+    const shown = at >= 0 ? shot.steps![at]! : { widget: shot.rows, sidebar: false, selected: 0 };
+    paint(integrationPlate, `shot-${index}-${at}`, () => pageOf(shown.widget, Boolean(shown.sidebar)), shown.selected ?? 0);
   }
 
   if (!lineOn) return;
