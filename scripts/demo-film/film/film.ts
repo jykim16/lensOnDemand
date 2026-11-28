@@ -317,8 +317,12 @@ function renderIntegration(t: number): void {
 
   if (plateOn) {
     const leaving = 1 - fade(t, next, frames(4));
-    const entrance = rise(t, shot.at + 1.4, 8, 0.45);
-    integrationPlate.host.style.opacity = String(Math.min(t < shot.at + 1.4 ? 0 : entrance.opacity, leaving));
+    // The plate arrives four frames after the sentence starts, the same entrance every
+    // other plate in the film uses, and it arrives at 80% rather than fading up from
+    // nothing: the body is drawn in the firmware's dim green, so a slow fade leaves a
+    // titled list with nothing under it — which a viewer reads as "no results".
+    const entrance = rise(t, shot.at + 0.4, 8, 0.8);
+    integrationPlate.host.style.opacity = String(Math.min(t < shot.at + 0.4 ? 0 : entrance.opacity, leaving));
     integrationPlate.host.style.transform = entrance.transform;
     const swapped = shot.then && t >= shot.then.at;
     if (swapped) {
