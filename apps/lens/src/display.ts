@@ -83,6 +83,41 @@ export function frameFor(box: { width: number; height: number }, data: Uint8Arra
 }
 
 // ---------------- inside the Even app ----------------
+/**
+ * One page as the host takes it, every container carrying its place in the stacking order.
+ *
+ * The SDK's field is `z_order_index` — `zOrderIndex` on each container property, "controls the
+ * front/back stacking of multiple containers" — and the panel shares a rectangle with the body
+ * it stops, so which of the two is in front may not be left to the order the renderer happened
+ * to emit its arrays in. The order here is the page's own: title, body and hint as drawn, then
+ * the sidebar above all of them. The SDK refuses a page where only some containers carry one,
+ * so every container gets one and no two share a number.
+ */
+function pagePayload(page: LensPage): CreateStartUpPageContainer {
+  // The SDK takes its own model classes; the renderer's plain objects have the same fields.
+  const textObject = page.textObject.map((t) => new TextContainerProperty(t));
+  const listObject = (page.listObject ?? []).map(
+    (l) => new ListContainerProperty({ ...l, itemContainer: new ListItemContainerProperty(l.itemContainer) }),
+  );
+  const imageObject = (page.imageObject ?? []).map((i) => new ImageContainerProperty({
+    xPosition: i.xPosition, yPosition: i.yPosition, width: i.width, height: i.height,
+    containerID: i.containerID, containerName: i.containerName,
+  }));
+  const panel = (box: { containerID?: number }): boolean => box.containerID === IDS.sidebar;
+  const containers = [...textObject, ...listObject, ...imageObject];
+  [...containers.filter((box) => !panel(box)), ...containers.filter(panel)]
+    .forEach((box, z) => { box.zOrderIndex = z; });
+  return new CreateStartUpPageContainer({
+    containerTotalNum: page.containerTotalNum,
+    textObject,
+    ...(page.listObject ? { listObject } : {}),
+    ...(page.imageObject ? { imageObject } : {}),
+    ...(page.menuObject
+      ? { menuObject: new MenuContainerProperty({ menuItems: page.menuObject.menuItems.map((m) => new MenuItemProperty(m)) }) }
+      : {}),
+  });
+}
+
 export class EvenDisplay implements Display {
   private created = false;
   private inputCbs: ((i: LensInput) => void)[] = [];
@@ -105,25 +140,9 @@ export class EvenDisplay implements Display {
 
   async show(page: LensPage): Promise<boolean> {
     this.frames = new Map((page.imageObject ?? []).map((i) => [i.containerID, { width: i.width, height: i.height }]));
-    // The SDK takes its own model classes; the renderer's plain objects have the same fields.
-    const payload = {
-      containerTotalNum: page.containerTotalNum,
-      textObject: page.textObject.map((t) => new TextContainerProperty(t)),
-      ...(page.listObject
-        ? { listObject: page.listObject.map((l) => new ListContainerProperty({ ...l, itemContainer: new ListItemContainerProperty(l.itemContainer) })) }
-        : {}),
-      ...(page.imageObject
-        ? { imageObject: page.imageObject.map((i) => new ImageContainerProperty({
-          xPosition: i.xPosition, yPosition: i.yPosition, width: i.width, height: i.height,
-          containerID: i.containerID, containerName: i.containerName,
-        })) }
-        : {}),
-      ...(page.menuObject
-        ? { menuObject: new MenuContainerProperty({ menuItems: page.menuObject.menuItems.map((m) => new MenuItemProperty(m)) }) }
-        : {}),
-    };
+    const payload = pagePayload(page);
     if (!this.created) {
-      const r = await this.bridge.createStartUpPageContainer(new CreateStartUpPageContainer(payload));
+      const r = await this.bridge.createStartUpPageContainer(payload);
       if (r !== StartUpPageCreateResult.success) console.warn('createStartUpPageContainer', r);
       this.created = true;
     } else {
