@@ -1,8 +1,8 @@
 import { Agent, OpenAIProvider, Runner, tool, type Model } from '@openai/agents';
 import {
   AgentOutputSchema, LIMITS, toWidget, fillParams, fallbackWidget, withDefaults, connectWidget, unbackedClaim,
-  unfilledArgs,
-  type AgentOutput, type SavedWidget, type Widget,
+  unfilledArgs, readArgs,
+  type AgentOutput, type AgentWidget, type SavedWidget, type Widget,
 } from '@lod/widget-spec';
 import type { PluginManifest, ToolContext } from '@lod/plugin-kit';
 
@@ -253,6 +253,16 @@ function sourceProblem(w: Widget, deps: AgentDeps): string | null {
 }
 
 /**
+ * A source the drafter wrote but whose args JSON could not be read: the one loss the refusal
+ * cannot see, because `toWidget` has already turned it into `{}`. Logged on the draft path so the
+ * Worker log answers how often a live model loses its own arguments instead of a probe answering it.
+ */
+function lostArgs(widget: AgentWidget): string | null {
+  const json = widget.source?.argsJson;
+  return json != null && !readArgs(json) ? `the drafter's source argsJson did not parse: ${JSON.stringify(json).slice(0, 120)}` : null;
+}
+
+/**
  * What a draft would put on glass that its own fetch does not back. The title is a claim about the
  * fetch (claims.ts) and the source is the fetch itself, so both are refused here and draftWithRetries
  * asks again rather than publishing a screen that tells the wearer something the data does not say.
@@ -364,6 +374,8 @@ export async function requestWidget(
       };
     }
     if (!out.widget) throw new Error('agent returned no widget');
+    const lost = lostArgs(out.widget);
+    if (lost) console.warn(`${lost} ("${request.slice(0, 80)}")`);
     const widget = sourceChecked(withConnection(withDefaults(readerPages(toWidget(out.widget, { id }))), readable(deps)), deps);
     return { widget, triggers: cleanTriggers(out.triggers, widget.title), description, output: out };
   } catch (e) {
@@ -390,6 +402,8 @@ export async function refineWidget(
   try {
     const out = AgentOutputSchema.parse((await runAgent({ ...deps, current: original, refine: true }, instruction)).finalOutput);
     if (!out.widget) throw new Error(out.kind === 'saved' ? 'a refinement has to return the widget itself' : 'agent returned no widget');
+    const lost = lostArgs(out.widget);
+    if (lost) console.warn(`${lost} ("${instruction.slice(0, 80)}")`);
     // The id stays the draft's own: the studio keys its preview, its test requests and its save on it.
     const widget = sourceChecked(withConnection(
       keepSource(original, withDefaults(readerPages(toWidget(out.widget, { id: original.id })))),

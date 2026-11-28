@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Usage, type Model, type ModelRequest, type ModelResponse } from '@openai/agents';
 import gmail from '@lod/plugin-gmail';
 import tasks from '@lod/plugin-tasks';
@@ -133,6 +133,16 @@ describe('a source that would refetch without its own arguments', () => {
   it('refuses a query left blank, which is the whole mailbox under any title', async () => {
     const { error } = await requestWidget('show me emails from github', gmailDeps(gmailDraft('{"query":"  ","max":10}')), () => 'w4');
     expect(error).toContain('leaving query empty');
+  });
+
+  it('logs the argsJson it could not read, so the log answers how often this happens', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await requestWidget('show me emails from github', gmailDeps(gmailDraft('')), () => 'w6');
+      expect(warn.mock.calls.flat().join(' ')).toContain('argsJson did not parse');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('publishes the same draft when the source carries the call it was built from', async () => {
