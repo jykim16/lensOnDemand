@@ -220,8 +220,9 @@ function checkPlateEntrances(): void {
 function checkPlateMotion(): void {
   const ALLOWANCE = 60;
   const windows: { from: number; to: number; at: { x: number; y: number } }[] = [
-    { from: 7.5, to: 27, at: { x: 768, y: 600 } },
-    { from: 27.5, to: 43, at: { x: 768, y: 600 } },
+    { from: 7.5, to: 27.2, at: { x: 768, y: 600 } },
+    { from: 27.6, to: 44.8, at: { x: 768, y: 600 } },
+    { from: 60.0, to: 66.3, at: { x: 768, y: 600 } },
   ];
   let worst = { run: 0, at: 0 };
   for (const window of windows) {

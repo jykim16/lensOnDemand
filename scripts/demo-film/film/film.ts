@@ -22,9 +22,13 @@ import {
 import * as T from './timeline.js';
 import drafterCapture from '../captures/drafter.json';
 import {
-  GITHUB_ROWS, GITHUB_SYNCING, PRIYA_ROWS, SENTENCES as INTEGRATION_SENTENCES, TASK_ROWS, TASK_SYNCING, TASK_TICKED,
+  GITHUB_ROWS, GITHUB_SYNCING, PRIYA_ROWS, PRIYA_SYNCING, SENTENCES as INTEGRATION_SENTENCES,
+  TASK_ROWS, TASK_SYNCING, TASK_TICKED,
 } from '../fixtures/integration.js';
+import { SENTENCE as SPAGHETTI_SENTENCE, SPAGHETTI } from '../fixtures/spaghetti.js';
+import { CHEMISTRY, DECK_SENTENCE } from '../fixtures/chemistry.js';
 import homeCapture from '../captures/home.json';
+import savedCapture from '../captures/saved.json';
 import manifest from '../captures/manifest.json';
 
 const W = 1920;
@@ -83,14 +87,14 @@ const at = (sec: number) => new Date((nowSec + sec) * 1000).toISOString();
  * trust earned — the same shapes the wall's fixtures are held to.
  */
 const widgets = drafterCapture.widgets as unknown as Record<'timer' | 'grocery' | 'flashcards', Widget>;
-const deck = widgets.flashcards;
+const deck = CHEMISTRY;
 const deckRows: Widget = { ...deck, selected: 0 };
-const deckOpen: Widget = { ...deck, selected: 0, peek: { itemId: deck.items?.[0]?.id ?? 'i0' } };
+const deckOpen: Widget = { ...deck, selected: 0, peek: { itemId: deck.items?.[0]?.id ?? 'c0' } };
 /** The panel following the border to the next card, which is what a press there does. */
 const deckOpenSecond: Widget = {
   ...deckOpen,
   selected: 1,
-  peek: { itemId: deck.items?.[1]?.id ?? 'i1' },
+  peek: { itemId: deck.items?.[1]?.id ?? 'c1' },
 };
 
 /** The still states: shape and bindings are the drafter's, only the state is filled in. */
@@ -130,9 +134,9 @@ const stage = document.getElementById('stage')!;
 const layers = {
   open: h('div', 'scene'),
   sentences: h('div', 'scene'),
-  integration: h('div', 'scene'),
-  language: h('div', 'scene'),
+  mail: h('div', 'scene'),
   studio: h('div', 'scene'),
+  recall: h('div', 'scene'),
   architecture: h('div', 'scene'),
   breadth: h('div', 'scene'),
   close: h('div', 'scene'),
@@ -202,6 +206,7 @@ function renderOpen(t: number): void {
  * Worker call, so a state on screen is a state the product can be in.
  */
 type Sentence = {
+  scene: SentenceKind;
   text: string;
   plate: Plate;
   rows: Widget;
@@ -216,45 +221,50 @@ type Sentence = {
   hair: HTMLDivElement;
 };
 
-const grocerySelected: Widget = { ...groceries, selected: 3 };
-const groceryTicked: Widget = step(grocerySelected, { op: 'item.toggle' } as Action);
-const groceryNext: Widget = { ...groceryTicked, selected: 2 };
-const groceryTickedTwice: Widget = step(groceryNext, { op: 'item.toggle' } as Action);
+/** The opening list, ticked the way a press ticks it: two rows, so the count moves twice. */
+const pick = (n: number): Widget => ({ ...SPAGHETTI, selected: n });
+const pickedOne: Widget = step(pick(0), { op: 'item.toggle' } as Action);
+const pickedTwo: Widget = step({ ...pickedOne, selected: 1 }, { op: 'item.toggle' } as Action);
 
-const SENTENCE_TEXT: readonly {
+/** What each scene is. The running order is `T.SCENES`, not this map's key order. */
+type SentenceKind = (typeof T.SENTENCE_SCENES)[number];
+const SCENE_SPECS: Record<SentenceKind, {
   text: string;
   rows: Widget;
   panel?: Widget;
   steps?: { at: number; widget: Widget; selected?: number }[];
   panelSteps?: { at: number; widget: Widget; selected?: number }[];
   tick?: boolean;
-}[] = [
-  { text: drafterCapture.sentences.timer, rows: timer, tick: true },
-  {
-    text: drafterCapture.sentences.grocery,
-    rows: groceries,
-    // Three presses spread across the sentence's own dwell: the border moves, the row
-    // ticks, the count moves. A list that updates once and then sits is a screenshot.
+}> = {
+  spaghetti: {
+    text: SPAGHETTI_SENTENCE,
+    rows: pick(0),
+    // Presses spread across the scene's own dwell: the border moves, a row ticks, the
+    // count moves. A list that updates once and then sits is a screenshot.
     steps: [
-      { at: T.SENTENCES_AT[1] + 1.2, widget: grocerySelected, selected: 3 },
-      { at: T.SENTENCES_AT[1] + 2.4, widget: groceryTicked, selected: 3 },
-      { at: T.SENTENCES_AT[1] + 3.6, widget: { ...groceryTicked, selected: 2 }, selected: 2 },
-      { at: T.SENTENCES_AT[1] + 4.8, widget: groceryTickedTwice, selected: 2 },
-      { at: T.SENTENCES_AT[1] + 6.0, widget: { ...groceryTickedTwice, selected: 0 }, selected: 0 },
+      { at: T.sceneStart('spaghetti') + 1.0, widget: pick(0), selected: 0 },
+      { at: T.sceneStart('spaghetti') + 2.4, widget: pickedOne, selected: 0 },
+      { at: T.sceneStart('spaghetti') + 3.4, widget: { ...pickedOne, selected: 1 }, selected: 1 },
+      { at: T.sceneStart('spaghetti') + 4.4, widget: pickedTwo, selected: 1 },
+      { at: T.sceneStart('spaghetti') + 5.6, widget: { ...pickedTwo, selected: 2 }, selected: 2 },
+      { at: T.sceneStart('spaghetti') + 6.6, widget: { ...pickedTwo, selected: 3 }, selected: 3 },
     ],
   },
-  {
-    text: drafterCapture.sentences.flashcards,
+  timer: { text: drafterCapture.sentences.timer, rows: timer, tick: true },
+  deck: {
+    text: DECK_SENTENCE,
     rows: deckRows,
     panel: deckOpen,
     steps: [
-      { at: T.SENTENCES_AT[2] + 2.2, widget: deckRows, selected: 1 },
-      { at: T.SENTENCES_AT[2] + 3.4, widget: deckRows, selected: 2 },
-      { at: T.SENTENCES_AT[2] + 4.0, widget: deckRows, selected: 0 },
+      { at: T.sceneStart('deck') + T.DECK_BORDER_OFFSETS[0], widget: deckRows, selected: 1 },
+      { at: T.sceneStart('deck') + T.DECK_BORDER_OFFSETS[1], widget: deckRows, selected: 2 },
+      { at: T.sceneStart('deck') + T.DECK_OPEN_OFFSET, widget: deckRows, selected: 0 },
     ],
-    panelSteps: [{ at: T.SENTENCE_PANEL_AT + 1.2, widget: deckOpenSecond, selected: 1 }],
+    panelSteps: [{ at: T.sceneStart('deck') + T.DECK_OPEN_OFFSET + 1.4, widget: deckOpenSecond, selected: 1 }],
   },
-];
+};
+
+const SENTENCE_TEXT = T.SENTENCE_SCENES.map((name) => ({ scene: name, ...SCENE_SPECS[name] }));
 
 const sentences: Sentence[] = SENTENCE_TEXT.map((spec, i) => {
   const line = h('div', 'said');
@@ -264,10 +274,10 @@ const sentences: Sentence[] = SENTENCE_TEXT.map((spec, i) => {
   const p = plate(layers.sentences, PLATE.x, PLATE.y);
   layers.sentences.append(line, hair);
   return {
-    text: spec.text, rows: spec.rows, panel: spec.panel, steps: spec.steps,
+    scene: spec.scene, text: spec.text, rows: spec.rows, panel: spec.panel, steps: spec.steps,
     panelSteps: spec.panelSteps, tick: spec.tick,
     line, hair, plate: p,
-    panelAt: i === 2 ? T.SENTENCE_PANEL_AT : undefined,
+    panelAt: spec.panel ? T.sceneStart('deck') + T.DECK_OPEN_OFFSET : undefined,
   };
 });
 
@@ -277,8 +287,9 @@ function renderSentences(t: number): void {
   show(layers.sentences, on);
   if (!on) return;
   sentences.forEach((s, i) => {
-    const start = T.SENTENCES_AT[i]!;
-    const end = i + 1 < T.SENTENCES_AT.length ? T.SENTENCES_AT[i + 1]! : to;
+    const start = T.sceneStart(s.scene);
+    const nextScene = T.SENTENCE_SCENES[i + 1];
+    const end = nextScene ? T.sceneStart(nextScene) : to;
     // The previous sentence's page leaves over the new sentence's first four frames, so
     // the frame on the boundary carries both: a dissolve, never a hole.
     const plateOn = t >= start && t < end + frames(4);
@@ -321,96 +332,94 @@ function renderSentences(t: number): void {
   });
 }
 
-// ---------- 0:27 the integration ----------
+// ---------- 0:27 the mail ----------
 
 /**
- * Three shots of one tool family, on the same plate as a sentence's own result: a mailbox
- * narrowed to one sender (ten rows, the count `from:github, max:10` returns), a task list
- * whose first row the press ticks, and the mailbox narrowed to one person. The content is
- * invented (`fixtures/integration.ts`); the shapes, the row count, the count in the title
- * band and the panel are the product's.
- */
-/**
+ * Three shots of the same idea: a mailbox narrowed to one sender (the ten rows
+ * `from:github, max:10` returns), the same mailbox narrowed to one person, and the task list
+ * beside them. The content is invented (`fixtures/integration.ts`); the row counts, the
+ * count in the title band and the reader are the product's.
+ *
  * A step is one state of the widget, reached at an instant by the op that produces it. The
- * panel is a render option rather than widget state (the sidebar closes with the double
- * press, it does not live in the widget), so a step says whether the plate draws it.
+ * panel is a render option rather than widget state (the panel closes with the double press,
+ * it does not live in the widget), so a step says whether the plate draws it.
  */
-type IntegrationStep = { at: number; widget: Widget; sidebar?: boolean; selected?: number };
+type MailStep = { at: number; widget: Widget; sidebar?: boolean; selected?: number };
 
-type IntegrationShot = {
+type MailShot = {
   at: number;
   sentence: string;
   rows: Widget;
   /** What the wearer does inside the shot, in order. */
-  steps?: IntegrationStep[];
+  steps?: MailStep[];
 };
 
 const firstMail = GITHUB_ROWS.items![0]!.id;
 const emailOpen = step(GITHUB_ROWS, { op: 'view.open', itemId: firstMail } as Action);
 const emailTurned = step(emailOpen, { op: 'page.next' } as Action);
-const emailTurnedTwice = step(emailTurned, { op: 'page.next' } as Action);
-const emailClosed = step(emailTurnedTwice, { op: 'view.close' } as Action);
+const emailClosed = step(emailTurned, { op: 'view.close' } as Action);
 
-const INTEGRATION_SHOTS: IntegrationShot[] = [
+const MAIL_SHOTS: MailShot[] = [
   {
-    at: T.INTEGRATION_SHOTS_AT[0],
+    at: T.MAIL_SHOTS_AT[0],
     sentence: INTEGRATION_SENTENCES.github,
     rows: GITHUB_ROWS,
     steps: [
-      { at: T.EMAIL_READ_AT, widget: emailOpen },
-      { at: T.EMAIL_TURNS_AT[0], widget: emailTurned },
-      { at: T.EMAIL_TURNS_AT[1], widget: emailTurnedTwice },
-      { at: T.EMAIL_BACK_AT, widget: emailClosed },
-      { at: T.EMAIL_MENU_AT, widget: emailClosed, sidebar: true },
-      { at: T.EMAIL_STAR_AT, widget: GITHUB_SYNCING },
-      { at: T.EMAIL_DONE_AT, widget: GITHUB_ROWS },
+      { at: T.MAIL_SHOTS_AT[0] + 1.2, widget: GITHUB_ROWS, selected: 1 },
+      { at: T.MAIL_OPEN_AT, widget: emailOpen },
+      { at: T.MAIL_CLOSE_AT, widget: emailClosed },
+      { at: T.MAIL_CLOSE_AT + 1.2, widget: GITHUB_ROWS, selected: 2 },
     ],
   },
   {
-    at: T.INTEGRATION_SHOTS_AT[1],
+    at: T.MAIL_SHOTS_AT[1],
+    sentence: INTEGRATION_SENTENCES.priya,
+    rows: PRIYA_ROWS,
+    steps: [
+      { at: T.PRIYA_BROWSE_AT[0], widget: PRIYA_ROWS, selected: 1 },
+      { at: T.PRIYA_BROWSE_AT[1], widget: PRIYA_ROWS, selected: 2 },
+      { at: T.PRIYA_MENU_AT, widget: PRIYA_ROWS, sidebar: true, selected: 2 },
+      { at: T.PRIYA_STAR_AT, widget: PRIYA_SYNCING, selected: 2 },
+      { at: T.PRIYA_BACK_AT, widget: PRIYA_ROWS, selected: 2 },
+    ],
+  },
+  {
+    at: T.MAIL_SHOTS_AT[2],
     sentence: INTEGRATION_SENTENCES.tasks,
     rows: TASK_ROWS,
     steps: [
       { at: T.TASK_PRESS_AT, widget: TASK_TICKED },
       { at: T.TASK_SYNCING_AT, widget: TASK_SYNCING },
       { at: T.TASK_READY_AT, widget: TASK_TICKED },
-    ],
-  },
-  {
-    at: T.INTEGRATION_SHOTS_AT[2],
-    sentence: INTEGRATION_SENTENCES.priya,
-    rows: PRIYA_ROWS,
-    steps: [
-      { at: T.PRIYA_SWIPES_AT[0], widget: PRIYA_ROWS, selected: 1 },
-      { at: T.PRIYA_SWIPES_AT[1], widget: PRIYA_ROWS, selected: 2 },
+      { at: T.TASK_READY_AT + 1.6, widget: TASK_TICKED, selected: 3 },
     ],
   },
 ];
 
-const integrationLine = h('div', 'said');
-integrationLine.append(document.createTextNode(''), h('span', 'caret'));
-const integrationHair = h('div', 'hair');
-const integrationPlate = plate(layers.integration, PLATE.x, PLATE.y);
-layers.integration.append(integrationLine, integrationHair);
+const mailLine = h('div', 'said');
+mailLine.append(document.createTextNode(''), h('span', 'caret'));
+const mailHair = h('div', 'hair');
+const mailPlate = plate(layers.mail, PLATE.x, PLATE.y);
+layers.mail.append(mailLine, mailHair);
 
-function renderIntegration(t: number): void {
-  const [from, to] = [T.BEATS.integration.from, T.BEATS.integration.to];
+function renderMail(t: number): void {
+  const [from, to] = [T.BEATS.mail.from, T.BEATS.mail.to];
   const on = t >= from && t < to;
-  show(layers.integration, on);
+  show(layers.mail, on);
   if (!on) return;
 
   // The three shots share one line and one plate, so exactly one shot may touch them:
   // a shot's window is its own start to the next shot's, plus the four frames it takes
   // the outgoing page to dissolve.
-  const index = INTEGRATION_SHOTS.findLastIndex((shot) => t >= shot.at);
+  const index = MAIL_SHOTS.findLastIndex((shot) => t >= shot.at);
   if (index < 0) return;
-  const shot = INTEGRATION_SHOTS[index]!;
-  const next = INTEGRATION_SHOTS[index + 1]?.at ?? to;
+  const shot = MAIL_SHOTS[index]!;
+  const next = MAIL_SHOTS[index + 1]?.at ?? to;
   const plateOn = t < next + frames(4);
   const lineOn = t < next;
-  show(integrationLine, lineOn);
-  show(integrationHair, lineOn);
-  show(integrationPlate.host, plateOn);
+  show(mailLine, lineOn);
+  show(mailHair, lineOn);
+  show(mailPlate.host, plateOn);
 
   if (plateOn) {
     const leaving = 1 - fade(t, next, frames(4));
@@ -419,110 +428,25 @@ function renderIntegration(t: number): void {
     // nothing: the body is drawn in the firmware's dim green, so a slow fade leaves a
     // titled list with nothing under it — which a viewer reads as "no results".
     const entrance = rise(t, shot.at + 0.4, 8, 0.8);
-    integrationPlate.host.style.opacity = String(Math.min(t < shot.at + 0.4 ? 0 : entrance.opacity, leaving));
-    integrationPlate.host.style.transform = entrance.transform;
+    mailPlate.host.style.opacity = String(Math.min(t < shot.at + 0.4 ? 0 : entrance.opacity, leaving));
+    mailPlate.host.style.transform = entrance.transform;
     const at = shot.steps ? shot.steps.findLastIndex((st) => t >= st.at) : -1;
     const shown = at >= 0 ? shot.steps![at]! : { widget: shot.rows, sidebar: false, selected: 0 };
-    paint(integrationPlate, `shot-${index}-${at}`, () => pageOf(shown.widget, Boolean(shown.sidebar)), shown.selected ?? 0);
+    paint(mailPlate, `shot-${index}-${at}`, () => pageOf(shown.widget, Boolean(shown.sidebar)), shown.selected ?? 0);
   }
 
   if (!lineOn) return;
   const typed = typeOn(shot.sentence, t, shot.at, shot.sentence.length / 1.05);
-  integrationLine.firstChild!.textContent = typed;
-  (integrationLine.lastChild as HTMLElement).style.opacity = typed.length >= shot.sentence.length
+  mailLine.firstChild!.textContent = typed;
+  (mailLine.lastChild as HTMLElement).style.opacity = typed.length >= shot.sentence.length
     ? '0' : String(0.55 + 0.45 * Math.abs(Math.sin(t * 4.2)));
   const entrance = rise(t, shot.at, 6, 0.55);
-  integrationLine.style.opacity = String(entrance.opacity);
-  integrationLine.style.transform = entrance.transform;
+  mailLine.style.opacity = String(entrance.opacity);
+  mailLine.style.transform = entrance.transform;
 
   const drawn = draw(t, shot.at + 0.25);
-  integrationHair.style.width = `${1152 * drawn}px`;
-  integrationHair.style.opacity = String(drawn > 0 ? 1 : 0);
-}
-
-// ---------- 0:43 the language ----------
-
-const languagePlate = plate(layers.language, PLATE.x, 288);
-const CALLOUTS = [
-  { label: 'name', x: PLATE.x, y: 214, side: 'above' },
-  { label: 'state', x: PLATE.x + PLATE.w, y: 214, side: 'above', right: true },
-  { label: 'hints', x: PLATE.x, y: 900, side: 'below' },
-];
-const calloutEls = CALLOUTS.map((spec) => {
-  const wrap = h('div', `callout${spec.right ? ' right' : ''}`);
-  wrap.style.left = `${spec.x}px`;
-  wrap.style.top = `${spec.y}px`;
-  const text = h('span', 'callout-text', spec.label);
-  const leader = h('div', `leader ${spec.side}`);
-  wrap.append(text, leader);
-  layers.language.appendChild(wrap);
-  return { wrap, leader };
-});
-
-const deckRowsPlate = plate(layers.language, PLATE.x, PLATE.y);
-const deckPanelPlate = plate(layers.language, PLATE.x, PLATE.y);
-const deckCaption = h('div', 'deck-caption');
-layers.language.appendChild(deckCaption);
-
-function renderLanguage(t: number): void {
-  const [from, to] = [T.BEATS.language.from, T.BEATS.language.to];
-  const on = t >= from && t < to;
-  show(layers.language, on);
-  if (!on) return;
-
-  const calloutsOn = t < T.DECK_ROWS_AT;
-  const timerOn = t < T.DECK_ROWS_AT + frames(4);
-  show(languagePlate.host, timerOn);
-  if (timerOn) {
-    const entrance = rise(t, from, 6, 0.45);
-    languagePlate.host.style.opacity = String(Math.min(entrance.opacity, 1 - fade(t, T.DECK_ROWS_AT, frames(4))));
-    languagePlate.host.style.transform = entrance.transform;
-    // The callouts name three bands, so the page has to carry all three: the checklist
-    // reads `groceries` on the left, `2/4` on the right and `tap check` along the bottom,
-    // where a running countdown leaves the title band's right cell empty.
-    paint(languagePlate, 'groceries-language', () => pageOf(groceries), 0);
-  }
-
-  calloutEls.forEach((c, i) => {
-    const at_ = T.CALLOUTS_AT[i]!;
-    const seen = fade(t, at_, frames(4));
-    show(c.wrap, calloutsOn);
-    c.wrap.style.opacity = String(seen);
-    c.leader.style.transform = `scaleY(${draw(t, at_ + frames(6))})`;
-  });
-
-  // The press and the double click are two cuts between real pages, and each pair
-  // overlaps by four frames so the cut dissolves instead of flashing through black.
-  const rowsOn = (t >= T.DECK_ROWS_AT && t < T.DECK_PANEL_AT + frames(4))
-    || (t >= T.DECK_BACK_AT && t < to);
-  const rowsIn = t >= T.DECK_BACK_AT ? T.DECK_BACK_AT : T.DECK_ROWS_AT;
-  const rowsOut = t >= T.DECK_BACK_AT ? to : T.DECK_PANEL_AT;
-  const panelOn = t >= T.DECK_PANEL_AT && t < T.DECK_BACK_AT + frames(4);
-  const rowsPhase = t >= T.DECK_ROWS_AT && t < T.DECK_PANEL_AT;
-  const panelPhase = t >= T.DECK_PANEL_AT && t < T.DECK_BACK_AT;
-  const backPhase = t >= T.DECK_BACK_AT;
-
-  show(deckRowsPlate.host, rowsOn);
-  show(deckPanelPlate.host, panelOn);
-  if (rowsOn) {
-    const entrance = rise(t, rowsIn, 6, 0.45);
-    deckRowsPlate.host.style.opacity = String(Math.min(entrance.opacity, 1 - fade(t, rowsOut, frames(4))));
-    deckRowsPlate.host.style.transform = entrance.transform;
-    paint(deckRowsPlate, 'deck-rows', () => pageOf(deckRows), 0);
-  }
-  if (panelOn) {
-    const entrance = rise(t, T.DECK_PANEL_AT, 6, 0.45);
-    deckPanelPlate.host.style.opacity = String(Math.min(entrance.opacity, 1 - fade(t, T.DECK_BACK_AT, frames(4))));
-    deckPanelPlate.host.style.transform = entrance.transform;
-    paint(deckPanelPlate, 'deck-panel', () => pageOf(deckOpen, true), 0);
-  }
-
-  // The two-beat press, in the film's own small type under the plate. Five words at most.
-  const caption = panelPhase ? 'the answer, in the panel' : backPhase ? 'double click puts rows back' : '';
-  deckCaption.textContent = caption;
-  show(deckCaption, Boolean(caption));
-  const captionAt = panelPhase ? T.DECK_PANEL_AT + 0.25 : T.DECK_BACK_AT + 0.25;
-  deckCaption.style.opacity = String(fade(t, captionAt));
+  mailHair.style.width = `${1152 * drawn}px`;
+  mailHair.style.opacity = String(drawn > 0 ? 1 : 0);
 }
 
 // ---------- 0:52 the studio ----------
@@ -539,9 +463,6 @@ const phoneScreen = h('div', 'phone-screen');
 phone.appendChild(phoneScreen);
 studio.appendChild(phone);
 
-const homePlate = plate(layers.studio, PLATE.x, PLATE.y + 40);
-const homeLine = h('div', 'said home-said');
-layers.studio.appendChild(homeLine);
 
 type Shot = { from: number; to: number; src: string };
 const SHOTS: Shot[] = (() => {
@@ -585,14 +506,13 @@ function renderStudio(t: number): void {
   show(layers.studio, on);
   if (!on) return;
 
-  const phoneOn = t < T.STUDIO_HOME_AT + frames(4);
-  show(studio, phoneOn);
+  // The phone holds the whole beat now: the shelf moved out to the recall beat, and a
+  // beat that faded to nothing before the next one arrived left two seconds of black.
+  show(studio, true);
   const entrance = rise(t, from, 12, 0.45);
-  studio.style.opacity = String(entrance.opacity);
+  const leaving = 1 - fade(t, to, frames(4));
+  studio.style.opacity = String(Math.min(entrance.opacity, leaving));
   studio.style.transform = entrance.transform;
-  const handover = 1 - fade(t, T.STUDIO_HOME_AT, frames(4));
-  phone.style.opacity = String(handover);
-  studioText.style.opacity = String(handover);
 
   shotEls.forEach((img, i) => {
     const shot = SHOTS[i]!;
@@ -605,30 +525,69 @@ function renderStudio(t: number): void {
     img.style.opacity = String(1 - ending);
   });
 
-  const homeOn = t >= T.STUDIO_HOME_AT;
-  show(homePlate.host, homeOn);
-  if (homeOn) {
-    const homeIn = rise(t, T.STUDIO_HOME_AT, 8, 0.45);
-    homePlate.host.style.opacity = String(homeIn.opacity);
-    homePlate.host.style.transform = homeIn.transform;
-    paint(homePlate, 'home', () => homePage(home), 0);
-    homeLine.textContent = 'the library your glasses open by name';
-    homeLine.style.opacity = String(fade(t, T.STUDIO_HOME_AT + 0.3));
-    show(homeLine, true);
-  } else {
-    show(homeLine, false);
-  }
+
 }
 
-// ---------- 1:12 the architecture ----------
+// ---------- the recall ----------
+
+/**
+ * The saved widget coming back by the name the wearer gave it. Two states, both the
+ * product's: the shelf the glasses draw (`GET /api/lens/home`, the same read the studio's
+ * Save wrote to), and the widget itself, which is the definition the Durable Object stored
+ * and the home row opens. Nothing here is drawn by hand — `homePage()` and `renderPage()`
+ * are the renderer the glasses run.
+ */
+const recallPlate = plate(layers.recall, PLATE.x, PLATE.y);
+const recallLine = h('div', 'home-line');
+layers.recall.appendChild(recallLine);
+
+const savedWidget = (savedCapture as unknown as {
+  widgets: { name?: string; triggers?: string[]; spec?: Widget }[];
+}).widgets[0];
+const recalled: Widget | undefined = savedWidget?.spec;
+const keyword = savedWidget?.triggers?.[0] ?? 'keep score';
+/** The score the wearer puts on the glass by pressing it, twice. */
+const scoredOnce: Widget | undefined = recalled && step(recalled, { op: 'item.add', delta: 1 } as Action);
+const scoredTwice: Widget | undefined = scoredOnce && step(scoredOnce, { op: 'item.add', delta: 1 } as Action);
+const scoredThrice: Widget | undefined = scoredTwice && step(scoredTwice, { op: 'item.add', delta: 1 } as Action);
+
+function renderRecall(t: number): void {
+  const [from, to] = [T.BEATS.recall.from, T.BEATS.recall.to];
+  const on = t >= from && t < to;
+  show(layers.recall, on);
+  if (!on) return;
+  const entrance = rise(t, from, 8, 0.8);
+  recallPlate.host.style.opacity = String(entrance.opacity);
+  recallPlate.host.style.transform = entrance.transform;
+  // The shelf the glasses draw, then the widget the keywords call back — and then the
+  // wearer actually uses it, because a widget that comes back but does nothing is a
+  // screenshot of a feature.
+  const opened = recalled && t >= T.RECALL_OPEN_AT;
+  if (opened) {
+    const press = T.RECALL_SCORES_AT.filter((at) => t >= at).length;
+    const scored: Widget | undefined = press >= 3 ? (scoredThrice ?? recalled)
+      : press === 2 ? (scoredTwice ?? recalled)
+        : press === 1 ? (scoredOnce ?? recalled) : recalled;
+    paint(recallPlate, `recalled-${press}`,
+      () => pageOf(scored!, false, NOW + Math.round((t - T.RECALL_OPEN_AT) * 1000)), 0);
+    recallLine.textContent = `“${keyword}” — and it is back`;
+  } else {
+    paint(recallPlate, 'shelf', () => homePage(home), 0);
+    recallLine.textContent = 'your shelf, on the glasses';
+  }
+  recallLine.style.opacity = String(fade(t, from + 0.3));
+  show(recallLine, true);
+}
+
+// ---------- the architecture ----------
 
 const NODES = [
-  { title: 'hold and say', label: 'voice in, on the glasses' },
-  { title: 'the drafter', label: 'a sentence becomes a widget definition' },
-  { title: 'the schema', label: 'a value, a domain, a format, a transition' },
+  { title: 'the worker', label: 'voice requests land here' },
+  { title: 'openai', label: 'a template the renderer understands' },
+  { title: 'the schema', label: 'how it looks, what gestures it takes' },
   { title: 'the renderer', label: 'three bands, a body, an optional panel' },
-  { title: 'the lens', label: 'drawn on the G2; Gmail and Google Tasks fill it' },
-  { title: 'the studio', label: 'create, refine, save, in Telegram' },
+  { title: 'the lens', label: 'drawn on the G2' },
+  { title: 'telegram', label: 'refine for the advanced case' },
 ];
 
 /**
@@ -682,7 +641,7 @@ function renderArchitecture(t: number): void {
   statement.style.transform = statementIn.transform;
 
   archNodes.forEach((node, i) => {
-    const at_ = i === 0 ? T.BEATS.architecture.from : T.NODES_AT + i * T.NODE_EVERY;
+    const at_ = i === 0 ? T.BEATS.architecture.from : T.NODES_AT + (T.NODE_TIMES[i]! - T.NODE_TIMES[0]!);
     const entrance = rise(t, at_, 10, 0.45);
     const seen = t >= at_;
     show(node.box, seen);
@@ -695,7 +654,7 @@ function renderArchitecture(t: number): void {
     node.arrow.style.transform = `scaleX(${draw(t, at_ + 0.55)})`;
   });
 
-  const schemaAt = T.NODES_AT + 2 * T.NODE_EVERY;
+  const schemaAt = T.NODES_AT + (T.NODE_TIMES[2]! - T.NODE_TIMES[0]!);
   schemaLine.style.opacity = String(fade(t, schemaAt, frames(6)));
 }
 
@@ -721,7 +680,7 @@ const TILE_W = 576 * 0.8;
 const TILE_PITCH = TILE_W + 56;
 
 function renderBreadth(t: number): void {
-  const [from, to] = [T.BEATS.breadth.from, T.BEATS.breadth.to];
+  const [from, to] = [T.BEATS.wall.from, T.BEATS.wall.to];
   const on = t >= from && t < to;
   show(layers.breadth, on);
   if (!on) return;
@@ -767,9 +726,9 @@ function renderClose(t: number): void {
 function renderFrame(t: number): void {
   renderOpen(t);
   renderSentences(t);
-  renderIntegration(t);
-  renderLanguage(t);
+  renderMail(t);
   renderStudio(t);
+  renderRecall(t);
   renderArchitecture(t);
   renderBreadth(t);
   renderClose(t);

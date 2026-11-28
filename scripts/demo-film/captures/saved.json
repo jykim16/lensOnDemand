@@ -1,0 +1,93 @@
+{
+  "capturedAt": "2026-11-28T07:00:22.669Z",
+  "source": "GET /studio/api/saved from the local Durable Object after the studio Save",
+  "widgets": [
+    {
+      "id": "80f32902",
+      "name": "game night scorer",
+      "triggers": [
+        "keep score",
+        "score game night"
+      ],
+      "description": "Game night scorer for five players, including Jo.",
+      "params": [],
+      "spec": {
+        "type": "list",
+        "title": "game night scorer",
+        "items": [
+          {
+            "id": "i0",
+            "label": "player 1",
+            "value": 0,
+            "domain": {
+              "kind": "range",
+              "min": 0,
+              "max": 10,
+              "step": 1
+            },
+            "format": "integer"
+          },
+          {
+            "id": "i1",
+            "label": "player 2",
+            "value": 0,
+            "domain": {
+              "kind": "range",
+              "min": 0,
+              "max": 10,
+              "step": 1
+            },
+            "format": "integer"
+          },
+          {
+            "id": "i2",
+            "label": "player 3",
+            "value": 0,
+            "domain": {
+              "kind": "range",
+              "min": 0,
+              "max": 10,
+              "step": 1
+            },
+            "format": "integer"
+          },
+          {
+            "id": "i3",
+            "label": "player 4",
+            "value": 0,
+            "domain": {
+              "kind": "range",
+              "min": 0,
+              "max": 10,
+              "step": 1
+            },
+            "format": "integer"
+          },
+          {
+            "id": "i4",
+            "label": "Jo",
+            "value": 0,
+            "domain": {
+              "kind": "range",
+              "min": 0,
+              "max": 10,
+              "step": 1
+            },
+            "format": "integer"
+          }
+        ],
+        "bindings": {
+          "press": {
+            "op": "item.add",
+            "delta": 1
+          },
+          "doublePress": {
+            "op": "item.add",
+            "delta": -1
+          }
+        }
+      },
+      "version": 1
+    }
+  ]
+}
