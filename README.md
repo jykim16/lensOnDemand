@@ -204,7 +204,7 @@ and run `pnpm qr https://lens-on-demand.<your-subdomain>.workers.dev`.
 
 Run in a Linux container with no keys:
 
-- `pnpm install`, `pnpm typecheck`, `pnpm test` (14 tests) and `pnpm build` all pass.
+- `pnpm install`, `pnpm typecheck`, `pnpm test` (1012 tests, 2 skipped) and `pnpm build` all pass.
   The Worker dry-run bundle is about 5.2 MB raw, 870 KB gzipped.
 - One test runs the real Agents SDK loop with a scripted model: it calls
   `tasks_list_tasks` against a fake Google API and returns a checklist widget.
@@ -215,15 +215,18 @@ Run in a Linux container with no keys:
   PKCE and the right redirect; the WebSocket pushes transcripts, state and widgets; with
   a fake OpenAI key the agent path falls back to a "Couldn't build that" card.
 
-Not run here, and worth spiking first (Wednesday):
+Not run here, in the order worth checking:
 
 - ~~**The simulator.**~~ Run on Nov 24 on a Linux desktop against the deployed Worker:
   typed requests (timer, Google Tasks, Gmail) render, swipes, press, double press and
   list selection work, and Long Press streams 16 kHz PCM to the Worker. The simulator
   sends a plain press as `sysEvent` with only `eventSource`, which `display.ts` now
   treats as a press.
-- **The agent on Workers with a real key.** `@openai/agents` support for Workers is
-  marked experimental; check latency and the CPU limit on a real request.
+- **The agent on the deployed Worker.** `@openai/agents` support for Workers is marked
+  experimental. It runs under `wrangler dev` with a real key — the demo film's three
+  sentences are real drafts (`gpt-5.6-luna`, recorded in
+  `scripts/demo-film/captures/drafter.json`) landing in real widgets — but latency and
+  the CPU limit on the deployed Worker are still unmeasured.
 - **Deepgram over an outbound WebSocket** (`apps/backend/src/deepgram.ts`): message
   shapes and the close handshake are written from the docs, not tested.
 - **Real glasses input.** List and text events sometimes arrive without an `eventType`;
