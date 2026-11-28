@@ -175,5 +175,10 @@ export const PRIYA_ROWS: Widget = {
     mailRow('p3', 'Priya Raman — photos from the launch',
       'Two hundred frames in the shared album, the sharp ones are sorted to the front.', 'a0b5c72e18'),
   ],
+  selected: 0,
+  sidebar: MAIL_SIDEBAR,
   bindings: { press: { op: 'view.open' } },
 };
+
+/** The Priya list while the star runs: the product's own word for a write in flight. */
+export const PRIYA_SYNCING: Widget = { ...PRIYA_ROWS, dataState: { state: 'refreshing' } };

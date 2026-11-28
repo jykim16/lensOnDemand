@@ -13,35 +13,52 @@
  * a narration that steps on the next sentence is the audio version of a plate arriving late.
  */
 import { execFileSync } from 'node:child_process';
+import * as T from './film/timeline.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export type Line = { at: number; text: string };
+/**
+ * A line hangs off a scene, not off a second: `at` is the offset into whatever scene the
+ * line describes. Re-ordering `BEAT_ORDER` or `SCENES` moves the words with the picture, and
+ * a line whose scene is deleted goes with it rather than speaking over something else.
+ */
+export type Anchor =
+  | 'open'
+  | 'spaghetti' | 'timer' | 'deck'
+  | 'mail' | 'priya' | 'tasks'
+  | 'studio' | 'recall' | 'architecture' | 'wall' | 'close';
+
+export type Line = { scene: Anchor; at: number; text: string };
+
+/** The instant a line's scene begins; `at` is where the line sits inside it. */
+const anchorAt = (scene: Anchor): number => T.sceneStart(scene as T.SceneName);
+
+/**
+ * Jonathan's script, in his words and his order. A line's `at` may be negative: the mail
+ * line opens on the last frames of the deck, because he starts on the capability and the
+ * picture catches up with the example, which is how a person talks.
+ */
+export const NARRATION: readonly Line[] = [
+  { scene: 'open', at: 1.8, text: "It's simple. You need something - say it out loud." },
+  { scene: 'open', at: 4.9, text: 'It gets built for you and displayed right away.' },
+  { scene: 'spaghetti', at: 0.6, text: "I'm shopping. I build my grocery list and tick it off as I shop. Don't forget basil for my spaghetti." },
+  { scene: 'timer', at: -1.4, text: 'Now I\'m cooking. I need a timer. I say, "12 minute pasta timer" and there it is.' },
+  { scene: 'deck', at: -2.2, text: "I'm studying for my chemistry exam while I cook. Click to study the answer." },
+  { scene: 'mail', at: -1.9, text: "I can generate UIs integrated with gmail. Don't look at your whole inbox, just the ones for my hackathon." },
+  { scene: 'priya', at: 0.3, text: "Let's check on emails from Priya." },
+  { scene: 'priya', at: 2.2, text: 'oh an important email from Priya. double click to get extra options and click to star the email.' },
+  { scene: 'tasks', at: 0.2, text: 'I can check on my google tasks here too. The tick goes back to Google Tasks.' },
+  { scene: 'studio', at: 1.5, text: "I can create, edit, and save widgets in Telegram using the mini app. I've already added my google integrations. I'm creating one for game night tonight." },
+  { scene: 'recall', at: 0.5, text: 'If I want to call it on my glasses, just use the key words I set.' },
+  { scene: 'architecture', at: 0, text: 'Under the hood we have a cloudflare worker serving my voice requests. When I need to build an app, openai is called to produce a template the UI renderer understands. The schema decides how the UI looks and the touch and voice interactions available in the widget. You can always refine in telegram for an advanced experience.' },
+  { scene: 'wall', at: 0.5, text: 'Infinite tools in your eyes, when you need them.' },
+  { scene: 'close', at: 1, text: 'Lens on Demand.' },
+];
 
 /** The voice, as Deepgram names it, and the delivery dial the model takes. */
 export const VOICE = 'aura-2-arcas-en';
 export const SPEED = 1.2;
-
-export const NARRATION: readonly Line[] = [
-  { at: 1.8, text: "It's simple. You need something - say it out loud." },
-  { at: 7.6, text: 'It gets built for you and displayed right away.' },
-  { at: 14.2, text: 'A list you can tick with one press.' },
-  { at: 20.7, text: 'Cards you turn over to see the answer.' },
-  { at: 27.5, text: 'It reads the tools you already use.' },
-  { at: 30.4, text: 'Your mail. Your tasks.' },
-  { at: 33.9, text: 'Double click, and the writes are there.' },
-  { at: 37.2, text: 'The tick goes back to Google Tasks.' },
-  { at: 44.2, text: 'Every widget moves the same way.' },
-  { at: 49.0, text: 'Press, swipe, and the number changes.' },
-  { at: 58.0, text: 'The ones you keep live in Telegram.' },
-  { at: 62.0, text: 'Draft it on your phone, save it, and it comes back by name.' },
-  { at: 75.6, text: 'Under it, one schema and one renderer.' },
-  { at: 84.0, text: 'A Worker on Cloudflare, and the plugins you trust.' },
-  { at: 95.0, text: 'Fifteen tools, from the same grammar.' },
-  { at: 105.3, text: 'Lens on Demand.' },
-  { at: 107.4, text: "Say it once. It's on your glasses." },
-];
 
 const durationOf = (file: string): number =>
   Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]).toString().trim());
@@ -57,7 +74,8 @@ export function writeNarration(dir: string, out: string, force = false): { at: n
   const key = process.env.DEEPGRAM_API_KEY;
   if (!key) throw new Error('DEEPGRAM_API_KEY is not set: the narration is synthesised, not recorded');
 
-  const timings = NARRATION.map((line, i) => {
+  const placed = NARRATION.map((line) => ({ ...line, at: anchorAt(line.scene) + line.at }));
+  const timings = placed.map((line, i) => {
     // The cache key is the text itself, so rewriting a line records it again rather than
     // serving the take it replaced — which is what an index-only name would quietly do.
     const digest = createHash('sha1').update(line.text).digest('hex').slice(0, 8);
