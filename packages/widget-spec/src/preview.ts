@@ -208,21 +208,31 @@ function drawTextBox(ctx: Ctx, box: TextBox): void {
  * shows for it. The host exports a constant green with the brightness in alpha,
  * so the preview composites the same way and a frame can be compared pixel for
  * pixel with a framebuffer capture.
+ *
+ * The image is drawn at the size of its own pixels and clipped to the container,
+ * because that is what a narrowed container does to a figure's digits while the
+ * panel is open: a container clips what it is given, it does not rescale it. A
+ * gray8 buffer is exactly one byte per pixel, so its width is its length over its
+ * height and a narrowed container does not have to carry the original.
  */
 function drawImageBox(ctx: Ctx, box: ImageBox): void {
+  const frameWidth = box.height ? box.data.length / box.height : box.width;
   const stage = doc().createElement('canvas');
-  stage.width = box.width;
+  stage.width = frameWidth;
   stage.height = box.height;
   const stageCtx = stage.getContext('2d');
   if (!stageCtx) return;
-  const image = ctx.createImageData(box.width, box.height);
+  const image = ctx.createImageData(frameWidth, box.height);
   const px = image.data;
-  for (let i = 0; i < box.width * box.height; i++) {
+  for (let i = 0; i < frameWidth * box.height; i++) {
     px[i * 4 + 1] = 255;
     px[i * 4 + 3] = box.data[i] ?? 0;
   }
   stageCtx.putImageData(image, 0, 0);
-  ctx.drawImage(stage, box.xPosition, box.yPosition, box.width, box.height);
+  ctx.save();
+  clip(ctx, box.xPosition, box.yPosition, box.width, box.height);
+  ctx.drawImage(stage, box.xPosition, box.yPosition, frameWidth, box.height);
+  ctx.restore();
 }
 
 function drawListBox(ctx: Ctx, list: ListBox, selected: number): void {

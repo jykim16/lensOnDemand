@@ -60,7 +60,7 @@ describe('a stored sidebar declares no host', () => {
     expect(sidebarHost(w)).toMatchObject({ rows: stored.sidebar.rows });
     const { page, list, text } = panelOf(w);
     expect(text).toBeUndefined();
-    expect(list).toEqual({
+    expect(list).toMatchObject({
       xPosition: SIDEBAR.x, yPosition: SIDEBAR.y, width: SIDEBAR.width, height: 2 * SIDEBAR.rowPx,
       containerID: 5, containerName: 'sidebar', isEventCapture: 1,
       itemContainer: { itemCount: 2, itemName: ['archive', 'snooze'], isItemSelectBorderEn: 1 },

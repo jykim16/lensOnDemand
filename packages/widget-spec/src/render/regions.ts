@@ -99,6 +99,8 @@ export type TextBox = {
   xPosition: number; yPosition: number; width: number; height: number;
   containerID: number; containerName: string; content: string;
   textColor?: number; isEventCapture: 0 | 1; paddingLength?: number;
+  /** The SDK's `z_order_index`: which container draws over which when two share a pixel. */
+  zOrderIndex?: number;
 };
 /**
  * A greyscale pixel block: the SDK's image container, plus the bytes to fill it.
@@ -108,11 +110,15 @@ export type ImageBox = {
   xPosition: number; yPosition: number; width: number; height: number;
   containerID: number; containerName: string;
   data: Uint8Array;
+  /** The SDK's `z_order_index`; see TextBox. */
+  zOrderIndex?: number;
 };
 export type ListBox = {
   xPosition: number; yPosition: number; width: number; height: number;
   containerID: number; containerName: string; isEventCapture: 0 | 1;
   itemContainer: { itemCount: number; itemName: string[]; isItemSelectBorderEn?: number };
+  /** The SDK's `z_order_index`; see TextBox. */
+  zOrderIndex?: number;
 };
 /** One menu row: the label the panel draws and the action a pick on it means. */
 export type MenuRow = { label: string; action: Action };
