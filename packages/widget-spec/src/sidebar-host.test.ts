@@ -108,6 +108,17 @@ describe('a hook is declared, and only the two exist', () => {
 });
 
 describe('opening the sidebar does not change the body', () => {
+  /**
+   * Everything a body container draws with. The panel takes the rectangle's width away from the
+   * body while it is open (§3: it is opaque, and no container can be painted over another), so
+   * width and stacking are the rectangles' business — what is compared here is the drawing.
+   */
+  const ink = (box?: { width: number; zOrderIndex?: number }) => {
+    if (!box) return box;
+    const { width: _width, zOrderIndex: _z, ...rest } = box;
+    return rest;
+  };
+
   for (const make of [() => panel(), () => readerWithPanel({ applyTo: 'main' })]) {
     it('draws the same body with the panel open as closed', () => {
       const w = make();
@@ -116,8 +127,8 @@ describe('opening the sidebar does not change the body', () => {
       expect(open.list?.itemContainer).toEqual(closed.list?.itemContainer);
       expect(open.text?.content).toBe(closed.text?.content);
       expect(open.text?.textColor).toBe(closed.text?.textColor);
-      expect({ ...open.text, isEventCapture: 0 }).toEqual({ ...closed.text, isEventCapture: 0 });
-      expect({ ...open.list, isEventCapture: 0 }).toEqual({ ...closed.list, isEventCapture: 0 });
+      expect({ ...ink(open.text), isEventCapture: 0 }).toEqual({ ...ink(closed.text), isEventCapture: 0 });
+      expect({ ...ink(open.list), isEventCapture: 0 }).toEqual({ ...ink(closed.list), isEventCapture: 0 });
     });
   }
 

@@ -165,7 +165,11 @@ function bodyHtml(page: LensPage, selected: number, prose: boolean): string {
     out.push(`<div class="lines" style="${rect(box.xPosition, box.yPosition, box.width)}">${lines}</div>`);
   }
   for (const image of page.imageObject ?? []) {
-    out.push(`<img class="fig" alt="" style="${rect(image.xPosition, image.yPosition, image.width, image.height)}" src="${pngDataUri(image.width, image.height, image.data)}">`);
+    // The container clips the figure it is given rather than rescaling it, and a gray8 buffer
+    // is one byte per pixel, so the frame is as wide as its own bytes say: a container the
+    // panel narrowed shows the part of the figure that is left of it.
+    const frame = { width: image.height ? image.data.length / image.height : image.width, height: image.height };
+    out.push(`<img class="fig" alt="" style="${rect(image.xPosition, image.yPosition, image.width, image.height)}" src="${pngDataUri(frame.width, frame.height, image.data)}">`);
   }
   return `<div class="band body">${out.join('')}</div>`;
 }

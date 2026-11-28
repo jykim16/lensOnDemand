@@ -2,7 +2,7 @@ import { LIFECYCLE_LABELS } from '../lens-style.js';
 import type { Action, Widget } from '../schema.js';
 import { componentFor, view } from './components.js';
 import { hintBandBox, pageIndicatorFor, titleBand } from './chrome.js';
-import type { LensPage, MenuRow, PageOptions } from './regions.js';
+import type { ImageBox, LensPage, ListBox, MenuRow, PageOptions, Region, TextBox } from './regions.js';
 import { REGIONS } from './regions.js';
 import { itemOrder } from './list.js';
 import { peekOf, sidebarComponent, sidebarOf } from './sidebar.js';
@@ -41,6 +41,46 @@ export function bodyText(w: Widget, now = Date.now(), clockOffsetMs = 0, opts: P
   return componentFor(w).draw(REGIONS.body, view(w, now, clockOffsetMs, opts)).text?.content ?? '';
 }
 
+/** Two half-open rectangles share at least one pixel. */
+function sharesPixels(a: { xPosition: number; yPosition: number; width: number; height: number }, b: Region): boolean {
+  return a.xPosition < b.x + b.width && a.xPosition + a.width > b.x
+    && a.yPosition < b.y + b.height && a.yPosition + a.height > b.y;
+}
+
+/**
+ * The panel is opaque to the body (widget-types.md §3), and no SDK container carries a
+ * background, an alpha or a fill, so the panel cannot be painted over the body: it takes the
+ * room instead. Every container that would share a pixel with the panel keeps the content it
+ * built at the full width and stops where the panel starts, and the firmware clips what runs
+ * past the container's edge — the tail of a long row, or a figure's digits. This is the one
+ * place the mechanism lives: a firmware that clips at the region, or a body built narrow from
+ * the start, is a change here and nowhere else.
+ */
+function stopAtPanel(box: { xPosition: number; width: number }): void {
+  box.width = Math.min(box.width, REGIONS.sidebar.x - box.xPosition);
+}
+
+/**
+ * Every container's place in the stacking order (the SDK's `z_order_index`). The SDK refuses a
+ * page where only some containers carry one, so all of them get it, in the order the page draws
+ * them and with the panel last: the panel shares a rectangle with the body it stops, and the
+ * one thing that must not be left to array order is that the panel is the one on top.
+ */
+function stack(page: LensPage): void {
+  const inPanel = (box: { containerID: number }): boolean => box.containerID === REGIONS.sidebar.containerID;
+  const body = [
+    ...page.textObject.filter((box) => !inPanel(box)),
+    ...(page.listObject ?? []).filter((box) => !inPanel(box)),
+    ...(page.imageObject ?? []),
+  ];
+  const panel = [
+    ...page.textObject.filter(inPanel),
+    ...(page.listObject ?? []).filter(inPanel),
+    ...(page.imageObject ?? []).filter(inPanel),
+  ];
+  [...body, ...panel].forEach((box, z) => { box.zOrderIndex = z; });
+}
+
 /**
  * One page: the title band, the type's component in the body region, and the hint band
  * with the gutter the component's own overflow dictates. No SDK import: the containers
@@ -72,6 +112,15 @@ export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts:
     // opening a panel is not a state change (widget-types.md §3).
     for (const box of page.textObject) if (box.containerID === REGIONS.body.containerID) box.isEventCapture = 0;
     if (page.listObject?.[0]) page.listObject[0].isEventCapture = 0;
+    // Nothing may be drawn in two places: the panel takes its rectangle from whatever was under
+    // it rather than sharing it (widget-types.md §3).
+    const under: (TextBox | ListBox | ImageBox)[] = [
+      ...page.textObject, ...(page.listObject ?? []), ...(page.imageObject ?? []),
+    ];
+    for (const box of under) {
+      if (box.containerID === REGIONS.sidebar.containerID || !sharesPixels(box, REGIONS.sidebar)) continue;
+      stopAtPanel(box);
+    }
     // The panel hosts one component: its rows, or the prose a row opened into it (§4.7). The
     // peek comes from the widget's own state, so the drawing follows the state; `sidebarPeek`
     // is an override for a caller already holding the projected widget. A peek a row asked to
@@ -82,6 +131,7 @@ export function renderPage(w: Widget, now = Date.now(), clockOffsetMs = 0, opts:
     if (panel.text) page.textObject = [...page.textObject, panel.text];
   }
   page.containerTotalNum = page.textObject.length + (page.listObject?.length ?? 0) + (page.imageObject?.length ?? 0);
+  stack(page);
 
   const rows = menuRows(w);
   if (opts.menu !== false && rows.length) {
