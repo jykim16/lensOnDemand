@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { WidgetSchema, withDefaults, type Widget } from '@lod/widget-spec';
-import { TILES } from '../src/site/wall-fixtures.js';
+import { AGENT_WIDGETS, TILES } from '../src/site/wall-fixtures.js';
 import { requestWidget } from '../src/agent.js';
 import { moduleSource, type TileRecord } from '../../../scripts/site-wall/module.js';
 
@@ -10,6 +10,7 @@ import { moduleSource, type TileRecord } from '../../../scripts/site-wall/module
  * apps/backend/src/site/wall-fixtures.ts:
  *
  *     pnpm wall:recapture                    # fifteen sentences, one run each
+ *     WALL_TILES=panel pnpm wall:recapture    # one sentence re-run, the other captures kept
  *     WALL_CAPTURE=/tmp/capture.json pnpm wall:recapture   # rewrite from a saved run
  *
  * Opt-in for the same reason `agent:intent` is: it spends tokens and needs the network.
@@ -19,6 +20,8 @@ import { moduleSource, type TileRecord } from '../../../scripts/site-wall/module
  */
 
 const CAPTURE = process.env.WALL_CAPTURE;
+/** Just these tiles' sentences, with every other tile keeping the capture already checked in. */
+const ONLY = (process.env.WALL_TILES ?? '').split(',').map((id) => id.trim()).filter(Boolean);
 const live = !CAPTURE && process.env.WALL_RECAPTURE === '1' && !!process.env.OPENAI_API_KEY;
 const model = process.env.OPENAI_MODEL || 'gpt-5.6-luna';
 const CAPTURED_ON = '2026-11-27';
@@ -81,9 +84,9 @@ describe.skipIf(!live && !CAPTURE)('wall recapture', () => {
   it('writes the fixture module from one run of each sentence', async () => {
     const captured: Record<string, Widget> = CAPTURE
       ? Object.fromEntries(Object.entries(JSON.parse(readFileSync(CAPTURE, 'utf8'))).map(([id, entry]) => [id, (entry as { widget: Widget }).widget]))
-      : {};
+      : ONLY.length ? { ...AGENT_WIDGETS } : {};
     if (!CAPTURE) {
-      for (const tile of TILES) {
+      for (const tile of ONLY.length ? TILES.filter((t) => ONLY.includes(t.id)) : TILES) {
         if (!tile.widget) continue;
         const says = REWRITTEN[tile.id]?.says ?? tile.says;
         const answered = await requestWidget(says, {
@@ -114,8 +117,15 @@ describe.skipIf(!live && !CAPTURE)('wall recapture', () => {
       if (widget) {
         const still = STILLS[tile.id];
         if (still) widget = { ...widget, ...still(widget) };
-        // The schema is the gate: a tile that is not a legal widget stops the recapture here.
-        widget = withDefaults(WidgetSchema.parse(widget));
+        // The schema is the gate: a tile that is not a legal widget stops the recapture here,
+        // naming what the sentence came back as rather than a bare ZodError, because that
+        // answer is a finding about the drafter and it has to survive the process that saw it.
+        const parsed = WidgetSchema.safeParse(widget);
+        if (!parsed.success) {
+          const why = parsed.error.issues.map((i) => `${i.path.join('.') || 'widget'}: ${i.message}`).join('; ');
+          throw new Error(`${tile.id}: ${JSON.stringify(says)} came back illegal (${why}): ${JSON.stringify(captured[tile.id])}`);
+        }
+        widget = withDefaults(parsed.data);
       }
       // `agent` means exactly what came back; anything the still or the tile state adds is
       // `agent+data`, so a reader can tell the model's shape from the page's.

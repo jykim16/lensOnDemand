@@ -1181,7 +1181,7 @@ export const AGENT_WIDGETS = {
     "type": "countdown",
     "title": "25 minute timer",
     "countdown": {
-      "endsAt": "2026-11-27T18:34:35.523Z",
+      "endsAt": "2026-11-28T01:03:21.397Z",
       "durationSec": 1500
     },
     "bindings": {
@@ -1195,14 +1195,36 @@ export const AGENT_WIDGETS = {
       "swipeDown": {
         "op": "timer.add",
         "seconds": -60
-      },
-      "doublePress": {
-        "op": "widget.reset"
       }
+    },
+    "sidebar": {
+      "rows": [
+        {
+          "label": "1 minute",
+          "action": {
+            "op": "timer.set",
+            "seconds": 60
+          }
+        },
+        {
+          "label": "5 minutes",
+          "action": {
+            "op": "timer.set",
+            "seconds": 300
+          }
+        },
+        {
+          "label": "25 minutes",
+          "action": {
+            "op": "timer.set",
+            "seconds": 1500
+          }
+        }
+      ]
     },
     "start": {
       "countdown": {
-        "endsAt": "2026-11-27T18:34:35.523Z",
+        "endsAt": "2026-11-28T01:03:21.397Z",
         "durationSec": 1500
       }
     }
