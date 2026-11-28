@@ -58,11 +58,72 @@ function withBudget<T>(work: Promise<T>, fallback: T, ms: number): Promise<T> {
   });
 }
 
+/**
+ * The bytes one image container should be given: the frame, cropped to the width the
+ * container declares.
+ *
+ * A gray8 frame is one byte per pixel, row-major, so its own length over the container's
+ * height says how wide it is; the renderer builds a figure at the frame's full width
+ * whichever rectangle the container ended up with. While the panel is open the body's
+ * containers stop where the panel starts (widget-types.md §3), so the digits' container can
+ * be narrower than the frame drawn for it — and a buffer wider than its container is a
+ * defect whether the firmware clips it or refuses it, which is not an answer the lens should
+ * have to know. The leading columns are the ones kept: a container only ever gives up its
+ * right edge, so every pixel stays where it was, and a frame that already fits is sent as it
+ * is.
+ */
+export function frameFor(box: { width: number; height: number }, data: Uint8Array): Uint8Array {
+  const frameWidth = box.height ? data.length / box.height : box.width;
+  if (!Number.isInteger(frameWidth) || frameWidth <= box.width) return data;
+  const out = new Uint8Array(box.width * box.height);
+  for (let y = 0; y < box.height; y++) {
+    out.set(data.subarray(y * frameWidth, y * frameWidth + box.width), y * box.width);
+  }
+  return out;
+}
+
 // ---------------- inside the Even app ----------------
+/**
+ * One page as the host takes it, every container carrying its place in the stacking order.
+ *
+ * The SDK's field is `z_order_index` — `zOrderIndex` on each container property, "controls the
+ * front/back stacking of multiple containers" — and the panel shares a rectangle with the body
+ * it stops, so which of the two is in front may not be left to the order the renderer happened
+ * to emit its arrays in. The order here is the page's own: title, body and hint as drawn, then
+ * the sidebar above all of them. The SDK refuses a page where only some containers carry one,
+ * so every container gets one and no two share a number.
+ */
+function pagePayload(page: LensPage): CreateStartUpPageContainer {
+  // The SDK takes its own model classes; the renderer's plain objects have the same fields.
+  const textObject = page.textObject.map((t) => new TextContainerProperty(t));
+  const listObject = (page.listObject ?? []).map(
+    (l) => new ListContainerProperty({ ...l, itemContainer: new ListItemContainerProperty(l.itemContainer) }),
+  );
+  const imageObject = (page.imageObject ?? []).map((i) => new ImageContainerProperty({
+    xPosition: i.xPosition, yPosition: i.yPosition, width: i.width, height: i.height,
+    containerID: i.containerID, containerName: i.containerName,
+  }));
+  const panel = (box: { containerID?: number }): boolean => box.containerID === IDS.sidebar;
+  const containers = [...textObject, ...listObject, ...imageObject];
+  [...containers.filter((box) => !panel(box)), ...containers.filter(panel)]
+    .forEach((box, z) => { box.zOrderIndex = z; });
+  return new CreateStartUpPageContainer({
+    containerTotalNum: page.containerTotalNum,
+    textObject,
+    ...(page.listObject ? { listObject } : {}),
+    ...(page.imageObject ? { imageObject } : {}),
+    ...(page.menuObject
+      ? { menuObject: new MenuContainerProperty({ menuItems: page.menuObject.menuItems.map((m) => new MenuItemProperty(m)) }) }
+      : {}),
+  });
+}
+
 export class EvenDisplay implements Display {
   private created = false;
   private inputCbs: ((i: LensInput) => void)[] = [];
   private audioCbs: ((p: Uint8Array) => void)[] = [];
+  /** Every image container of the page on glass: the width a later frame is cropped to. */
+  private frames = new Map<number, { width: number; height: number }>();
   constructor(private bridge: EvenAppBridge) {
     bridge.onEvenHubEvent((e) => this.route(e));
   }
@@ -78,25 +139,10 @@ export class EvenDisplay implements Display {
   }
 
   async show(page: LensPage): Promise<boolean> {
-    // The SDK takes its own model classes; the renderer's plain objects have the same fields.
-    const payload = {
-      containerTotalNum: page.containerTotalNum,
-      textObject: page.textObject.map((t) => new TextContainerProperty(t)),
-      ...(page.listObject
-        ? { listObject: page.listObject.map((l) => new ListContainerProperty({ ...l, itemContainer: new ListItemContainerProperty(l.itemContainer) })) }
-        : {}),
-      ...(page.imageObject
-        ? { imageObject: page.imageObject.map((i) => new ImageContainerProperty({
-          xPosition: i.xPosition, yPosition: i.yPosition, width: i.width, height: i.height,
-          containerID: i.containerID, containerName: i.containerName,
-        })) }
-        : {}),
-      ...(page.menuObject
-        ? { menuObject: new MenuContainerProperty({ menuItems: page.menuObject.menuItems.map((m) => new MenuItemProperty(m)) }) }
-        : {}),
-    };
+    this.frames = new Map((page.imageObject ?? []).map((i) => [i.containerID, { width: i.width, height: i.height }]));
+    const payload = pagePayload(page);
     if (!this.created) {
-      const r = await this.bridge.createStartUpPageContainer(new CreateStartUpPageContainer(payload));
+      const r = await this.bridge.createStartUpPageContainer(payload);
       if (r !== StartUpPageCreateResult.success) console.warn('createStartUpPageContainer', r);
       this.created = true;
     } else {
@@ -112,8 +158,10 @@ export class EvenDisplay implements Display {
   }
 
   async setImage(containerID: number, data: Uint8Array, budgetMs = 0): Promise<boolean> {
+    const box = this.frames.get(containerID);
+    const image = box ? frameFor(box, data) : data;
     const push = this.bridge
-      .updateImageRawData(new ImageRawDataUpdate({ containerID, containerName: NAMES[containerID] ?? '', imageData: data }))
+      .updateImageRawData(new ImageRawDataUpdate({ containerID, containerName: NAMES[containerID] ?? '', imageData: image }))
       .then((r) => ImageRawDataUpdateResult.isSuccess(r), () => false);
     return withBudget(push, false, budgetMs);
   }

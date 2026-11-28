@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OsEventTypeList, type EvenAppBridge, type EvenHubEvent } from '@evenrealities/even_hub_sdk';
-import { renderPage, WidgetSchema, withDefaults } from '@lod/widget-spec';
+import { IDS, renderPage, WidgetSchema, withDefaults } from '@lod/widget-spec';
 import { EvenDisplay, type LensInput } from '../src/display.js';
 
 function route(...events: EvenHubEvent[]): LensInput[] {
@@ -134,5 +134,52 @@ describe('EvenDisplay images', () => {
     })), Date.now(), 0, { digits: 'text' });
     await expect(b.display.show(text)).resolves.toBe(true);
     expect(b.images).toEqual([]);
+  });
+});
+
+/** A bridge that keeps the page it was handed, so the containers it carried can be read. */
+function pageBridge() {
+  const pages: { textObject?: { containerID?: number; zOrderIndex?: number }[]; listObject?: { containerID?: number; zOrderIndex?: number }[]; imageObject?: { containerID?: number; zOrderIndex?: number }[] }[] = [];
+  const bridge = {
+    onEvenHubEvent: () => () => {},
+    createStartUpPageContainer: async (p: (typeof pages)[number]) => { pages.push(p); return 0; },
+    rebuildPageContainer: async (p: (typeof pages)[number]) => { pages.push(p); return true; },
+    updateImageRawData: () => Promise.resolve(true),
+  } as unknown as EvenAppBridge;
+  return { display: new EvenDisplay(bridge), pages };
+}
+
+describe('EvenDisplay stacking order', () => {
+  const now = Date.parse('2026-11-27T18:04:00Z');
+  const countdown = withDefaults(WidgetSchema.parse({
+    id: 't', type: 'countdown', title: 'pasta', bindings: {},
+    countdown: { endsAt: new Date(now + 1_471_000).toISOString(), durationSec: 1_500 },
+    sidebar: { rows: [{ label: 'pause', action: { op: 'timer.pause' } }] },
+  }));
+
+  const zOf = (page: { textObject?: { containerID?: number; zOrderIndex?: number }[]; listObject?: { containerID?: number; zOrderIndex?: number }[]; imageObject?: { containerID?: number; zOrderIndex?: number }[] }) =>
+    [...(page.textObject ?? []), ...(page.listObject ?? []), ...(page.imageObject ?? [])]
+      .map((box) => ({ id: box.containerID, z: box.zOrderIndex }));
+
+  it('puts the panel above title, body, hint and digits, and numbers every container once', async () => {
+    const b = pageBridge();
+    await b.display.show(renderPage(countdown, now, 0, { sidebar: true }));
+    const sent = zOf(b.pages[0]!);
+    const z = (id: number) => sent.find((box) => box.id === id)!.z!;
+    expect(sent.map((box) => box.z).sort((x, y) => x! - y!)).toEqual(sent.map((_, i) => i));
+    expect(z(IDS.title)).toBeLessThan(z(IDS.body));
+    expect(z(IDS.body)).toBeLessThan(z(IDS.hint));
+    expect(z(IDS.hint)).toBeLessThan(z(IDS.digits));
+    expect(z(IDS.sidebar)).toBe(Math.max(...sent.map((box) => box.z!)));
+  });
+
+  it('numbers the same page the same way, panel open or closed', async () => {
+    const open = pageBridge();
+    const shut = pageBridge();
+    await open.display.show(renderPage(countdown, now, 0, { sidebar: true }));
+    await shut.display.show(renderPage(countdown, now, 0));
+    expect(zOf(shut.pages[0]!).every((box) => box.z != null)).toBe(true);
+    expect(zOf(open.pages[0]!).filter((box) => box.id !== IDS.sidebar))
+      .toEqual(zOf(shut.pages[0]!));
   });
 });
