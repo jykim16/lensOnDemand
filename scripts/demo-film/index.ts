@@ -137,6 +137,7 @@ async function renderFrames(): Promise<void> {
     }
     console.log(`  ${TOTAL_FRAMES} frames in ${((Date.now() - started) / 1000).toFixed(0)} s`);
     checkEmptyFrames();
+    checkPlateEntrances();
   } finally {
     await browser.close();
     server.close();
@@ -164,6 +165,44 @@ function checkEmptyFrames(): void {
   }
   const dimmest = peaks.reduce((low, peak, frame) => (frame / T.FPS >= 3 && peak < low.peak ? { frame, peak } : low), { frame: 0, peak: 999 });
   console.log(`  no empty frames after 0:03; dimmest is ${(dimmest.frame / T.FPS).toFixed(2)}s at YMAX ${dimmest.peak}`);
+}
+
+/**
+ * The entrance check, in the same family as `checkEmptyFrames`: a plate may not sit with
+ * its title and nothing under it. The body is drawn in the firmware's dim green and the
+ * title in the bright one, so a fade makes the title readable while the rows are still
+ * under the ink floor — a titled, empty list reads as "no results", not as an entrance.
+ *
+ * Measured per frame from the frames themselves: the mean luma of a plate's title band and
+ * of its body band, at both plate positions the film uses. Six frames is the allowance;
+ * anything longer fails the build.
+ */
+function checkPlateEntrances(): void {
+  const bands = (crop: string): number[] => {
+    const out = execFileSync('sh', ['-c',
+      `ffmpeg -hide_banner -loglevel error -framerate 30 -i '${join(framesDir, '%05d.png')}' `
+      + `-vf "crop=${crop},signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-" -f null - 2>/dev/null`,
+    ], { maxBuffer: 64 * 1024 * 1024 }).toString();
+    return [...out.matchAll(/lavfi\.signalstats\.YAVG=([\d.]+)/g)].map((m) => Number(m[1]));
+  };
+  // Device pixels: the plate is 576x288 of glass at 2x CSS and 2x device, so 2304x1152.
+  const PLATES = [{ x: 768, y: 600 }, { x: 768, y: 576 }];
+  let worst = { run: 0, at: 0 };
+  for (const plate of PLATES) {
+    const title = bands(`2304:144:${plate.x}:${plate.y}`);
+    const body = bands(`2304:864:${plate.x}:${plate.y + 144}`);
+    let run = 0;
+    for (let frame = 0; frame < title.length; frame++) {
+      const titled = (title[frame] ?? 0) > 0.05;
+      const empty = (body[frame] ?? 0) < 0.02;
+      run = titled && empty ? run + 1 : 0;
+      if (run > worst.run) worst = { run, at: frame };
+    }
+  }
+  if (worst.run > 6) {
+    throw new Error(`a plate shows its title alone for ${worst.run} frames, ending at ${(worst.at / T.FPS).toFixed(2)}s (allowance 6)`);
+  }
+  console.log(`  no plate shows a title without its body: longest title-only run ${worst.run} frame${worst.run === 1 ? '' : 's'}`);
 }
 
 function ffmpeg(args: string[]): void {
