@@ -1,13 +1,13 @@
 {
-  "capturedAt": "2026-11-27T18:30:52.582Z",
-  "commit": "5b859b7",
+  "capturedAt": "2026-11-28T00:50:05.704Z",
+  "commit": "2c46c50",
   "source": "GET /api/lens/home after the studio Save",
   "rows": [
     {
-      "id": "c97bd8e2",
+      "id": "80f32902",
       "name": "game night scorer"
     }
   ],
   "total": 1,
-  "border": "c97bd8e2"
+  "border": "80f32902"
 }
