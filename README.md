@@ -200,6 +200,23 @@ to the OAuth client's redirect URIs.
 **Glasses.** Put the same host in `apps/lens/app.json` (`permissions.network.whitelist`)
 and run `pnpm qr https://lens-on-demand.<your-subdomain>.workers.dev`.
 
+## The demo film
+
+`scripts/demo-film` builds the film in the submission video out of the product's own output: every lens plate is `renderPage()` over a widget the drafter returned, the integration beat is fixtures in the tools' row shapes (`fixtures/integration.ts`), and the wall is the backend's own tile fixtures.
+
+```sh
+pnpm demo:film             # frames, track, narration, encode, sheet
+pnpm demo:film --frames    # picture only, about six minutes at 1080p30
+pnpm demo:film --voice     # record the narration (needs DEEPGRAM_API_KEY)
+pnpm demo:film --check     # the three frame checks, against the frames on disk
+pnpm demo:film --encode    # re-mix and re-encode from the frames on disk
+pnpm demo:film --at=10,20  # render named instants to .build/probe-*.png
+```
+
+The narration is Arcas (`aura-2-arcas-en`) at 1.2x, one line per entry in `scripts/demo-film/voice.ts`. Each take is cached under a hash of its text, so editing a line records it again — a cache keyed by position would keep serving the take that line replaced, and the change would look applied while sounding wrong. `--voice` refuses a script whose lines overlap or whose last line runs past the film.
+
+Three checks run on the frames, and each one exists because a cut failed it: no frame after 0:03 is empty, no plate shows its title without its body, and no lens plate holds still for more than two seconds — a plate that does not move is a screenshot, not a product.
+
 ## What has been verified, and what hasn't
 
 Run in a Linux container with no keys:
