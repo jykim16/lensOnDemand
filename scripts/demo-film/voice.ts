@@ -13,6 +13,7 @@
  * a narration that steps on the next sentence is the audio version of a plate arriving late.
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -23,8 +24,8 @@ export const VOICE = 'aura-2-arcas-en';
 export const SPEED = 1.2;
 
 export const NARRATION: readonly Line[] = [
-  { at: 1.8, text: 'A lens shows one thing at a time.' },
-  { at: 7.6, text: 'So you say it, and the tool is built.' },
+  { at: 1.8, text: "It's simple. You need something - say it out loud." },
+  { at: 7.6, text: 'It gets built for you and displayed right away.' },
   { at: 14.2, text: 'A list you can tick with one press.' },
   { at: 20.7, text: 'Cards you turn over to see the answer.' },
   { at: 27.5, text: 'It reads the tools you already use.' },
@@ -57,7 +58,11 @@ export function writeNarration(dir: string, out: string, force = false): { at: n
   if (!key) throw new Error('DEEPGRAM_API_KEY is not set: the narration is synthesised, not recorded');
 
   const timings = NARRATION.map((line, i) => {
-    const file = join(dir, `line-${i}-${VOICE}-${SPEED}.mp3`);
+    // The cache key is the text itself, so rewriting a line records it again rather than
+    // serving the take it replaced — which is what an index-only name would quietly do.
+    const digest = createHash('sha1').update(line.text).digest('hex').slice(0, 8);
+    const name = `line-${i}-${digest}-${VOICE}-${SPEED}.mp3`;
+    const file = join(dir, name);
     if (force || !existsSync(file)) {
       const body = JSON.stringify({ text: line.text });
       const res = execFileSync('curl', [
@@ -70,7 +75,7 @@ export function writeNarration(dir: string, out: string, force = false): { at: n
         throw new Error(`Deepgram returned nothing for line ${i}: "${line.text}"`);
       }
     }
-    return { at: line.at, seconds: durationOf(file), text: line.text, file: `line-${i}-${VOICE}-${SPEED}.mp3` };
+    return { at: line.at, seconds: durationOf(file), text: line.text, file: name };
   });
 
   // A line may not run into the next one, and the last has to land before the film ends.
