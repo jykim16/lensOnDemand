@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { unbackedClaim } from './claims.js';
+import { unbackedClaim, unfilledArgs } from './claims.js';
 
 /**
  * The live probes of Nov 27, held to the rule that a title names only what the call applies:
@@ -52,5 +52,24 @@ describe('a title that names a filter its source does not carry', () => {
 
   it('holds a source with no way to express the filter to the claim', () => {
     expect(unbackedClaim(sourced('tasks due today', 'notes', 'list', { folder: 'x' }))).toContain('due or date filter');
+  });
+});
+
+/**
+ * The source is the fetch, and the tool's schema says which arguments it cannot be called
+ * without. A required argument left empty is the same lie as an unbacked title: the rows on
+ * glass came from a filter the refresh will not apply. c3f6ab3f shipped ten github rows over
+ * `source.args === {}` once in three drafts, because a failed `argsJson` parse became `{}`.
+ */
+describe('a source that cannot be called with its own arguments', () => {
+  it('names every required argument a source leaves out', () => {
+    expect(unfilledArgs({}, ['query', 'max'])).toEqual(['query', 'max']);
+    expect(unfilledArgs({ query: 'from:github' }, ['query', 'max'])).toEqual(['max']);
+  });
+
+  it('counts a blank string as absent, and a carried argument as filled', () => {
+    expect(unfilledArgs({ query: '   ', max: 10 }, ['query', 'max'])).toEqual(['query']);
+    expect(unfilledArgs({ query: 'from:github', max: 10 }, ['query', 'max'])).toEqual([]);
+    expect(unfilledArgs({ list: 'L1' }, ['list'])).toEqual([]);
   });
 });
